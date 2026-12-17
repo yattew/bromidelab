@@ -1104,6 +1104,7 @@ class EditParams(BaseModel):
     # Core Film Simulation
     stock_id: str = "neutral"
     stock_strength: float = Field(default=1.0, ge=0.0, le=1.5)
+    modern_film: bool = False
 
     # White Balance
     wb_temp_k: float = Field(default=0.0, ge=-2000.0, le=2000.0)
@@ -1166,7 +1167,7 @@ class EditParams(BaseModel):
             data["stock_id"] = "neutral"
 
         for name, field in cls.model_fields.items():
-            if name not in data or data[name] is None or name in ("hsl", "curve_points", "rotate_90", "flip_h", "stock_id", "crop_aspect"):
+            if name not in data or data[name] is None or name in ("hsl", "curve_points", "rotate_90", "flip_h", "stock_id", "crop_aspect", "modern_film"):
                 continue
             lo = next((m.ge for m in field.metadata if hasattr(m, "ge")), None)
             hi = next((m.le for m in field.metadata if hasattr(m, "le")), None)
@@ -1234,6 +1235,7 @@ class EditParams(BaseModel):
             else:
                 hsl_clean[band] = HslBandAdjust()
         data["hsl"] = hsl_clean
+        data["modern_film"] = bool(data.get("modern_film", False))
 
         return cls.model_validate(data)
 

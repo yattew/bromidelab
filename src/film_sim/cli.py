@@ -36,6 +36,7 @@ def render(
     fmt: str = typer.Option("jpeg", "--format", "-f", help="Export format: jpeg, png, tiff, webp."),
     quality: int = typer.Option(96, "--quality", "-q", help="JPEG/WebP quality (60-100)."),
     ev: float = typer.Option(0.0, "--ev", help="Exposure shift (-3.0..+3.0 EV)."),
+    modern: bool = typer.Option(False, "--modern/--accurate", help="Use Modern Film refined recreation vs. Accurate analog."),
 ) -> None:
     """Batch-render a file or folder cleanly using a chosen Film Simulation."""
     if not source.exists():
@@ -52,7 +53,7 @@ def render(
         raise typer.Exit(code=1)
 
     ext = "jpg" if fmt.lower() in ("jpg", "jpeg") else fmt.lower()
-    edits = EditParams(stock_id=stock, exposure_ev=ev)
+    edits = EditParams(stock_id=stock, exposure_ev=ev, modern_film=modern)
     for path in files:
         out_path = out / f"{path.stem}_{stock}.{ext}"
         res = process_image(path, out_path, edits=edits, fmt=fmt, quality=quality)

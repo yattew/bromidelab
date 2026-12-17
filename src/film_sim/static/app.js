@@ -119,6 +119,10 @@ const els = {
   histCanvas: $("histCanvas"),
   clipShadowLed: $("clipShadowLed"),
   clipHighLed: $("clipHighLed"),
+  filmCore: document.querySelector(".film-core"),
+  filmModeBar: $("filmModeBar"),
+  modeAccurateBtn: $("modeAccurateBtn"),
+  modeModernBtn: $("modeModernBtn"),
   stockFamilyBar: $("stockFamilyBar"),
   stockGrid: $("stockGrid"),
   stockStrengthWrap: $("stockStrengthWrap"),
@@ -483,9 +487,15 @@ function syncStockFamilyFilter() {
   }
 }
 
-function syncStockCards(stockId) {
+function syncStockCards(stockId, modernFilm = false) {
   const stock = appConfig.stocks.find((s) => s.stock_id === stockId);
-  els.activeStockPill.textContent = stock ? stock.display_name : stockId;
+  const label = stock ? stock.display_name : stockId;
+  els.activeStockPill.textContent = modernFilm ? `${label} · Modern` : label;
+  els.filmCore.classList.toggle("modern-mode", !!modernFilm);
+  els.modeAccurateBtn.classList.toggle("active", !modernFilm);
+  els.modeAccurateBtn.setAttribute("aria-checked", !modernFilm ? "true" : "false");
+  els.modeModernBtn.classList.toggle("active", !!modernFilm);
+  els.modeModernBtn.setAttribute("aria-checked", modernFilm ? "true" : "false");
   for (const btn of els.stockGrid.querySelectorAll(".stock-card")) {
     const on = btn.dataset.stockId === stockId;
     btn.classList.toggle("active", on);
@@ -516,7 +526,7 @@ function syncHslControls() {
 
 function syncAllDevelopControls(photo) {
   const ed = photo.state.edits;
-  syncStockCards(ed.stock_id);
+  syncStockCards(ed.stock_id, !!ed.modern_film);
 
   // Stock intensity
   const slSt = $("sl_stock_strength");
@@ -1341,7 +1351,7 @@ async function pushStateToServer(targetPhoto = null) {
     if (sameActive) {
       refreshStageSources(photo, cropMode);
       els.renderTiming.textContent = `${photo.state.last_render_ms} ms`;
-      syncStockCards(photo.state.edits.stock_id);
+      syncStockCards(photo.state.edits.stock_id, !!photo.state.edits.modern_film);
       els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
     }
   } finally {
@@ -1559,6 +1569,21 @@ function wireEvents() {
   els.stageEditImg.addEventListener("load", () => {
     computeAndDrawHistogram(els.stageEditImg);
   });
+
+  // Accurate vs Modern Film Recreation Toggle
+  for (const btn of els.filmModeBar.querySelectorAll("[data-modern]")) {
+    btn.addEventListener("click", () => {
+      const p = activePhoto();
+      const targetModern = btn.dataset.modern === "true";
+      if (!p || !!p.state.edits.modern_film === targetModern) return;
+      recordUndoSnapshot(p, cloneObj(p.state.edits));
+      p.state.edits.modern_film = targetModern;
+      syncAllDevelopControls(p);
+      els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
+      editGen += 1;
+      schedulePush(10);
+    });
+  }
 
   // Film Emulsion Family Filter Tabs
   for (const tab of els.stockFamilyBar.querySelectorAll("[data-family]")) {

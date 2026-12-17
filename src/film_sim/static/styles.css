@@ -548,6 +548,23 @@ html, body {
   align-items: center;
   justify-content: space-between;
 }
+.film-mode-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.film-mode-bar .seg-btn {
+  padding-block: 4px;
+  font-size: 11px;
+}
+.film-mode-bar .seg-btn[data-modern="true"].active {
+  color: var(--teal);
+  background: var(--teal-dim);
+  box-shadow: inset 0 0 0 1px rgba(73, 184, 173, 0.45);
+}
+.film-core.modern-mode .stock-card.active {
+  border-color: var(--teal);
+  background: var(--teal-dim);
+}
 .stock-family-bar {
   display: flex;
   flex-wrap: wrap;

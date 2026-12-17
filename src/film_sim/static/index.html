@@ -163,6 +163,10 @@
           <span class="rail-title">Film Simulation Core</span>
           <button type="button" class="btn btn-xs" id="resetPhotoBtn" title="Reset current photo to defaults">Reset Photo</button>
         </div>
+        <div class="film-mode-bar segmented" id="filmModeBar" role="radiogroup" aria-label="Film rendering style">
+          <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-modern="false" id="modeAccurateBtn" title="Datasheet-calibrated authentic analog recreation">Accurate Film</button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" data-modern="true" id="modeModernBtn" title="Modern Film recreation: wider dynamic range, refined colors, sharper edge acutance">✦ Modern Film</button>
+        </div>
         <div class="stock-family-bar" id="stockFamilyBar" role="tablist" aria-label="Filter film emulsions">
           <button type="button" class="seg-btn active" data-family="all">All</button>
           <button type="button" class="seg-btn" data-family="c41">C-41</button>
