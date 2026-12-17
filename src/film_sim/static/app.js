@@ -1,0 +1,1926 @@
+/* Lumen Darkroom · Lightroom-grade RAW + Film Simulation Studio (Zero Grain / Zero AI) */
+
+const SLIDER_GROUPS = {
+  light: [
+    { key: "exposure_ev", label: "Exposure", min: -3.0, max: 3.0, step: 0.05, def: 0.0, bipolar: true, fmt: v => `${v >= 0 ? "+" : ""}${v.toFixed(2)} EV` },
+    { key: "contrast", label: "Contrast", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "highlights", label: "Highlights", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "shadows", label: "Shadows", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "whites", label: "Whites", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "blacks", label: "Blacks", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+  ],
+  color: [
+    { key: "wb_temp_k", label: "Temp (WB)", min: -2000, max: 2000, step: 25, def: 0, bipolar: true, fmt: v => `${v >= 0 ? "+" : ""}${Math.round(v)} K` },
+    { key: "wb_tint", label: "Tint (G↔M)", min: -50, max: 50, step: 1, def: 0, bipolar: true, fmt: v => `${v >= 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "vibrance", label: "Vibrance", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "saturation", label: "Saturation", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+  ],
+  presence: [
+    { key: "clarity", label: "Clarity", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "dehaze", label: "Dehaze", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "sharpening", label: "Capture Sharpen", min: 0, max: 100, step: 1, def: 25, bipolar: false, fmt: v => `${Math.round(v)}` },
+  ],
+  optics: [
+    { key: "bloom", label: "Lens Bloom", min: 0, max: 100, step: 1, def: 0, bipolar: false, fmt: v => `${Math.round(v)}%` },
+    { key: "bloom_radius", label: "Bloom Spread", min: 15, max: 100, step: 1, def: 55, bipolar: false, fmt: v => `${Math.round(v)}%` },
+    { key: "halation", label: "Halation", min: 0, max: 100, step: 1, def: 12, bipolar: false, fmt: v => `${Math.round(v)}%` },
+    { key: "halation_threshold", label: "Halation Threshold", min: 0, max: 100, step: 1, def: 55, bipolar: false, fmt: v => `${Math.round(v)}` },
+    { key: "halation_spread", label: "Halation Spread", min: 15, max: 100, step: 1, def: 50, bipolar: false, fmt: v => `${Math.round(v)}%` },
+    { key: "vignette", label: "Vignette", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "vignette_midpoint", label: "Vignette Midpoint", min: 15, max: 85, step: 1, def: 50, bipolar: false, fmt: v => `${Math.round(v)}%` },
+  ],
+  grading: [
+    { key: "grade_balance", label: "Balance", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+  ],
+  crop: [
+    { key: "rotate_deg", label: "Straighten", min: -45, max: 45, step: 0.25, def: 0, bipolar: true, fmt: v => `${v >= 0 ? "+" : ""}${v.toFixed(1)}°` },
+  ],
+};
+
+const ALL_TOP_SLIDERS = Object.values(SLIDER_GROUPS).flat();
+
+const HSL_META = {
+  red: { label: "Red", color: "#e64f48" },
+  orange: { label: "Orange", color: "#eb8b38" },
+  yellow: { label: "Yellow", color: "#e6ca3b" },
+  green: { label: "Green", color: "#4dbb68" },
+  aqua: { label: "Aqua", color: "#3ebfb6" },
+  blue: { label: "Blue", color: "#4b85e6" },
+  purple: { label: "Purple", color: "#9a5ce6" },
+  magenta: { label: "Magenta", color: "#db53a8" },
+};
+
+const DEFAULT_CURVE = [
+  [0.0, 0.0],
+  [0.25, 0.25],
+  [0.5, 0.5],
+  [0.75, 0.75],
+  [1.0, 1.0],
+];
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  studioShell: document.querySelector(".studio-shell"),
+  workspace: $("workspace"),
+  shortcutsBtn: $("shortcutsBtn"),
+  shortcutsDialog: $("shortcutsDialog"),
+  toggleStripBtn: $("toggleStripBtn"),
+  folderLabel: $("folderLabel"),
+  openFolderBtn: $("openFolderBtn"),
+  typeFolderBtn: $("typeFolderBtn"),
+  undoBtn: $("undoBtn"),
+  redoBtn: $("redoBtn"),
+  copyEditsBtn: $("copyEditsBtn"),
+  pasteEditsBtn: $("pasteEditsBtn"),
+  syncAllBtn: $("syncAllBtn"),
+  openExportBtn: $("openExportBtn"),
+  resetAllBtn: $("resetAllBtn"),
+  reanalyzeBtn: $("reanalyzeBtn"),
+  metaFile: $("metaFile"),
+  metaExif: $("metaExif"),
+  metaDims: $("metaDims"),
+  metaEv: $("metaEv"),
+  metaClip: $("metaClip"),
+  viewSingleBtn: $("viewSingleBtn"),
+  viewSplitBtn: $("viewSplitBtn"),
+  viewSideBtn: $("viewSideBtn"),
+  beforeHoldBtn: $("beforeHoldBtn"),
+  cropToolBtn: $("cropToolBtn"),
+  activeStockPill: $("activeStockPill"),
+  renderTiming: $("renderTiming"),
+  zoomFitBtn: $("zoomFitBtn"),
+  zoomOutBtn: $("zoomOutBtn"),
+  zoomReadout: $("zoomReadout"),
+  zoomInBtn: $("zoomInBtn"),
+  zoom100Btn: $("zoom100Btn"),
+  stage: $("stage"),
+  stagePan: $("stagePan"),
+  compareFrame: $("compareFrame"),
+  stageOrigImg: $("stageOrigImg"),
+  wipeAfter: $("wipeAfter"),
+  stageEditImg: $("stageEditImg"),
+  wipeDivider: $("wipeDivider"),
+  beforeBadge: $("beforeBadge"),
+  afterBadge: $("afterBadge"),
+  cropOverlay: $("cropOverlay"),
+  cropBox: $("cropBox"),
+  cropDimsHint: $("cropDimsHint"),
+  cropCancelBtn: $("cropCancelBtn"),
+  cropApplyBtn: $("cropApplyBtn"),
+  sideFrame: $("sideFrame"),
+  sideOrigImg: $("sideOrigImg"),
+  sideEditImg: $("sideEditImg"),
+  sideEditTag: $("sideEditTag"),
+  prevPhotoBtn: $("prevPhotoBtn"),
+  photoIndexLabel: $("photoIndexLabel"),
+  nextPhotoBtn: $("nextPhotoBtn"),
+  quickExportBtn: $("quickExportBtn"),
+  histCanvas: $("histCanvas"),
+  clipShadowLed: $("clipShadowLed"),
+  clipHighLed: $("clipHighLed"),
+  stockFamilyBar: $("stockFamilyBar"),
+  stockGrid: $("stockGrid"),
+  stockStrengthWrap: $("stockStrengthWrap"),
+  resetPhotoBtn: $("resetPhotoBtn"),
+  curveCanvas: $("curveCanvas"),
+  resetCurveBtn: $("resetCurveBtn"),
+  hslBandBar: $("hslBandBar"),
+  hslActiveBandLabel: $("hslActiveBandLabel"),
+  resetHslBandBtn: $("resetHslBandBtn"),
+  slidersHsl: $("slidersHsl"),
+  wheelCanvas: $("wheelCanvas"),
+  wheelReadout: $("wheelReadout"),
+  resetZoneWheelBtn: $("resetZoneWheelBtn"),
+  rotLeftBtn: $("rotLeftBtn"),
+  rotRightBtn: $("rotRightBtn"),
+  flipHBtn: $("flipHBtn"),
+  toggleCropPanelBtn: $("toggleCropPanelBtn"),
+  filmstrip: $("filmstrip"),
+  exportDialog: $("exportDialog"),
+  expScope: $("expScope"),
+  expFormat: $("expFormat"),
+  expQuality: $("expQuality"),
+  expQualityVal: $("expQualityVal"),
+  expMaxEdge: $("expMaxEdge"),
+  expOutDir: $("expOutDir"),
+  expProgressWrap: $("expProgressWrap"),
+  expProgress: $("expProgress"),
+  expStatusText: $("expStatusText"),
+  runExportBtn: $("runExportBtn"),
+  folderDialog: $("folderDialog"),
+  folderPathInput: $("folderPathInput"),
+  resetConfirmDialog: $("resetConfirmDialog"),
+};
+
+// App State
+let appConfig = null;
+let photos = [];
+let activeName = null;
+let viewMode = "single";   // single | split | side
+let beforeHeld = false;
+let cropMode = false;
+let tempCrop = null;
+let activeStockFamily = "all";
+let activeHslBand = "red";
+let activeGradeZone = "shadows"; // shadows | midtones | highlights
+let copiedEdits = null;
+
+let zoomLevel = 1.0;
+let panX = 0;
+let panY = 0;
+
+let pushTimer = null;
+let pushTimerPhotoName = null;
+let pushInFlight = false;
+const pendingPushNames = new Set();
+let editGen = 0;
+
+const undoStacks = new Map(); // name -> { undo: string[], redo: string[] }
+const histOffscreen = document.createElement("canvas");
+histOffscreen.width = 160;
+histOffscreen.height = 120;
+const wheelBgCanvas = document.createElement("canvas");
+wheelBgCanvas.width = 164;
+wheelBgCanvas.height = 164;
+
+const cloneObj = (o) => JSON.parse(JSON.stringify(o));
+const activePhoto = () => photos.find((p) => p.name === activeName) || null;
+
+// ---- Native Slider CSS Sync (with bipolar midpoint fill) ----
+function syncSliderVisual(input, isBipolar = false) {
+  const min = parseFloat(input.min || "0");
+  const max = parseFloat(input.max || "100");
+  const val = parseFloat(input.value || "0");
+  const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+  if (isBipolar) {
+    const zeroPct = max > min ? ((0 - min) / (max - min)) * 100 : 50;
+    input.style.setProperty("--slider-fill-start", `${Math.min(zeroPct, pct)}%`);
+    input.style.setProperty("--slider-fill-end", `${Math.max(zeroPct, pct)}%`);
+  } else {
+    input.style.setProperty("--slider-fill-start", "0%");
+    input.style.setProperty("--slider-fill-end", `${pct}%`);
+  }
+}
+
+// ---- Undo / Redo History ----
+function getHistory(name) {
+  if (!undoStacks.has(name)) undoStacks.set(name, { undo: [], redo: [] });
+  return undoStacks.get(name);
+}
+
+function recordUndoSnapshot(photo, prevEditsSnapshot) {
+  if (!photo) return;
+  const h = getHistory(photo.name);
+  const str = JSON.stringify(prevEditsSnapshot);
+  if (h.undo.length === 0 || h.undo[h.undo.length - 1] !== str) {
+    h.undo.push(str);
+    if (h.undo.length > 40) h.undo.shift();
+  }
+  h.redo = [];
+  syncUndoButtons();
+}
+
+function syncUndoButtons() {
+  const h = activeName ? getHistory(activeName) : { undo: [], redo: [] };
+  els.undoBtn.disabled = h.undo.length === 0;
+  els.redoBtn.disabled = h.redo.length === 0;
+}
+
+function stepHistory(direction) {
+  const photo = activePhoto();
+  if (!photo) return;
+  const h = getHistory(photo.name);
+  const source = direction === "undo" ? h.undo : h.redo;
+  const dest = direction === "undo" ? h.redo : h.undo;
+  if (source.length === 0) return;
+
+  dest.push(JSON.stringify(photo.state.edits));
+  photo.state.edits = JSON.parse(source.pop());
+  syncAllDevelopControls(photo);
+  editGen += 1;
+  schedulePush(10);
+  syncUndoButtons();
+}
+
+// ---- Build Develop DOM Controls ----
+function buildSliderRow(def, onChangeCb, onResetSingleCb) {
+  const row = document.createElement("div");
+  row.className = "slider-row";
+
+  const head = document.createElement("div");
+  head.className = "slider-head";
+  const lbl = document.createElement("label");
+  lbl.htmlFor = "sl_" + def.key;
+  lbl.textContent = def.label;
+  lbl.title = "Double-click to reset";
+
+  const valEl = document.createElement("span");
+  valEl.className = "slider-val";
+  valEl.id = "val_" + def.key;
+  valEl.title = "Double-click to reset";
+
+  head.append(lbl, valEl);
+
+  const input = document.createElement("input");
+  input.type = "range";
+  input.className = "film-slider";
+  input.id = "sl_" + def.key;
+  input.min = String(def.min);
+  input.max = String(def.max);
+  input.step = String(def.step);
+  input.value = String(def.def);
+  input.dataset.bipolar = def.bipolar ? "1" : "0";
+  syncSliderVisual(input, def.bipolar);
+
+  let dragStartEdits = null;
+  const beginEdit = () => {
+    const p = activePhoto();
+    if (p && !dragStartEdits) dragStartEdits = cloneObj(p.state.edits);
+  };
+
+  input.addEventListener("pointerdown", beginEdit);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") beginEdit();
+  });
+
+  input.addEventListener("input", () => {
+    const val = parseFloat(input.value);
+    valEl.textContent = def.fmt(val);
+    input.setAttribute("aria-valuetext", def.fmt(val));
+    syncSliderVisual(input, def.bipolar);
+    onChangeCb(val);
+  });
+
+  input.addEventListener("change", () => {
+    const p = activePhoto();
+    if (p && dragStartEdits) {
+      recordUndoSnapshot(p, dragStartEdits);
+      dragStartEdits = null;
+    }
+    if (pushTimer !== null) schedulePush(10);
+  });
+
+  const resetSelf = () => {
+    const p = activePhoto();
+    if (!p) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    input.value = String(def.def);
+    valEl.textContent = def.fmt(def.def);
+    syncSliderVisual(input, def.bipolar);
+    onResetSingleCb(def.def);
+  };
+  lbl.addEventListener("dblclick", resetSelf);
+  valEl.addEventListener("dblclick", resetSelf);
+  input.addEventListener("dblclick", resetSelf);
+
+  row.append(head, input);
+  return row;
+}
+
+function buildDevelopControls() {
+  // Stock Strength slider inside Core panel
+  const strengthDef = {
+    key: "stock_strength",
+    label: "Film Sim Intensity",
+    min: 0,
+    max: 1.5,
+    step: 0.05,
+    def: 1.0,
+    bipolar: false,
+    fmt: (v) => `${Math.round(v * 100)}%`,
+  };
+  els.stockStrengthWrap.innerHTML = "";
+  els.stockStrengthWrap.appendChild(
+    buildSliderRow(
+      strengthDef,
+      (v) => updateEditField("stock_strength", v, 70),
+      (v) => updateEditField("stock_strength", v, 10)
+    )
+  );
+
+  // Accordion slider stacks
+  const mapTarget = {
+    light: $("slidersLight"),
+    color: $("slidersColor"),
+    presence: $("slidersPresence"),
+    optics: $("slidersOptics"),
+    grading: $("slidersGrading"),
+    crop: $("slidersCrop"),
+  };
+  for (const [grp, defs] of Object.entries(SLIDER_GROUPS)) {
+    const container = mapTarget[grp];
+    container.innerHTML = "";
+    for (const def of defs) {
+      container.appendChild(
+        buildSliderRow(
+          def,
+          (v) => updateEditField(def.key, v, grp === "crop" ? 110 : 75),
+          (v) => updateEditField(def.key, v, 10)
+        )
+      );
+    }
+  }
+
+  // 8-band HSL Selector & 3 Sliders
+  els.hslBandBar.innerHTML = "";
+  for (const [band, meta] of Object.entries(HSL_META)) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "hsl-pill";
+    b.dataset.band = band;
+    b.title = meta.label;
+    b.style.background = meta.color;
+    b.setAttribute("aria-label", meta.label);
+    b.addEventListener("click", () => {
+      activeHslBand = band;
+      syncHslControls();
+    });
+    els.hslBandBar.appendChild(b);
+  }
+
+  els.slidersHsl.innerHTML = "";
+  const hslDefs = [
+    { key: "hsl_hue", field: "hue", label: "Hue", min: -30, max: 30, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}°` },
+    { key: "hsl_sat", field: "sat", label: "Saturation", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+    { key: "hsl_lum", field: "lum", label: "Luminance", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
+  ];
+  for (const def of hslDefs) {
+    els.slidersHsl.appendChild(
+      buildSliderRow(
+        def,
+        (v) => {
+          const p = activePhoto();
+          if (!p) return;
+          p.state.edits.hsl[activeHslBand][def.field] = v;
+          editGen += 1;
+          schedulePush(75);
+        },
+        (v) => {
+          const p = activePhoto();
+          if (!p) return;
+          p.state.edits.hsl[activeHslBand][def.field] = v;
+          editGen += 1;
+          schedulePush(10);
+        }
+      )
+    );
+  }
+
+  // Quality readout slider inside Export modal
+  els.expQuality.addEventListener("input", () => {
+    els.expQualityVal.textContent = els.expQuality.value;
+    syncSliderVisual(els.expQuality, false);
+  });
+  els.expFormat.addEventListener("change", () => {
+    const lossless = els.expFormat.value === "png" || els.expFormat.value === "tiff";
+    els.expQuality.disabled = lossless;
+    els.expQualityVal.textContent = lossless ? "Lossless" : els.expQuality.value;
+  });
+  syncSliderVisual(els.expQuality, false);
+}
+
+function buildStockGrid() {
+  els.stockGrid.innerHTML = "";
+  for (const stock of appConfig.stocks) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "stock-card";
+    card.dataset.stockId = stock.stock_id;
+    card.dataset.family = stock.family || "c41";
+    card.setAttribute("role", "radio");
+    card.setAttribute("aria-checked", "false");
+    card.title = `${stock.display_name} — ${stock.tagline}`;
+
+    const dots = document.createElement("div");
+    dots.className = "stock-dots";
+    for (const c of stock.swatches) {
+      const dot = document.createElement("span");
+      dot.className = "stock-dot";
+      dot.style.background = c;
+      dots.appendChild(dot);
+    }
+    const name = document.createElement("span");
+    name.className = "stock-card-name";
+    name.textContent = stock.display_name
+      .replace(/^(Kodak |Fujifilm |Ilford |Agfa )/, "")
+      .replace("Lomography ", "Lomo ")
+      .replace("LomoChrome ", "Lomo ")
+      .replace("Ektachrome E100", "Ektachrome");
+    const cat = document.createElement("span");
+    cat.className = "stock-card-cat";
+    cat.textContent = stock.category;
+
+    card.append(dots, name, cat);
+    card.addEventListener("click", () => {
+      const p = activePhoto();
+      if (!p || p.state.edits.stock_id === stock.stock_id) return;
+      recordUndoSnapshot(p, cloneObj(p.state.edits));
+      const prevStock = appConfig.stocks.find((s) => s.stock_id === p.state.edits.stock_id);
+      p.state.edits.stock_id = stock.stock_id;
+      // Sync stock-native halation profile unless user manually tuned halation away from old stock default
+      if (!prevStock || Math.abs(p.state.edits.halation - prevStock.default_halation) < 0.5) {
+        p.state.edits.halation = stock.default_halation;
+        p.state.edits.halation_threshold = stock.default_halation_thresh;
+        p.state.edits.halation_spread = stock.default_halation_spread;
+      }
+      syncAllDevelopControls(p);
+      editGen += 1;
+      schedulePush(10);
+    });
+    els.stockGrid.appendChild(card);
+  }
+  syncStockFamilyFilter();
+}
+
+function syncStockFamilyFilter() {
+  for (const tab of els.stockFamilyBar.querySelectorAll("[data-family]")) {
+    tab.classList.toggle("active", tab.dataset.family === activeStockFamily);
+  }
+  for (const card of els.stockGrid.querySelectorAll(".stock-card")) {
+    const show = activeStockFamily === "all" || card.dataset.family === activeStockFamily;
+    card.hidden = !show;
+  }
+}
+
+function syncStockCards(stockId) {
+  const stock = appConfig.stocks.find((s) => s.stock_id === stockId);
+  els.activeStockPill.textContent = stock ? stock.display_name : stockId;
+  for (const btn of els.stockGrid.querySelectorAll(".stock-card")) {
+    const on = btn.dataset.stockId === stockId;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+  }
+  syncStockFamilyFilter();
+}
+
+function syncHslControls() {
+  const p = activePhoto();
+  els.hslActiveBandLabel.textContent = HSL_META[activeHslBand].label;
+  for (const b of els.hslBandBar.querySelectorAll(".hsl-pill")) {
+    b.classList.toggle("active", b.dataset.band === activeHslBand);
+  }
+  const adj = p ? p.state.edits.hsl[activeHslBand] : { hue: 0, sat: 0, lum: 0 };
+  const map = [
+    ["hsl_hue", adj.hue, v => `${v > 0 ? "+" : ""}${Math.round(v)}°`],
+    ["hsl_sat", adj.sat, v => `${v > 0 ? "+" : ""}${Math.round(v)}`],
+    ["hsl_lum", adj.lum, v => `${v > 0 ? "+" : ""}${Math.round(v)}`],
+  ];
+  for (const [k, v, fmt] of map) {
+    const sl = $("sl_" + k);
+    sl.value = String(v);
+    $("val_" + k).textContent = fmt(v);
+    syncSliderVisual(sl, true);
+  }
+}
+
+function syncAllDevelopControls(photo) {
+  const ed = photo.state.edits;
+  syncStockCards(ed.stock_id);
+
+  // Stock intensity
+  const slSt = $("sl_stock_strength");
+  slSt.value = String(ed.stock_strength ?? 1.0);
+  $("val_stock_strength").textContent = `${Math.round((ed.stock_strength ?? 1.0) * 100)}%`;
+  syncSliderVisual(slSt, false);
+
+  for (const def of ALL_TOP_SLIDERS) {
+    const val = Number(ed[def.key] ?? def.def);
+    const sl = $("sl_" + def.key);
+    sl.value = String(val);
+    $("val_" + def.key).textContent = def.fmt(val);
+    sl.setAttribute("aria-valuetext", def.fmt(val));
+    syncSliderVisual(sl, def.bipolar);
+  }
+
+  for (const b of document.querySelectorAll("#aspectRow [data-aspect]")) {
+    b.classList.toggle("btn-primary", b.dataset.aspect === ed.crop_aspect);
+  }
+  for (const b of document.querySelectorAll(".grade-tabs [data-zone]")) {
+    b.classList.toggle("active", b.dataset.zone === activeGradeZone);
+  }
+  syncHslControls();
+  drawToneCurve();
+  drawGradingWheel();
+}
+
+function updateEditField(key, val, delayMs = 75) {
+  const p = activePhoto();
+  if (!p) return;
+  p.state.edits[key] = val;
+  editGen += 1;
+  schedulePush(delayMs);
+}
+
+// ---- Live RGB + Luma Histogram ----
+function computeAndDrawHistogram(imgEl) {
+  const canvas = els.histCanvas;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  if (!imgEl.complete || imgEl.naturalWidth === 0) return;
+  const octx = histOffscreen.getContext("2d", { willReadFrequently: true });
+  octx.drawImage(imgEl, 0, 0, histOffscreen.width, histOffscreen.height);
+  const data = octx.getImageData(0, 0, histOffscreen.width, histOffscreen.height).data;
+
+  const rB = new Float32Array(256);
+  const gB = new Float32Array(256);
+  const bB = new Float32Array(256);
+  const lB = new Float32Array(256);
+  let total = 0;
+  let shadClip = 0;
+  let highClip = 0;
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const l = Math.min(255, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b));
+    rB[r] += 1;
+    gB[g] += 1;
+    bB[b] += 1;
+    lB[l] += 1;
+    total += 1;
+    if (l <= 2) shadClip += 1;
+    if (l >= 253) highClip += 1;
+  }
+
+  els.clipShadowLed.classList.toggle("shadow-active", shadClip / total > 0.015);
+  els.clipHighLed.classList.toggle("high-active", highClip / total > 0.015);
+
+  // Smooth slightly & ignore pure edge spikes for pleasing scale
+  let peak = 1;
+  for (let k = 4; k < 252; k++) {
+    peak = Math.max(peak, rB[k], gB[k], bB[k], lB[k]);
+  }
+  const scaleY = (H - 6) / (peak * 1.05);
+
+  // Subtle vertical quarters
+  ctx.strokeStyle = "rgba(255,255,255,0.06)";
+  ctx.lineWidth = 1;
+  for (const frac of [0.25, 0.5, 0.75]) {
+    const x = Math.round(frac * W) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+  }
+
+  const drawChannel = (bins, fill) => {
+    ctx.beginPath();
+    ctx.moveTo(0, H);
+    for (let x = 0; x < 256; x++) {
+      const px = (x / 255) * W;
+      const py = Math.max(2, H - bins[x] * scaleY);
+      ctx.lineTo(px, py);
+    }
+    ctx.lineTo(W, H);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+
+  ctx.globalCompositeOperation = "screen";
+  drawChannel(rB, "rgba(232, 74, 65, 0.45)");
+  drawChannel(gB, "rgba(75, 194, 107, 0.42)");
+  drawChannel(bB, "rgba(70, 140, 240, 0.45)");
+  ctx.globalCompositeOperation = "source-over";
+  drawChannel(lB, "rgba(236, 230, 220, 0.16)");
+}
+
+// ---- Interactive Tone Curve Editor ----
+function evaluateMonotoneCurve(pts, x) {
+  if (x <= pts[0][0]) return pts[0][1];
+  const n = pts.length;
+  if (x >= pts[n - 1][0]) return pts[n - 1][1];
+  let idx = 0;
+  for (let i = 0; i < n - 1; i++) {
+    if (x >= pts[i][0] && x <= pts[i + 1][0]) {
+      idx = i;
+      break;
+    }
+  }
+  const [x0, y0] = pts[idx];
+  const [x1, y1] = pts[idx + 1];
+  const h = Math.max(1e-5, x1 - x0);
+  const t = (x - x0) / h;
+
+  const slope = (i) => {
+    if (i === 0) return (pts[1][1] - pts[0][1]) / Math.max(1e-5, pts[1][0] - pts[0][0]);
+    if (i === n - 1) return (pts[n - 1][1] - pts[n - 2][1]) / Math.max(1e-5, pts[n - 1][0] - pts[n - 2][0]);
+    const sL = (pts[i][1] - pts[i - 1][1]) / Math.max(1e-5, pts[i][0] - pts[i - 1][0]);
+    const sR = (pts[i + 1][1] - pts[i][1]) / Math.max(1e-5, pts[i + 1][0] - pts[i][0]);
+    return sL * sR <= 0 ? 0 : (sL + sR) * 0.5;
+  };
+
+  const m0 = slope(idx);
+  const m1 = slope(idx + 1);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const h00 = 2 * t3 - 3 * t2 + 1;
+  const h10 = t3 - 2 * t2 + t;
+  const h01 = -2 * t3 + 3 * t2;
+  const h11 = t3 - t2;
+  return Math.max(0, Math.min(1, h00 * y0 + h10 * h * m0 + h01 * y1 + h11 * h * m1));
+}
+
+function drawToneCurve() {
+  const c = els.curveCanvas;
+  const ctx = c.getContext("2d");
+  const W = c.width;
+  const H = c.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Quarter grid & identity diagonal
+  ctx.strokeStyle = "rgba(255,255,255,0.08)";
+  ctx.lineWidth = 1;
+  for (const f of [0.25, 0.5, 0.75]) {
+    ctx.beginPath();
+    ctx.moveTo(f * W, 0);
+    ctx.lineTo(f * W, H);
+    ctx.moveTo(0, f * H);
+    ctx.lineTo(W, f * H);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "rgba(255,255,255,0.16)";
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  ctx.lineTo(W, 0);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const p = activePhoto();
+  const pts = p ? p.state.edits.curve_points : DEFAULT_CURVE;
+
+  ctx.strokeStyle = "#e6a83a";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i <= 120; i++) {
+    const x = i / 120;
+    const y = evaluateMonotoneCurve(pts, x);
+    const px = x * W;
+    const py = (1 - y) * H;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    ctx.beginPath();
+    ctx.arc(x * W, (1 - y) * H, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#ece6dc";
+    ctx.fill();
+    ctx.strokeStyle = "#e6a83a";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
+
+function initCurveEditor() {
+  const c = els.curveCanvas;
+  let dragIdx = -1;
+  let dragSnapshot = null;
+
+  const toNorm = (ev) => {
+    const r = c.getBoundingClientRect();
+    return [
+      Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)),
+      Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / r.height)),
+    ];
+  };
+
+  c.addEventListener("pointerdown", (ev) => {
+    const p = activePhoto();
+    if (!p) return;
+    const pts = p.state.edits.curve_points;
+    const [nx, ny] = toNorm(ev);
+
+    dragSnapshot = cloneObj(p.state.edits);
+    let best = -1;
+    let bestDist = 0.055;
+    for (let i = 0; i < pts.length; i++) {
+      const d = Math.hypot(pts[i][0] - nx, pts[i][1] - ny);
+      if (d < bestDist) {
+        best = i;
+        bestDist = d;
+      }
+    }
+    if (best >= 0) {
+      dragIdx = best;
+    } else if (pts.length < 9 && nx > 0.03 && nx < 0.97) {
+      pts.push([nx, ny]);
+      pts.sort((a, b) => a[0] - b[0]);
+      dragIdx = pts.findIndex((pt) => pt[0] === nx && pt[1] === ny);
+      drawToneCurve();
+      editGen += 1;
+      schedulePush(75);
+    }
+    if (dragIdx >= 0) c.setPointerCapture(ev.pointerId);
+  });
+
+  c.addEventListener("pointermove", (ev) => {
+    if (dragIdx < 0) return;
+    const p = activePhoto();
+    if (!p) return;
+    const pts = p.state.edits.curve_points;
+    const [nx, ny] = toNorm(ev);
+    if (dragIdx === 0) {
+      pts[0][0] = 0.0;
+      pts[0][1] = ny;
+    } else if (dragIdx === pts.length - 1) {
+      pts[dragIdx][0] = 1.0;
+      pts[dragIdx][1] = ny;
+    } else {
+      const minX = pts[dragIdx - 1][0] + 0.025;
+      const maxX = pts[dragIdx + 1][0] - 0.025;
+      pts[dragIdx][0] = Math.max(minX, Math.min(maxX, nx));
+      pts[dragIdx][1] = ny;
+    }
+    drawToneCurve();
+    editGen += 1;
+    schedulePush(75);
+  });
+
+  const endDrag = () => {
+    if (dragIdx >= 0 && dragSnapshot) {
+      recordUndoSnapshot(activePhoto(), dragSnapshot);
+    }
+    dragIdx = -1;
+    dragSnapshot = null;
+  };
+  c.addEventListener("pointerup", endDrag);
+  c.addEventListener("pointercancel", endDrag);
+
+  c.addEventListener("dblclick", (ev) => {
+    const p = activePhoto();
+    if (!p) return;
+    const pts = p.state.edits.curve_points;
+    const [nx, ny] = toNorm(ev);
+    for (let i = 1; i < pts.length - 1; i++) {
+      if (Math.hypot(pts[i][0] - nx, pts[i][1] - ny) < 0.06) {
+        recordUndoSnapshot(p, cloneObj(p.state.edits));
+        pts.splice(i, 1);
+        drawToneCurve();
+        editGen += 1;
+        schedulePush(15);
+        return;
+      }
+    }
+  });
+
+  els.resetCurveBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (!p) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    p.state.edits.curve_points = cloneObj(DEFAULT_CURVE);
+    drawToneCurve();
+    editGen += 1;
+    schedulePush(10);
+  });
+}
+
+// ---- Interactive 2D Color Grading Wheel ----
+function buildWheelBackground() {
+  const c = wheelBgCanvas;
+  const ctx = c.getContext("2d");
+  const W = c.width;
+  const H = c.height;
+  const cx = W / 2;
+  const cy = H / 2;
+  const rad = Math.min(cx, cy) - 4;
+  const imgData = ctx.createImageData(W, H);
+  const d = imgData.data;
+
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const dx = x - cx;
+      const dy = cy - y;
+      const r = Math.hypot(dx, dy) / rad;
+      const idx = (y * W + x) * 4;
+      if (r <= 1.0) {
+        const hue = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+        const sat = r;
+        // HSL-ish disc to RGB (lightness ~ 0.55)
+        const cCh = sat * 0.85;
+        const hp = hue / 60;
+        const xv = cCh * (1 - Math.abs((hp % 2) - 1));
+        let rr = 0, gg = 0, bb = 0;
+        if (hp < 1) [rr, gg, bb] = [cCh, xv, 0];
+        else if (hp < 2) [rr, gg, bb] = [xv, cCh, 0];
+        else if (hp < 3) [rr, gg, bb] = [0, cCh, xv];
+        else if (hp < 4) [rr, gg, bb] = [0, xv, cCh];
+        else if (hp < 5) [rr, gg, bb] = [xv, 0, cCh];
+        else [rr, gg, bb] = [cCh, 0, xv];
+        const m = 0.25 + (1 - sat) * 0.30;
+        d[idx] = Math.round((rr + m) * 255);
+        d[idx + 1] = Math.round((gg + m) * 255);
+        d[idx + 2] = Math.round((bb + m) * 255);
+        d[idx + 3] = 255;
+      } else {
+        d[idx + 3] = 0;
+      }
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+}
+
+function drawGradingWheel() {
+  const c = els.wheelCanvas;
+  const ctx = c.getContext("2d");
+  const W = c.width;
+  const H = c.height;
+  const cx = W / 2;
+  const cy = H / 2;
+  const rad = Math.min(cx, cy) - 4;
+  ctx.clearRect(0, 0, W, H);
+  ctx.drawImage(wheelBgCanvas, 0, 0);
+
+  ctx.strokeStyle = "rgba(0,0,0,0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+  ctx.moveTo(cx - 6, cy);
+  ctx.lineTo(cx + 6, cy);
+  ctx.moveTo(cx, cy - 6);
+  ctx.lineTo(cx, cy + 6);
+  ctx.stroke();
+
+  const p = activePhoto();
+  const hKey = `grade_${activeGradeZone}_hue`;
+  const sKey = `grade_${activeGradeZone}_sat`;
+  const hue = p ? p.state.edits[hKey] : 45;
+  const sat = p ? p.state.edits[sKey] : 0;
+  els.wheelReadout.textContent = `Hue ${Math.round(hue)}° · Sat ${Math.round(sat)}%`;
+
+  const angle = (hue * Math.PI) / 180;
+  const dist = (sat / 100) * rad;
+  const px = cx + dist * Math.cos(angle);
+  const py = cy - dist * Math.sin(angle);
+
+  ctx.beginPath();
+  ctx.arc(px, py, 6, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.strokeStyle = "#141210";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function initGradingWheel() {
+  buildWheelBackground();
+  const c = els.wheelCanvas;
+  let dragging = false;
+  let dragSnap = null;
+
+  const updateFromPointer = (ev) => {
+    const p = activePhoto();
+    if (!p) return;
+    const r = c.getBoundingClientRect();
+    const dx = ev.clientX - (r.left + r.width / 2);
+    const dy = (r.top + r.height / 2) - ev.clientY;
+    const rad = Math.min(r.width, r.height) / 2 - 4;
+    const sat = Math.min(100, Math.max(0, (Math.hypot(dx, dy) / rad) * 100));
+    const hue = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+    p.state.edits[`grade_${activeGradeZone}_hue`] = Math.round(hue);
+    p.state.edits[`grade_${activeGradeZone}_sat`] = Math.round(sat);
+    drawGradingWheel();
+    editGen += 1;
+    schedulePush(75);
+  };
+
+  c.addEventListener("pointerdown", (ev) => {
+    const p = activePhoto();
+    if (!p) return;
+    dragging = true;
+    dragSnap = cloneObj(p.state.edits);
+    c.setPointerCapture(ev.pointerId);
+    updateFromPointer(ev);
+  });
+  c.addEventListener("pointermove", (ev) => {
+    if (dragging) updateFromPointer(ev);
+  });
+  const endWheel = () => {
+    if (dragging && dragSnap) recordUndoSnapshot(activePhoto(), dragSnap);
+    dragging = false;
+    dragSnap = null;
+  };
+  c.addEventListener("pointerup", endWheel);
+  c.addEventListener("pointercancel", endWheel);
+
+  for (const btn of document.querySelectorAll(".grade-tabs [data-zone]")) {
+    btn.addEventListener("click", () => {
+      activeGradeZone = btn.dataset.zone;
+      for (const b of document.querySelectorAll(".grade-tabs [data-zone]")) {
+        b.classList.toggle("active", b === btn);
+      }
+      drawGradingWheel();
+    });
+  }
+
+  els.resetZoneWheelBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (!p) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    p.state.edits[`grade_${activeGradeZone}_sat`] = 0;
+    drawGradingWheel();
+    editGen += 1;
+    schedulePush(10);
+  });
+}
+
+// ---- Stage View Modes, Split Wipe, Zoom & Pan ----
+function applyZoomTransform() {
+  els.stagePan.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
+  els.zoomReadout.textContent = Math.abs(zoomLevel - 1.0) < 0.02 ? "Fit" : `${Math.round(zoomLevel * 100)}%`;
+}
+
+function resetZoom() {
+  zoomLevel = 1.0;
+  panX = 0;
+  panY = 0;
+  applyZoomTransform();
+}
+
+function setViewMode(mode) {
+  viewMode = mode;
+  for (const b of document.querySelectorAll("[data-view]")) {
+    b.classList.toggle("active", b.dataset.view === mode);
+  }
+  const showSide = mode === "side" && !cropMode;
+  els.compareFrame.hidden = showSide;
+  els.sideFrame.hidden = !showSide;
+  const isSplit = mode === "split" && !cropMode && !beforeHeld;
+  els.compareFrame.classList.toggle("split-mode", isSplit);
+  els.wipeDivider.hidden = !isSplit;
+  els.beforeBadge.hidden = !isSplit && !beforeHeld;
+  els.afterBadge.hidden = !isSplit;
+
+  // Before/hold only hides edited wipe overlay in single mode
+  els.wipeAfter.style.visibility = beforeHeld && !cropMode ? "hidden" : "visible";
+  const p = activePhoto();
+  if (p) refreshStageSources(p, false);
+}
+
+function initSplitAndZoom() {
+  let draggingSplit = false;
+  let splitRect = null;
+
+  const updateSplit = (clientX) => {
+    if (!splitRect) return;
+    const pct = Math.max(2, Math.min(98, ((clientX - splitRect.left) / splitRect.width) * 100));
+    els.compareFrame.style.setProperty("--split-pos", `${pct}%`);
+  };
+
+  els.wipeDivider.addEventListener("pointerdown", (ev) => {
+    ev.stopPropagation();
+    draggingSplit = true;
+    splitRect = els.compareFrame.getBoundingClientRect();
+    els.wipeDivider.setPointerCapture(ev.pointerId);
+  });
+  els.wipeDivider.addEventListener("pointermove", (ev) => {
+    if (draggingSplit) updateSplit(ev.clientX);
+  });
+  const endSplit = () => { draggingSplit = false; splitRect = null; };
+  els.wipeDivider.addEventListener("pointerup", endSplit);
+  els.wipeDivider.addEventListener("pointercancel", endSplit);
+
+  // Wheel Zoom & Drag Pan on stage
+  els.stage.addEventListener("wheel", (ev) => {
+    ev.preventDefault();
+    const factor = ev.deltaY < 0 ? 1.12 : 0.89;
+    zoomLevel = Math.max(1.0, Math.min(4.5, zoomLevel * factor));
+    if (zoomLevel <= 1.02) {
+      zoomLevel = 1.0;
+      panX = 0;
+      panY = 0;
+    }
+    applyZoomTransform();
+  }, { passive: false });
+
+  let panning = false;
+  let lastX = 0, lastY = 0;
+  els.stage.addEventListener("pointerdown", (ev) => {
+    if (zoomLevel <= 1.01 || cropMode || ev.target.closest("#wipeDivider")) return;
+    panning = true;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    els.stage.setPointerCapture(ev.pointerId);
+  });
+  els.stage.addEventListener("pointermove", (ev) => {
+    if (!panning) return;
+    panX += ev.clientX - lastX;
+    panY += ev.clientY - lastY;
+    lastX = ev.clientX;
+    lastY = ev.clientY;
+    applyZoomTransform();
+  });
+  const endPan = () => { panning = false; };
+  els.stage.addEventListener("pointerup", endPan);
+  els.stage.addEventListener("pointercancel", endPan);
+
+  els.zoomFitBtn.addEventListener("click", resetZoom);
+  els.zoom100Btn.addEventListener("click", () => {
+    const img = els.stageEditImg;
+    if (img.complete && img.naturalWidth > 0) {
+      const dispW = img.getBoundingClientRect().width / Math.max(zoomLevel, 0.1);
+      zoomLevel = Math.max(1.25, Math.min(3.5, img.naturalWidth / Math.max(100, dispW)));
+    } else {
+      zoomLevel = 2.0;
+    }
+    panX = 0;
+    panY = 0;
+    applyZoomTransform();
+  });
+  els.zoomInBtn.addEventListener("click", () => {
+    zoomLevel = Math.min(4.5, zoomLevel * 1.25);
+    applyZoomTransform();
+  });
+  els.zoomOutBtn.addEventListener("click", () => {
+    zoomLevel = Math.max(1.0, zoomLevel / 1.25);
+    if (zoomLevel <= 1.02) resetZoom();
+    else applyZoomTransform();
+  });
+
+  for (const b of document.querySelectorAll("[data-view]")) {
+    b.addEventListener("click", () => setViewMode(b.dataset.view));
+  }
+  const setBefore = (held) => {
+    beforeHeld = held;
+    els.beforeHoldBtn.classList.toggle("btn-primary", held);
+    setViewMode(viewMode);
+  };
+  els.beforeHoldBtn.addEventListener("pointerdown", () => setBefore(true));
+  els.beforeHoldBtn.addEventListener("pointerup", () => setBefore(false));
+  els.beforeHoldBtn.addEventListener("pointerleave", () => { if (beforeHeld) setBefore(false); });
+}
+
+// ---- Interactive Crop Overlay ----
+function renderCropBox() {
+  if (!tempCrop) return;
+  els.cropBox.style.left = `${tempCrop.x * 100}%`;
+  els.cropBox.style.top = `${tempCrop.y * 100}%`;
+  els.cropBox.style.width = `${tempCrop.w * 100}%`;
+  els.cropBox.style.height = `${tempCrop.h * 100}%`;
+  els.cropDimsHint.textContent = `${Math.round(tempCrop.w * 100)}% × ${Math.round(tempCrop.h * 100)}%`;
+}
+
+function getAspectNumeric(aspectStr, imgW, imgH) {
+  if (aspectStr === "free") return null;
+  if (aspectStr === "original") return imgW / Math.max(1, imgH);
+  const [a, b] = aspectStr.split(":").map(Number);
+  return a && b ? a / b : null;
+}
+
+function fitCropToAspect(aspectStr) {
+  const p = activePhoto();
+  if (!p) return;
+  const img = els.stageEditImg;
+  const ratio = getAspectNumeric(aspectStr, img.naturalWidth || 3, img.naturalHeight || 2);
+  if (!ratio) return;
+
+  const target = tempCrop || {
+    x: p.state.edits.crop_x,
+    y: p.state.edits.crop_y,
+    w: p.state.edits.crop_w,
+    h: p.state.edits.crop_h,
+  };
+  const imgRatio = (img.naturalWidth || 3) / Math.max(1, img.naturalHeight || 2);
+  // Normalized rect ratio = (w * imgW) / (h * imgH) = ratio => h_norm = w_norm * imgRatio / ratio
+  let nw = target.w;
+  let nh = (nw * imgRatio) / ratio;
+  if (nh > 1.0) {
+    nh = 1.0;
+    nw = (nh * ratio) / imgRatio;
+  }
+  const cx = Math.min(1 - nw, Math.max(0, target.x + (target.w - nw) / 2));
+  const cy = Math.min(1 - nh, Math.max(0, target.y + (target.h - nh) / 2));
+  tempCrop = { x: cx, y: cy, w: nw, h: nh };
+  if (cropMode) renderCropBox();
+}
+
+function enterCropMode() {
+  const p = activePhoto();
+  if (!p) return;
+  cropMode = true;
+  resetZoom();
+  els.cropToolBtn.setAttribute("aria-pressed", "true");
+  tempCrop = {
+    x: p.state.edits.crop_x,
+    y: p.state.edits.crop_y,
+    w: p.state.edits.crop_w,
+    h: p.state.edits.crop_h,
+  };
+  setViewMode(viewMode);
+  els.cropOverlay.hidden = false;
+  refreshStageSources(p, true);
+  renderCropBox();
+}
+
+function exitCropMode(applyChanges) {
+  if (!cropMode) return;
+  const p = activePhoto();
+  if (applyChanges && p && tempCrop) {
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    p.state.edits.crop_x = tempCrop.x;
+    p.state.edits.crop_y = tempCrop.y;
+    p.state.edits.crop_w = tempCrop.w;
+    p.state.edits.crop_h = tempCrop.h;
+    editGen += 1;
+    schedulePush(10);
+  }
+  cropMode = false;
+  tempCrop = null;
+  els.cropToolBtn.setAttribute("aria-pressed", "false");
+  els.cropOverlay.hidden = true;
+  setViewMode(viewMode);
+}
+
+function initCropOverlay() {
+  let mode = null;
+  let startRect = null;
+  let startCrop = null;
+  let startX = 0, startY = 0;
+
+  els.cropBox.addEventListener("pointerdown", (ev) => {
+    if (!cropMode || !tempCrop) return;
+    ev.stopPropagation();
+    const hEl = ev.target.closest(".crop-handle");
+    mode = hEl ? hEl.dataset.handle : "move";
+    startRect = els.cropOverlay.getBoundingClientRect();
+    startCrop = { ...tempCrop };
+    startX = ev.clientX;
+    startY = ev.clientY;
+    els.cropBox.setPointerCapture(ev.pointerId);
+  });
+
+  els.cropBox.addEventListener("pointermove", (ev) => {
+    if (!mode || !startRect || !startCrop) return;
+    const dx = (ev.clientX - startX) / Math.max(1, startRect.width);
+    const dy = (ev.clientY - startY) / Math.max(1, startRect.height);
+    let { x, y, w, h } = startCrop;
+
+    if (mode === "move") {
+      x = Math.max(0, Math.min(1 - w, x + dx));
+      y = Math.max(0, Math.min(1 - h, y + dy));
+    } else {
+      const minS = 0.08;
+      if (mode.includes("w")) {
+        const nx = Math.max(0, Math.min(x + w - minS, x + dx));
+        w = w + (x - nx);
+        x = nx;
+      }
+      if (mode.includes("e")) {
+        w = Math.max(minS, Math.min(1 - x, w + dx));
+      }
+      if (mode.includes("n")) {
+        const ny = Math.max(0, Math.min(y + h - minS, y + dy));
+        h = h + (y - ny);
+        y = ny;
+      }
+      if (mode.includes("s")) {
+        h = Math.max(minS, Math.min(1 - y, h + dy));
+      }
+
+      const p = activePhoto();
+      const aspect = p ? p.state.edits.crop_aspect : "free";
+      const ratio = getAspectNumeric(aspect, els.stageEditImg.naturalWidth || 3, els.stageEditImg.naturalHeight || 2);
+      if (ratio) {
+        const imgRatio = (els.stageEditImg.naturalWidth || 3) / Math.max(1, els.stageEditImg.naturalHeight || 2);
+        h = Math.min(1 - y, (w * imgRatio) / ratio);
+        w = Math.min(1 - x, (h * ratio) / imgRatio);
+      }
+    }
+    tempCrop = { x, y, w, h };
+    renderCropBox();
+  });
+
+  const endCropDrag = () => { mode = null; startRect = null; };
+  els.cropBox.addEventListener("pointerup", endCropDrag);
+  els.cropBox.addEventListener("pointercancel", endCropDrag);
+
+  els.cropToolBtn.addEventListener("click", () => {
+    if (cropMode) exitCropMode(true);
+    else enterCropMode();
+  });
+  els.toggleCropPanelBtn.addEventListener("click", () => {
+    if (cropMode) exitCropMode(true);
+    else enterCropMode();
+  });
+  els.cropApplyBtn.addEventListener("click", () => exitCropMode(true));
+  els.cropCancelBtn.addEventListener("click", () => exitCropMode(false));
+
+  for (const b of document.querySelectorAll("#aspectRow [data-aspect]")) {
+    b.addEventListener("click", () => {
+      const p = activePhoto();
+      if (!p) return;
+      p.state.edits.crop_aspect = b.dataset.aspect;
+      for (const x of document.querySelectorAll("#aspectRow [data-aspect]")) {
+        x.classList.toggle("btn-primary", x === b);
+      }
+      if (!cropMode) enterCropMode();
+      fitCropToAspect(b.dataset.aspect);
+    });
+  }
+}
+
+// ---- Server Communication (Serialized State Push) ----
+function refreshStageSources(photo, forceUncropped = false) {
+  const ts = `?t=${Date.now()}`;
+  const uncropParam = forceUncropped || cropMode ? "&uncropped=1" : "";
+  const matchOrig = cropMode ? "" : "&match=1";
+  const origSrc = `/api/photos/${encodeURIComponent(photo.name)}/original${ts}${matchOrig}`;
+  const editSrc = `/api/photos/${encodeURIComponent(photo.name)}/edited${ts}${uncropParam}`;
+
+  els.stageOrigImg.src = origSrc;
+  els.stageEditImg.src = editSrc;
+  if (viewMode === "side") {
+    els.sideOrigImg.src = origSrc;
+    els.sideEditImg.src = editSrc;
+  }
+}
+
+function schedulePush(delayMs = 75) {
+  clearTimeout(pushTimer);
+  pushTimerPhotoName = activeName;
+  pushTimer = setTimeout(() => {
+    const targetName = pushTimerPhotoName;
+    pushTimer = null;
+    pushTimerPhotoName = null;
+    const target = photos.find((x) => x.name === targetName) || activePhoto();
+    void pushStateToServer(target);
+  }, delayMs);
+}
+
+async function pushStateToServer(targetPhoto = null) {
+  const photo = targetPhoto || activePhoto();
+  if (!photo) return;
+  if (pushInFlight) {
+    pendingPushNames.add(photo.name);
+    return;
+  }
+  pushInFlight = true;
+  if (pushTimerPhotoName === photo.name) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    pushTimerPhotoName = null;
+  }
+
+  if (photo.name === activeName) {
+    els.renderTiming.textContent = "Rendering…";
+  }
+  const sentGen = editGen;
+  const payload = cloneObj(photo.state.edits);
+
+  try {
+    const resp = await fetch(`/api/photos/${encodeURIComponent(photo.name)}/state`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      if (photo.name === activeName) els.renderTiming.textContent = "Render error";
+      return;
+    }
+    const data = await resp.json();
+    const sameActive = photo.name === activeName;
+    if (!sameActive || editGen === sentGen) {
+      photo.state = data.state;
+    } else {
+      photo.state.last_render_ms = data.state.last_render_ms;
+      pendingPushNames.add(photo.name);
+    }
+
+    // Update filmstrip live thumbnail!
+    const thumbImg = els.filmstrip.querySelector(`.strip-card[data-name="${CSS.escape(photo.name)}"] img`);
+    if (thumbImg) thumbImg.src = `/api/photos/${encodeURIComponent(photo.name)}/thumb?t=${Date.now()}`;
+
+    if (sameActive) {
+      refreshStageSources(photo, cropMode);
+      els.renderTiming.textContent = `${photo.state.last_render_ms} ms`;
+      syncStockCards(photo.state.edits.stock_id);
+      els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
+    }
+  } finally {
+    pushInFlight = false;
+    if (pendingPushNames.size > 0) {
+      const [nextName] = pendingPushNames;
+      pendingPushNames.delete(nextName);
+      const nextPhoto = photos.find((x) => x.name === nextName);
+      if (nextPhoto) void pushStateToServer(nextPhoto);
+    }
+  }
+}
+
+// ---- Photo Selection & Metadata Display ----
+function renderFilmstrip() {
+  els.filmstrip.innerHTML = "";
+  for (const p of photos) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "strip-card";
+    card.dataset.name = p.name;
+    card.setAttribute("role", "option");
+    card.innerHTML = `
+      <div class="strip-thumb">
+        <img src="/api/photos/${encodeURIComponent(p.name)}/thumb?t=${Date.now()}" alt="${p.stem}" loading="lazy" />
+      </div>
+      <div class="strip-meta">
+        <span class="strip-name">${p.stem}</span>
+        <span class="strip-badges"></span>
+      </div>
+    `;
+    card.addEventListener("click", () => selectPhoto(p.name));
+    els.filmstrip.appendChild(card);
+  }
+  renderFilmstripCards();
+}
+
+function renderFilmstripCards() {
+  const idx = photos.findIndex((p) => p.name === activeName);
+  els.photoIndexLabel.textContent = photos.length ? `${Math.max(1, idx + 1)} / ${photos.length}` : "0 / 0";
+  els.prevPhotoBtn.disabled = idx <= 0;
+  els.nextPhotoBtn.disabled = idx < 0 || idx >= photos.length - 1;
+
+  for (const card of els.filmstrip.querySelectorAll(".strip-card")) {
+    const name = card.dataset.name;
+    const p = photos.find((x) => x.name === name);
+    if (!p) continue;
+    const isAct = name === activeName;
+    card.classList.toggle("active", isAct);
+    card.setAttribute("aria-selected", isAct ? "true" : "false");
+
+    const badges = card.querySelector(".strip-badges");
+    badges.innerHTML = p.state.exported_file ? `<span class="sb-exp">JPG</span>` : "";
+  }
+}
+
+function selectPhoto(name) {
+  const prev = activePhoto();
+  if (prev && prev.name !== name && pushTimer !== null && pushTimerPhotoName === prev.name) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    pushTimerPhotoName = null;
+    void pushStateToServer(prev);
+  }
+  if (cropMode) exitCropMode(false);
+  activeName = name;
+  activeStockFamily = "all";
+  activeHslBand = "red";
+  activeGradeZone = "shadows";
+  resetZoom();
+  const p = activePhoto();
+  if (!p) return;
+
+  refreshStageSources(p, false);
+  const t = p.telemetry;
+  els.metaFile.textContent = p.name;
+  const exifTokens = (t.exif_summary || "—")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  els.metaExif.replaceChildren(
+    ...exifTokens.flatMap((tok, idx) => {
+      const nodes = [];
+      if (idx > 0) {
+        const dot = document.createElement("span");
+        dot.className = "exif-subdot";
+        dot.setAttribute("aria-hidden", "true");
+        dot.textContent = "·";
+        nodes.push(dot);
+      }
+      const sp = document.createElement("span");
+      sp.className = "exif-tok";
+      sp.textContent = tok;
+      nodes.push(sp);
+      return nodes;
+    })
+  );
+  els.metaExif.title = t.exif_summary;
+  els.metaDims.textContent = `${t.width} × ${t.height}`;
+  els.metaEv.textContent = `${t.estimated_ev_from_midgray >= 0 ? "+" : ""}${t.estimated_ev_from_midgray.toFixed(2)} EV`;
+  els.metaClip.textContent = `Clip ${t.clipped_highlight_pct.toFixed(1)}% / ${t.crushed_shadow_pct.toFixed(1)}%`;
+  els.renderTiming.textContent = p.state.last_render_ms ? `${p.state.last_render_ms} ms` : "Ready";
+
+  syncAllDevelopControls(p);
+  els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
+  syncUndoButtons();
+  renderFilmstripCards();
+
+  const card = els.filmstrip.querySelector(`.strip-card[data-name="${CSS.escape(name)}"]`);
+  if (card) card.scrollIntoView({ inline: "nearest", block: "nearest" });
+}
+
+// ---- Section Resets, Batch Copy/Sync, Export, Folder Load ----
+function resetSection(groupName) {
+  const p = activePhoto();
+  if (!p) return;
+  recordUndoSnapshot(p, cloneObj(p.state.edits));
+  const def = appConfig.default_edits;
+  if (groupName === "light") {
+    for (const k of ["exposure_ev", "contrast", "highlights", "shadows", "whites", "blacks"]) {
+      p.state.edits[k] = def[k];
+    }
+    p.state.edits.curve_points = cloneObj(DEFAULT_CURVE);
+  } else if (groupName === "color") {
+    for (const k of ["wb_temp_k", "wb_tint", "vibrance", "saturation"]) {
+      p.state.edits[k] = def[k];
+    }
+  } else if (groupName === "presence") {
+    for (const k of ["clarity", "dehaze", "sharpening"]) {
+      p.state.edits[k] = def[k];
+    }
+  } else if (groupName === "hsl") {
+    p.state.edits.hsl = cloneObj(def.hsl);
+  } else if (groupName === "grading") {
+    for (const k of ["grade_shadows_hue", "grade_shadows_sat", "grade_midtones_hue", "grade_midtones_sat", "grade_highlights_hue", "grade_highlights_sat", "grade_balance"]) {
+      p.state.edits[k] = def[k];
+    }
+  } else if (groupName === "optics") {
+    const stock = appConfig.stocks.find((s) => s.stock_id === p.state.edits.stock_id);
+    for (const k of ["vignette", "vignette_midpoint", "bloom", "bloom_radius"]) {
+      p.state.edits[k] = def[k];
+    }
+    p.state.edits.halation = stock ? stock.default_halation : def.halation;
+    p.state.edits.halation_threshold = stock ? stock.default_halation_thresh : def.halation_threshold;
+    p.state.edits.halation_spread = stock ? stock.default_halation_spread : def.halation_spread;
+  } else if (groupName === "crop") {
+    for (const k of ["rotate_deg", "rotate_90", "flip_h", "crop_x", "crop_y", "crop_w", "crop_h", "crop_aspect"]) {
+      p.state.edits[k] = def[k];
+    }
+    if (cropMode) {
+      tempCrop = { x: 0, y: 0, w: 1, h: 1 };
+      renderCropBox();
+    }
+  }
+  syncAllDevelopControls(p);
+  editGen += 1;
+  schedulePush(10);
+}
+
+async function runExportBatch(items, opts) {
+  els.expProgressWrap.hidden = false;
+  els.expProgress.max = Math.max(1, items.length);
+  els.expProgress.value = 0;
+  els.runExportBtn.disabled = true;
+
+  let done = 0;
+  try {
+    for (const p of items) {
+      els.expStatusText.textContent = `Exporting ${done + 1}/${items.length} · ${p.stem}`;
+      const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(opts),
+      });
+      if (!resp.ok) throw new Error(await resp.text());
+      const res = await resp.json();
+      p.state.exported_file = res.exported_file;
+      done += 1;
+      els.expProgress.value = done;
+      els.expStatusText.textContent = `${done}/${items.length} saved (${res.width}×${res.height}, ${res.size_mb} MB)`;
+      renderFilmstripCards();
+    }
+  } catch (err) {
+    els.expStatusText.textContent = `Export error: ${err.message}`;
+  } finally {
+    els.runExportBtn.disabled = false;
+  }
+}
+
+async function loadWorkspaceData() {
+  const [cfgResp, photosResp] = await Promise.all([
+    fetch("/api/config"),
+    fetch("/api/photos"),
+  ]);
+  appConfig = await cfgResp.json();
+  photos = await photosResp.json();
+
+  els.folderLabel.textContent = appConfig.raw_dir;
+  els.folderLabel.title = appConfig.raw_dir;
+  els.expOutDir.value = appConfig.export_dir;
+
+  buildStockGrid();
+  renderFilmstrip();
+
+  if (photos.length > 0) {
+    const keep = photos.find((x) => x.name === activeName);
+    selectPhoto(keep ? keep.name : photos[0].name);
+  } else {
+    activeName = null;
+  }
+}
+
+function wireEvents() {
+  // Compute histogram automatically on every edited image decode!
+  els.stageEditImg.addEventListener("load", () => {
+    computeAndDrawHistogram(els.stageEditImg);
+  });
+
+  // Film Emulsion Family Filter Tabs
+  for (const tab of els.stockFamilyBar.querySelectorAll("[data-family]")) {
+    tab.addEventListener("click", () => {
+      activeStockFamily = tab.dataset.family || "all";
+      syncStockFamilyFilter();
+    });
+  }
+
+  // Shortcuts dialog, Prev/Next navigation, & Filmstrip toggle
+  els.shortcutsBtn.addEventListener("click", () => els.shortcutsDialog.showModal());
+  els.prevPhotoBtn.addEventListener("click", () => {
+    const idx = photos.findIndex((p) => p.name === activeName);
+    if (idx > 0) selectPhoto(photos[idx - 1].name);
+  });
+  els.nextPhotoBtn.addEventListener("click", () => {
+    const idx = photos.findIndex((p) => p.name === activeName);
+    if (idx >= 0 && idx < photos.length - 1) selectPhoto(photos[idx + 1].name);
+  });
+  els.toggleStripBtn.addEventListener("click", () => {
+    const collapsed = els.studioShell.classList.toggle("strip-collapsed");
+    els.toggleStripBtn.setAttribute("aria-pressed", collapsed ? "false" : "true");
+  });
+
+  // Undo / Redo / Copy / Paste / Sync
+  els.undoBtn.addEventListener("click", () => stepHistory("undo"));
+  els.redoBtn.addEventListener("click", () => stepHistory("redo"));
+
+  els.copyEditsBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (!p) return;
+    copiedEdits = cloneObj(p.state.edits);
+    els.pasteEditsBtn.disabled = false;
+    els.renderTiming.textContent = "Settings copied";
+  });
+
+  els.pasteEditsBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (!p || !copiedEdits) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    const geom = {
+      rotate_deg: p.state.edits.rotate_deg,
+      rotate_90: p.state.edits.rotate_90,
+      flip_h: p.state.edits.flip_h,
+      crop_x: p.state.edits.crop_x,
+      crop_y: p.state.edits.crop_y,
+      crop_w: p.state.edits.crop_w,
+      crop_h: p.state.edits.crop_h,
+      crop_aspect: p.state.edits.crop_aspect,
+    };
+    p.state.edits = { ...cloneObj(copiedEdits), ...geom };
+    syncAllDevelopControls(p);
+    editGen += 1;
+    schedulePush(10);
+  });
+
+  els.syncAllBtn.addEventListener("click", async () => {
+    const p = activePhoto();
+    if (!p || photos.length === 0) return;
+    els.syncAllBtn.disabled = true;
+    els.renderTiming.textContent = `Syncing ${photos.length} photos…`;
+    try {
+      const resp = await fetch("/api/batch/apply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          edits: p.state.edits,
+          target_names: photos.map((x) => x.name),
+        }),
+      });
+      if (resp.ok) {
+        const res = await resp.json();
+        for (const u of res.updated) {
+          const item = photos.find((x) => x.name === u.name);
+          if (item) item.state = u.state;
+        }
+        renderFilmstrip();
+        els.renderTiming.textContent = `Synced ${res.count} photos`;
+      }
+    } finally {
+      els.syncAllBtn.disabled = false;
+    }
+  });
+
+  // Mini section resets inside accordion <summary> without toggling <details>
+  for (const btn of document.querySelectorAll("[data-reset-group]")) {
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      resetSection(btn.dataset.resetGroup);
+    });
+  }
+
+  // WB Quick Buttons
+  for (const btn of document.querySelectorAll(".wb-quick-pills [data-wb]")) {
+    btn.addEventListener("click", () => {
+      const p = activePhoto();
+      if (!p) return;
+      recordUndoSnapshot(p, cloneObj(p.state.edits));
+      const [k, tint] = btn.dataset.wb.split(",").map(Number);
+      p.state.edits.wb_temp_k = k;
+      p.state.edits.wb_tint = tint;
+      syncAllDevelopControls(p);
+      editGen += 1;
+      schedulePush(10);
+    });
+  }
+
+  // Reset Active HSL Band
+  els.resetHslBandBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (!p) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    p.state.edits.hsl[activeHslBand] = { hue: 0, sat: 0, lum: 0 };
+    syncHslControls();
+    editGen += 1;
+    schedulePush(10);
+  });
+
+  // 90° Rotate & Flip
+  els.rotLeftBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (!p) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    p.state.edits.rotate_90 = (p.state.edits.rotate_90 + 270) % 360;
+    editGen += 1;
+    schedulePush(10);
+  });
+  els.rotRightBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (!p) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    p.state.edits.rotate_90 = (p.state.edits.rotate_90 + 90) % 360;
+    editGen += 1;
+    schedulePush(10);
+  });
+  els.flipHBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (!p) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    p.state.edits.flip_h = !p.state.edits.flip_h;
+    editGen += 1;
+    schedulePush(10);
+  });
+
+  // Re-decode & Reset Photo
+  els.reanalyzeBtn.addEventListener("click", async () => {
+    const p = activePhoto();
+    if (!p) return;
+    els.reanalyzeBtn.disabled = true;
+    els.renderTiming.textContent = "Re-decoding RAW…";
+    try {
+      const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/reanalyze`, { method: "POST" });
+      if (resp.ok) {
+        const data = await resp.json();
+        p.telemetry = data.telemetry;
+        p.state = data.state;
+        selectPhoto(p.name);
+      }
+    } finally {
+      els.reanalyzeBtn.disabled = false;
+    }
+  });
+
+  els.resetPhotoBtn.addEventListener("click", async () => {
+    const p = activePhoto();
+    if (!p) return;
+    recordUndoSnapshot(p, cloneObj(p.state.edits));
+    const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/reset`, { method: "POST" });
+    if (resp.ok) {
+      const data = await resp.json();
+      p.state = data.state;
+      selectPhoto(p.name);
+    }
+  });
+
+  // Quick Export & Export Dialog
+  els.quickExportBtn.addEventListener("click", async () => {
+    const p = activePhoto();
+    if (!p) return;
+    if ((pushTimer !== null && pushTimerPhotoName === p.name) || pendingPushNames.has(p.name)) {
+      await pushStateToServer(p);
+    }
+    els.quickExportBtn.disabled = true;
+    els.quickExportBtn.textContent = "Exporting…";
+    try {
+      const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ format: "jpeg", quality: 96 }),
+      });
+      if (resp.ok) {
+        const res = await resp.json();
+        p.state.exported_file = res.exported_file;
+        renderFilmstripCards();
+        els.renderTiming.textContent = `Exported ${res.width}×${res.height} (${res.size_mb} MB)`;
+      }
+    } finally {
+      els.quickExportBtn.disabled = false;
+      els.quickExportBtn.textContent = "Quick Export";
+    }
+  });
+
+  els.openExportBtn.addEventListener("click", () => {
+    els.expProgressWrap.hidden = true;
+    els.expStatusText.textContent = "";
+    els.exportDialog.showModal();
+  });
+  els.runExportBtn.addEventListener("click", async () => {
+    const scope = els.expScope.value;
+    let list = [];
+    if (scope === "selected") {
+      const cur = activePhoto();
+      if (cur) list = [cur];
+    } else {
+      list = photos;
+    }
+    if (list.length === 0) {
+      els.expProgressWrap.hidden = false;
+      els.expStatusText.textContent = "No matching photos to export.";
+      return;
+    }
+    const maxEdgeVal = els.expMaxEdge.value ? parseInt(els.expMaxEdge.value, 10) : null;
+    await runExportBatch(list, {
+      format: els.expFormat.value,
+      quality: parseInt(els.expQuality.value, 10) || 96,
+      max_edge: maxEdgeVal,
+      out_dir: els.expOutDir.value.trim() || null,
+    });
+  });
+
+  // Folder Open & Reset All Dialogs
+  els.openFolderBtn.addEventListener("click", async () => {
+    els.renderTiming.textContent = "Choosing folder…";
+    try {
+      const resp = await fetch("/api/folder/pick", { method: "POST" });
+      const res = await resp.json();
+      if (!res.cancelled) await loadWorkspaceData();
+      else els.renderTiming.textContent = "Ready";
+    } catch {
+      els.folderPathInput.value = appConfig ? appConfig.raw_dir : "";
+      els.folderDialog.showModal();
+    }
+  });
+  els.typeFolderBtn.addEventListener("click", () => {
+    els.folderPathInput.value = appConfig ? appConfig.raw_dir : "";
+    els.folderDialog.showModal();
+  });
+  els.folderDialog.addEventListener("close", async () => {
+    const v = els.folderDialog.returnValue;
+    els.folderDialog.returnValue = "";
+    if (v !== "open") return;
+    const fp = els.folderPathInput.value.trim();
+    if (!fp) return;
+    const resp = await fetch("/api/folder/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder_path: fp }),
+    });
+    if (resp.ok) await loadWorkspaceData();
+  });
+
+  els.resetAllBtn.addEventListener("click", () => els.resetConfirmDialog.showModal());
+  els.resetConfirmDialog.addEventListener("close", async () => {
+    const v = els.resetConfirmDialog.returnValue;
+    els.resetConfirmDialog.returnValue = "";
+    if (v !== "confirm") return;
+    const resp = await fetch("/api/reset-all", { method: "POST" });
+    if (resp.ok) await loadWorkspaceData();
+  });
+
+  // Light-dismiss polyfill for Safari/older browsers on <dialog closedby="any">
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const out = (e, d) => {
+      const r = d.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
+      let down = false;
+      dlg.addEventListener("pointerdown", (e) => { down = out(e, dlg); });
+      dlg.addEventListener("pointerup", (e) => { if (down && out(e, dlg)) dlg.close(); });
+    }
+  }
+  for (const dlg of document.querySelectorAll("dialog")) {
+    dlg.addEventListener("close", () => { dlg.returnValue = ""; });
+  }
+
+  // Keyboard Shortcuts (Lightroom-style)
+  document.addEventListener("keydown", (ev) => {
+    if (els.exportDialog.open || els.shortcutsDialog.open || els.folderDialog.open || els.resetConfirmDialog.open) return;
+    const tag = ev.target.tagName;
+    if (tag === "INPUT" && ev.target.type !== "range") return;
+    if (tag === "TEXTAREA" || tag === "SELECT") return;
+
+    const meta = ev.metaKey || ev.ctrlKey;
+    if (meta && ev.key.toLowerCase() === "z") {
+      ev.preventDefault();
+      stepHistory(ev.shiftKey ? "redo" : "undo");
+      return;
+    }
+    if (meta && ev.key.toLowerCase() === "c") {
+      ev.preventDefault();
+      els.copyEditsBtn.click();
+      return;
+    }
+    if (meta && ev.key.toLowerCase() === "v") {
+      ev.preventDefault();
+      if (!els.pasteEditsBtn.disabled) els.pasteEditsBtn.click();
+      return;
+    }
+    if (ev.key === "\\") {
+      if (!beforeHeld) {
+        beforeHeld = true;
+        els.beforeHoldBtn.classList.add("btn-primary");
+        setViewMode(viewMode);
+      }
+      return;
+    }
+    if (tag === "INPUT") return;
+
+    const idx = photos.findIndex((p) => p.name === activeName);
+    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
+      if (idx >= 0 && idx < photos.length - 1) {
+        ev.preventDefault();
+        selectPhoto(photos[idx + 1].name);
+      }
+    } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
+      if (idx > 0) {
+        ev.preventDefault();
+        selectPhoto(photos[idx - 1].name);
+      }
+    } else if (ev.key === "?") {
+      ev.preventDefault();
+      els.shortcutsDialog.showModal();
+    } else if (ev.key.toLowerCase() === "f") {
+      els.toggleStripBtn.click();
+    } else if (ev.key.toLowerCase() === "c") {
+      els.cropToolBtn.click();
+    } else if (ev.key === "Enter" && cropMode) {
+      exitCropMode(true);
+    } else if (ev.key === "Escape" && cropMode) {
+      exitCropMode(false);
+    }
+  });
+
+  document.addEventListener("keyup", (ev) => {
+    if (ev.key === "\\" && beforeHeld) {
+      beforeHeld = false;
+      els.beforeHoldBtn.classList.remove("btn-primary");
+      setViewMode(viewMode);
+    }
+  });
+}
+
+async function init() {
+  buildDevelopControls();
+  initCurveEditor();
+  initGradingWheel();
+  initSplitAndZoom();
+  initCropOverlay();
+  wireEvents();
+  await loadWorkspaceData();
+}
+
+init();

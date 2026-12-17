@@ -1,0 +1,28 @@
+[project]
+name = "film-sim"
+version = "0.1.0"
+description = "Local Lightroom-grade RAW photo editor with photochemical film simulations at its core"
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "colour-science>=0.4.6",
+    "fastapi>=0.168.1",
+    "numpy>=2.1.0",
+    "opencv-python-headless>=5.1.0.95",
+    "pillow>=11.0.0",
+    "pydantic>=2.10.0",
+    "rawpy>=0.25.0",
+    "scipy>=1.14.0",
+    "typer>=0.15.0",
+    "uvicorn>=0.58.0",
+]
+
+[project.scripts]
+film-sim = "film_sim.cli:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/film_sim"]

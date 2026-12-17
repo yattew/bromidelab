@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>film-sim — Image-by-Image POC Architecture</title>
+<style>
+  :root {
+    --bg: #11100f;
+    --bg-elev: #1a1816;
+    --bg-card: #211e1b;
+    --border: #332e29;
+    --text: #ece6dc;
+    --muted: #a69c8e;
+    --amber: #e6a83a;
+    --crimson: #df5b49;
+    --teal: #49b8ad;
+    --sage: #8ab87a;
+    --violet: #a78bfa;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 18% 0%, #241d15 0%, var(--bg) 48%);
+    color: var(--text);
+    font-family: var(--sans);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 36px 24px 72px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    padding-bottom: 22px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 24px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--amber);
+    margin-bottom: 6px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .subtitle {
+    margin: 8px 0 0;
+    color: var(--muted);
+    max-width: 720px;
+    font-size: 15px;
+  }
+  .pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .pill {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .pill strong { color: var(--amber); font-weight: 600; }
+
+  nav.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 22px;
+  }
+  .tab-btn {
+    cursor: pointer;
+    background: var(--bg-elev);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 15px;
+    font-size: 13.5px;
+    font-weight: 500;
+    transition: all 0.15s ease;
+  }
+  .tab-btn:hover { color: var(--text); border-color: #4f473e; }
+  .tab-btn.active {
+    background: rgba(230, 168, 58, 0.14);
+    color: var(--amber);
+    border-color: var(--amber);
+  }
+  .panel { display: none; }
+  .panel.active { display: block; }
+
+  .card {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px 22px;
+    margin-bottom: 18px;
+  }
+  .card h2 {
+    margin: 0 0 10px;
+    font-size: 18px;
+    font-weight: 650;
+  }
+  .card p { margin: 0 0 12px; color: var(--muted); font-size: 14.5px; }
+  .card p:last-child { margin-bottom: 0; }
+
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 14px;
+  }
+  .mini-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 15px 16px;
+  }
+  .mini-card h3 { margin: 0 0 6px; font-size: 14.5px; }
+  .mini-card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+  .tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    margin-bottom: 6px;
+  }
+  .tag-amber { background: rgba(230,168,58,0.16); color: var(--amber); }
+  .tag-teal { background: rgba(73,184,173,0.16); color: var(--teal); }
+  .tag-sage { background: rgba(138,184,122,0.16); color: var(--sage); }
+
+  .svg-box {
+    width: 100%;
+    overflow-x: auto;
+    background: #141210;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    margin-top: 10px;
+  }
+  svg { display: block; width: 100%; height: auto; min-width: 760px; }
+
+  .knob-layout {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 16px;
+  }
+  @media (max-width: 860px) {
+    .knob-layout { grid-template-columns: 1fr; }
+  }
+  .knob-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+    gap: 8px;
+  }
+  .knob-btn {
+    text-align: left;
+    cursor: pointer;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: var(--text);
+    transition: all 0.12s ease;
+  }
+  .knob-btn:hover { border-color: #594f45; }
+  .knob-btn.active {
+    border-color: var(--teal);
+    background: rgba(73, 184, 173, 0.1);
+  }
+  .knob-btn code {
+    display: block;
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--amber);
+    margin-bottom: 3px;
+  }
+  .knob-btn span { font-size: 12px; color: var(--muted); }
+
+  .inspector {
+    background: #151311;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px;
+  }
+  pre {
+    margin: 12px 0 0;
+    padding: 12px;
+    background: #0d0c0b;
+    border: 1px solid #28231f;
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: #d9d1c5;
+    overflow-x: auto;
+  }
+  code { font-family: var(--mono); font-size: 12.5px; color: var(--teal); }
+  ul.clean { margin: 8px 0 0 18px; padding: 0; color: var(--muted); font-size: 14px; }
+  ul.clean li { margin-bottom: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">film-sim · Lean POC Scope (Image-by-Image)</div>
+      <h1>Per-Image Dynamic Film Simulation Pipeline</h1>
+      <p class="subtitle">
+        One Sony <code>.ARW</code> + Base Film Stock + Mood Prompt &rarr; local <code>gemma4:e4b</code> diagnoses the scene and tweaks bounded photochemical knobs &rarr; full-resolution max-quality <code>.jpeg</code>.
+      </p>
+    </div>
+    <div class="pills">
+      <div class="pill">Mode: <strong>Image-by-Image</strong></div>
+      <div class="pill">Model: <strong>gemma4:e4b (Ollama)</strong></div>
+      <div class="pill">Output: <strong>Max-Res .JPEG (4:4:4)</strong></div>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="pipeline">1. Single-Image Signal Flow</button>
+    <button class="tab-btn" data-tab="knobs">2. VLM Tweak Schema (9 Knobs)</button>
+    <button class="tab-btn" data-tab="cli">3. POC Scope &amp; CLI Contract</button>
+  </nav>
+
+  <!-- TAB 1 -->
+  <section id="pipeline" class="panel active">
+    <div class="card">
+      <h2>End-to-End Flow (Per Image, Independent Exposure &amp; Scene Adaptation)</h2>
+      <p>
+        Each image is evaluated on its own merits: we decode the full-resolution Sony <code>.ARW</code> once into scene-linear float32, render a fast <code>1024px</code> proxy of the base film stock for <code>gemma4:e4b</code>, collect bounded delta parameters in one VLM call, and apply the complete pipeline to the full-sensor array to export a max-resolution <code>.jpeg</code>.
+      </p>
+      <div class="svg-box">
+        <svg viewBox="0 0 1080 370" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, Inter, sans-serif">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#a69c8e"/>
+            </marker>
+            <marker id="arrAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#e6a83a"/>
+            </marker>
+            <marker id="arrTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#49b8ad"/>
+            </marker>
+          </defs>
+
+          <!-- Full-res path -->
+          <rect x="14" y="14" width="1052" height="156" rx="12" fill="#1b1815" stroke="#332e29"/>
+          <text x="30" y="38" fill="#49b8ad" font-size="12" font-family="ui-monospace, monospace" font-weight="700">FULL-RESOLUTION SENSOR PATH (MAX SENSOR PIXELS · FLOAT32 LINEAR)</text>
+
+          <rect x="30" y="56" width="150" height="94" rx="8" fill="#23201c" stroke="#3e3730"/>
+          <text x="44" y="79" fill="#ece6dc" font-size="13" font-weight="700">1. Sony .ARW Decode</text>
+          <text x="44" y="99" fill="#a69c8e" font-size="11.5">rawpy half_size=False</text>
+          <text x="44" y="116" fill="#a69c8e" font-size="11.5">14-bit &rarr; Linear RGB</text>
+          <text x="44" y="133" fill="#49b8ad" font-size="11" font-family="ui-monospace, monospace">Full MP + EXIF kept</text>
+
+          <line x1="180" y1="103" x2="208" y2="103" stroke="#a69c8e" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="210" y="56" width="156" height="94" rx="8" fill="#23201c" stroke="#e6a83a" stroke-dasharray="4 3"/>
+          <text x="224" y="79" fill="#ece6dc" font-size="13" font-weight="700">2. Pre-Curve Bias</text>
+          <text x="224" y="99" fill="#e6a83a" font-size="11.5">+ EV Bias (push/pull)</text>
+          <text x="224" y="116" fill="#e6a83a" font-size="11.5">+ WB Temp/Tint nudge</text>
+          <text x="224" y="133" fill="#a69c8e" font-size="11" font-family="ui-monospace, monospace">Fixes per-shot exp</text>
+
+          <line x1="366" y1="103" x2="394" y2="103" stroke="#a69c8e" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="396" y="56" width="158" height="94" rx="8" fill="#23201c" stroke="#df5b49"/>
+          <text x="410" y="79" fill="#ece6dc" font-size="13" font-weight="700">3. Bloom &amp; Halation</text>
+          <text x="410" y="99" fill="#a69c8e" font-size="11.5">Neutral veiling bloom</text>
+          <text x="410" y="116" fill="#df5b49" font-size="11.5">2-scale R/G scatter</text>
+          <text x="410" y="133" fill="#a69c8e" font-size="11" font-family="ui-monospace, monospace">Pre-curve highlights</text>
+
+          <line x1="554" y1="103" x2="582" y2="103" stroke="#a69c8e" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="584" y="56" width="156" height="94" rx="8" fill="#23201c" stroke="#49b8ad"/>
+          <text x="598" y="79" fill="#ece6dc" font-size="13" font-weight="700">4. Base Film Stock</text>
+          <text x="598" y="99" fill="#a69c8e" font-size="11.5">Log + 65³ 3D LUT /</text>
+          <text x="598" y="116" fill="#a69c8e" font-size="11.5">H&amp;D + color bias</text>
+          <text x="598" y="133" fill="#49b8ad" font-size="11" font-family="ui-monospace, monospace">e.g. Portra / Gold</text>
+
+          <line x1="740" y1="103" x2="768" y2="103" stroke="#a69c8e" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="770" y="56" width="144" height="94" rx="8" fill="#23201c" stroke="#e6a83a" stroke-dasharray="4 3"/>
+          <text x="784" y="79" fill="#ece6dc" font-size="13" font-weight="700">5. Mood &amp; Grain</text>
+          <text x="784" y="99" fill="#e6a83a" font-size="11.5">Shadow lift / contrast</text>
+          <text x="784" y="116" fill="#e6a83a" font-size="11.5">Split tone + sat</text>
+          <text x="784" y="133" fill="#a69c8e" font-size="11" font-family="ui-monospace, monospace">+ luma film grain</text>
+
+          <line x1="914" y1="103" x2="940" y2="103" stroke="#a69c8e" stroke-width="1.8" marker-end="url(#arr)"/>
+
+          <rect x="942" y="56" width="108" height="94" rx="8" fill="#1e251d" stroke="#8ab87a"/>
+          <text x="954" y="83" fill="#8ab87a" font-size="13" font-weight="700">6. Output</text>
+          <text x="954" y="104" fill="#ece6dc" font-size="12" font-weight="600">Max-Res</text>
+          <text x="954" y="121" fill="#ece6dc" font-size="12" font-weight="600">.JPEG</text>
+          <text x="954" y="138" fill="#a69c8e" font-size="10.5" font-family="ui-monospace, monospace">q=97 · 4:4:4</text>
+
+          <!-- VLM Proxy Path -->
+          <rect x="14" y="196" width="1052" height="158" rx="12" fill="#191614" stroke="#3f3324"/>
+          <text x="30" y="220" fill="#e6a83a" font-size="12" font-family="ui-monospace, monospace" font-weight="700">FAST 1024px PROXY &amp; SINGLE-SHOT VLM TWEAK GENERATION (ONE CALL PER IMAGE)</text>
+
+          <path d="M 105 150 L 105 240" fill="none" stroke="#49b8ad" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#arrTeal)"/>
+          <text x="115" y="185" fill="#49b8ad" font-size="11" font-family="ui-monospace, monospace">downsample 1024px + base stock preview (~80 ms)</text>
+
+          <rect x="30" y="242" width="260" height="94" rx="8" fill="#23201c" stroke="#3e3730"/>
+          <text x="44" y="265" fill="#ece6dc" font-size="13" font-weight="700">Base Render + Scene Stats</text>
+          <text x="44" y="285" fill="#a69c8e" font-size="11.5">• 1024px [Neutral | Base Stock] preview</text>
+          <text x="44" y="302" fill="#a69c8e" font-size="11.5">• p5 / p50 / p95 linear luminance</text>
+          <text x="44" y="319" fill="#a69c8e" font-size="11.5">• Highlight clip % + a*/b* color cast</text>
+
+          <line x1="290" y1="289" x2="340" y2="289" stroke="#e6a83a" stroke-width="1.8" marker-end="url(#arrAmber)"/>
+
+          <rect x="342" y="242" width="320" height="94" rx="8" fill="#251f18" stroke="#e6a83a"/>
+          <text x="356" y="265" fill="#e6a83a" font-size="13" font-weight="700">gemma4:e4b (Vision + Mood Prompt)</text>
+          <text x="356" y="285" fill="#ece6dc" font-size="11.5">Sees frame exposure/lighting + base look</text>
+          <text x="356" y="302" fill="#ece6dc" font-size="11.5">Reads user prompt (&ldquo;moody warm dusk...&rdquo;)</text>
+          <text x="356" y="319" fill="#a69c8e" font-size="11" font-family="ui-monospace, monospace">Returns structured JSON deltas</text>
+
+          <line x1="662" y1="289" x2="712" y2="289" stroke="#e6a83a" stroke-width="1.8" marker-end="url(#arrAmber)"/>
+
+          <rect x="714" y="242" width="336" height="94" rx="8" fill="#23201c" stroke="#a78bfa"/>
+          <text x="728" y="265" fill="#a78bfa" font-size="13" font-weight="700">Pydantic Bounds Clamp &rarr; Inject</text>
+          <text x="728" y="285" fill="#a69c8e" font-size="11.5">Clamps every parameter to safe physical limits</text>
+          <text x="728" y="302" fill="#a69c8e" font-size="11.5">Prints concise scene diagnosis to CLI</text>
+          <text x="728" y="319" fill="#a69c8e" font-size="11" font-family="ui-monospace, monospace">Applies tweaks to full-res buffer</text>
+
+          <path d="M 882 242 L 882 186 L 288 186 L 288 152" fill="none" stroke="#e6a83a" stroke-width="1.5" marker-end="url(#arrAmber)"/>
+          <path d="M 475 186 L 475 152" fill="none" stroke="#e6a83a" stroke-width="1.5" marker-end="url(#arrAmber)"/>
+          <path d="M 842 242 L 842 152" fill="none" stroke="#e6a83a" stroke-width="1.5" marker-end="url(#arrAmber)"/>
+        </svg>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="mini-card">
+        <span class="tag tag-teal">Why Proxy First, Full-Res Once</span>
+        <h3>Fast VLM Loop, Full Sensor Quality</h3>
+        <p>Decoding and processing 24–61 MP Sony arrays once while letting the VLM inspect a 1024px base preview keeps tuning fast without sacrificing a single pixel of final resolution.</p>
+      </div>
+      <div class="mini-card">
+        <span class="tag tag-amber">Per-Image Exposure Rescue</span>
+        <h3>Handles Mixed Lighting Naturally</h3>
+        <p>Because each frame gets its own <code>exposure_bias_ev</code> + telemetry stats before the film curve, an underexposed indoor frame and a bright outdoor frame both land nicely in the stock's sweet spot.</p>
+      </div>
+      <div class="mini-card">
+        <span class="tag tag-sage">Max-Res .JPEG Output</span>
+        <h3>Clean Printable Deliverables</h3>
+        <p>Exports full native pixel dimensions (<code>half_size=False</code>, no crop), 4:4:4 chroma subsampling (<code>subsampling=0</code>), JPEG quality <code>97</code>, sRGB profile, and preserved EXIF.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 2 -->
+  <section id="knobs" class="panel">
+    <div class="card">
+      <h2>Bounded VLM Tweak Schema (9 Core Knobs)</h2>
+      <p>
+        Kept intentionally lean for the POC: 9 orthogonal knobs with hard Pydantic bounds so <code>gemma4:e4b</code> can dramatically reshape mood and rescue exposure without producing broken colors. Click any knob to inspect.
+      </p>
+      <div class="knob-layout">
+        <div class="knob-list" id="knobList"></div>
+        <div class="inspector" id="knobInspector"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 3 -->
+  <section id="cli" class="panel">
+    <div class="card">
+      <h2>Lean POC Scope &amp; CLI Design</h2>
+      <p>No GUI, no multi-pass roll anchor, no complex batch synchronization yet — just a clean CLI you can run on a single `.ARW` or loop independently across a folder of `.ARW` files.</p>
+      <pre># Single Sony RAW file -> full-res JPEG in ./out/
+uv run film-sim process DSC00123.ARW \
+  --stock kodak_portra_400 \
+  --prompt "warm nostalgic golden hour, soft dreamy highlights, subtle green shadows"
+
+# Folder of RAWs (each processed completely independently image-by-image)
+uv run film-sim process ./raws/ \
+  --stock cinestill_800t \
+  --prompt "moody late-night neon rain, cinematic halation, deep shadows" \
+  --out ./renders/</pre>
+    </div>
+
+    <div class="card">
+      <h2>What We Build First vs. What Stays Out of POC v0.1</h2>
+      <ul class="clean">
+        <li><strong>In POC v0.1:</strong> Sony <code>.ARW</code> full-res linear decode (<code>rawpy</code>), 3 starter base stocks (<code>kodak_portra_400</code>, <code>kodak_gold_200</code>, <code>cinestill_800t</code>), linear pre-curve bloom &amp; two-scale halation, scene stats telemetry, single-pass <code>gemma4:e4b</code> delta generation via Ollama, full-res luma-weighted grain, and max-res 4:4:4 <code>.jpeg</code> output.</li>
+        <li><strong>Deferred until after POC feels great:</strong> Roll/batch cross-frame cohesion, multi-step self-critique loops, Apple ProRAW DNG gain-map bypass, side-by-side contact sheets, and any GUI.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+
+<script>
+const knobs = [
+  {
+    id: "exposure_bias_ev",
+    stage: "Stage 2 · Pre-Curve Linear",
+    range: "[-1.5, +2.0] EV",
+    why: "Multiplies scene-linear light BEFORE the film curve. Rescues underexposed/overexposed shots and lets positive EV compress highlights cleanly through the film shoulder.",
+    example: '"exposure_bias_ev": 0.65'
+  },
+  {
+    id: "wb_temp_shift_k",
+    stage: "Stage 2 · Pre-Curve WB",
+    range: "[-1000, +1000] K",
+    why: "Shifts warmth/coolness before the film emulsion curve so warm golden moods or cool night scenes feel photochemical rather than like a tint overlay.",
+    example: '"wb_temp_shift_k": 320'
+  },
+  {
+    id: "wb_tint_shift",
+    stage: "Stage 2 · Pre-Curve WB",
+    range: "[-15, +15] (Green↔Magenta)",
+    why: "Balances fluorescent/LED green casts or leans into subtle Fuji green vs. Kodak magenta character.",
+    example: '"wb_tint_shift": 3'
+  },
+  {
+    id: "halation_scale",
+    stage: "Stage 3 · Pre-Curve Linear",
+    range: "[0.0, 2.5] × stock default",
+    why: "Scales red-orange scatter around bright highlights/bulbs before tone mapping.",
+    example: '"halation_scale": 1.4'
+  },
+  {
+    id: "bloom_strength",
+    stage: "Stage 3 · Pre-Curve Linear",
+    range: "[0.0, 0.20]",
+    why: "Adds wide-radius neutral veiling glare to soften crisp digital lens edges and give highlights an analog glow.",
+    example: '"bloom_strength": 0.08'
+  },
+  {
+    id: "shadow_lift",
+    stage: "Stage 5 · Post-Emulsion Tone",
+    range: "[-0.04, +0.08]",
+    why: "Raises the black floor for hazy/faded nostalgia or drops it gently for rich high-contrast night frames.",
+    example: '"shadow_lift": 0.025'
+  },
+  {
+    id: "contrast_pivot",
+    stage: "Stage 5 · Post-Emulsion Tone",
+    range: "[0.82, 1.22]",
+    why: "Adjusts midtone S-curve punch around 18% middle gray while keeping the highlight shoulder intact.",
+    example: '"contrast_pivot": 0.94'
+  },
+  {
+    id: "split_tone",
+    stage: "Stage 5 · Shadows & Highlights",
+    range: "hue [0..360°], strength [0.0..0.05]",
+    why: "Subtle opposing color tints in shadows vs. highlights, hard-capped at 0.05 so the VLM cannot produce heavy neon overlays.",
+    example: '"split_shadows": {"hue_deg": 195, "strength": 0.02},\n  "split_highlights": {"hue_deg": 48, "strength": 0.015}'
+  },
+  {
+    id: "saturation_and_grain",
+    stage: "Stage 5 · Color & Texture",
+    range: "sat [0.65..1.35], grain [0.5..2.0]",
+    why: "Global chroma adjustment plus luminance-weighted grain multiplier scaled to full sensor dimensions.",
+    example: '"saturation_scale": 0.90,\n  "grain_scale": 1.20'
+  }
+];
+
+const listEl = document.getElementById("knobList");
+const inspEl = document.getElementById("knobInspector");
+
+function selectKnob(k) {
+  document.querySelectorAll(".knob-btn").forEach(b => b.classList.toggle("active", b.dataset.id === k.id));
+  inspEl.innerHTML = `
+    <span class="tag tag-teal">${k.stage}</span>
+    <h3 style="margin:4px 0 6px;font-size:17px;"><code>${k.id}</code></h3>
+    <p style="margin:0 0 8px;color:#e6a83a;font-family:var(--mono);font-size:12.5px;">Allowed Range: ${k.range}</p>
+    <p style="margin:0;color:var(--muted);font-size:14px;">${k.why}</p>
+    <pre>{\n  "scene_diagnosis": "Slightly underexposed street frame; tungsten lamps.",\n  ${k.example}\n}</pre>
+  `;
+}
+
+knobs.forEach((k, idx) => {
+  const btn = document.createElement("button");
+  btn.className = "knob-btn" + (idx === 0 ? " active" : "");
+  btn.dataset.id = k.id;
+  btn.innerHTML = `<code>${k.id}</code><span>${k.range}</span>`;
+  btn.onclick = () => selectKnob(k);
+  listEl.appendChild(btn);
+});
+selectKnob(knobs[0]);
+
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+    btn.classList.add("active");
+    document.getElementById(btn.dataset.tab).classList.add("active");
+  };
+});
+</script>
+</body>
+</html>
