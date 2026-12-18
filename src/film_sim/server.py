@@ -168,24 +168,23 @@ class WorkbenchService:
             ]
             self._write_projects_locked(kept)
 
-    def _read_custom_edit_stock(self, state_path: Path) -> tuple[bool, str | None, float]:
-        """Return (has_custom_edit, stock_id, mtime) for an existing state.json without mutating disk."""
+    def _read_custom_edit_stock(self, state_path: Path) -> tuple[bool, str, bool, float]:
+        """Return (has_custom_edit, stock_id, modern_film, mtime) for an existing state.json."""
         if not state_path.exists():
-            return False, None, 0.0
+            return False, "neutral", False, 0.0
         try:
             obj = json.loads(state_path.read_text(encoding="utf-8"))
             edits = obj.get("edits") if isinstance(obj, dict) else None
             exported = obj.get("exported_file") if isinstance(obj, dict) else None
             if not isinstance(edits, dict):
-                return False, None, 0.0
+                return False, "neutral", False, 0.0
             parsed = EditParams.sanitize(edits)
             stock_id = parsed.stock_id
             changed = bool(exported) or parsed != _DEFAULT_EDITS
-            if changed:
-                return True, stock_id, state_path.stat().st_mtime
+            return changed, stock_id, bool(parsed.modern_film), state_path.stat().st_mtime
         except Exception:
             pass
-        return False, None, 0.0
+        return False, "neutral", False, 0.0
 
     def _inspect_folder_summary(self, target_dir: Path) -> dict:
         expanded = target_dir.expanduser()
@@ -203,6 +202,7 @@ class WorkbenchService:
                 "last_stock_name": None,
                 "files": [],
                 "cache_dir": None,
+                "photo_meta": {},
             }
 
         resolved = expanded.resolve()
@@ -211,14 +211,18 @@ class WorkbenchService:
         pcache = self._project_cache_dir(resolved)
         edited_count = 0
         latest_stock: tuple[float, str | None] = (0.0, None)
-        edited_stems: set[str] = set()
+        photo_meta: dict[str, dict] = {}
 
         if pcache.exists():
             for f in files:
-                has_edit, stock_id, mtime = self._read_custom_edit_stock(pcache / f.stem / "state.json")
+                has_edit, stock_id, modern_film, mtime = self._read_custom_edit_stock(pcache / f.stem / "state.json")
+                photo_meta[f.stem] = {
+                    "has_edit": has_edit,
+                    "stock_id": stock_id,
+                    "modern_film": modern_film,
+                }
                 if has_edit:
                     edited_count += 1
-                    edited_stems.add(f.stem)
                     if mtime >= latest_stock[0] and stock_id in STOCK_SPECS:
                         latest_stock = (mtime, get_stock_spec(stock_id).display_name)
 
@@ -234,7 +238,7 @@ class WorkbenchService:
             "last_stock_name": latest_stock[1],
             "files": files,
             "cache_dir": pcache,
-            "edited_stems": edited_stems,
+            "photo_meta": photo_meta,
         }
 
     def list_projects(self) -> list[dict]:
@@ -262,17 +266,24 @@ class WorkbenchService:
     def preview_project(self, folder_path: Path, limit: int = 12) -> dict:
         info = self._inspect_folder_summary(folder_path)
         files: list[Path] = info["files"]
-        edited_stems: set[str] = info.get("edited_stems", set())
+        photo_meta: dict[str, dict] = info.get("photo_meta", {})
         shown = files[:limit]
-        items = [
-            {
-                "name": f.name,
-                "stem": f.stem,
-                "is_raw": f.suffix.lower() in RAW_EXTENSIONS,
-                "has_edit": f.stem in edited_stems,
-            }
-            for f in shown
-        ]
+        items = []
+        for f in shown:
+            meta = photo_meta.get(f.stem, {})
+            spec = get_stock_spec(meta.get("stock_id", "neutral"))
+            items.append(
+                {
+                    "name": f.name,
+                    "stem": f.stem,
+                    "is_raw": f.suffix.lower() in RAW_EXTENSIONS,
+                    "has_edit": bool(meta.get("has_edit", False)),
+                    "stock_id": spec.stock_id,
+                    "stock_name": spec.display_name,
+                    "stock_color": spec.swatches[0],
+                    "modern_film": bool(meta.get("modern_film", False)),
+                }
+            )
         return {
             "path": info["path"],
             "name": info["name"],

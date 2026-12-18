@@ -1929,26 +1929,43 @@ async function selectProjectForPreview(folderPath) {
     } else {
       els.projThumbEmpty.hidden = true;
       for (const item of data.items) {
+        const stockName = item.stock_name || "Camera Neutral";
         const card = document.createElement("div");
         card.className = "proj-thumb-card";
+        card.title = `${item.name} · ${stockName}${item.modern_film ? " (Modern Film)" : ""}`;
 
         const img = document.createElement("img");
         img.src = `/api/projects/thumb?path=${encodeURIComponent(data.path)}&name=${encodeURIComponent(item.name)}`;
-        img.alt = item.stem;
+        img.alt = `${stockName} preview`;
         img.loading = "eager";
         card.appendChild(img);
 
         const cap = document.createElement("div");
         cap.className = "proj-thumb-cap";
-        const stemEl = document.createElement("span");
-        stemEl.textContent = item.stem;
-        cap.appendChild(stemEl);
-        if (item.has_edit) {
-          const edEl = document.createElement("span");
-          edEl.className = "pt-ed";
-          edEl.textContent = "EDITED";
-          cap.appendChild(edEl);
+        const pill = document.createElement("div");
+        pill.className = "pt-stock";
+        if (item.stock_id === "neutral" && !item.has_edit) {
+          pill.classList.add("is-neutral");
         }
+
+        const dot = document.createElement("span");
+        dot.className = "pt-dot";
+        dot.style.backgroundColor = item.stock_color || "#8c8276";
+        pill.appendChild(dot);
+
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "pt-stock-name";
+        nameSpan.textContent = stockName;
+        pill.appendChild(nameSpan);
+
+        if (item.modern_film) {
+          const modSpan = document.createElement("span");
+          modSpan.className = "pt-modern";
+          modSpan.textContent = "✦";
+          pill.appendChild(modSpan);
+        }
+
+        cap.appendChild(pill);
         card.appendChild(cap);
         els.projThumbGrid.appendChild(card);
       }
