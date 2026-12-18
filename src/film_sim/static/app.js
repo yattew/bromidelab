@@ -97,6 +97,8 @@ const els = {
   beforeHoldBtn: $("beforeHoldBtn"),
   cropToolBtn: $("cropToolBtn"),
   activeStockPill: $("activeStockPill"),
+  activityStatus: $("activityStatus"),
+  activitySpinner: $("activitySpinner"),
   renderTiming: $("renderTiming"),
   zoomFitBtn: $("zoomFitBtn"),
   zoomOutBtn: $("zoomOutBtn"),
@@ -1369,9 +1371,44 @@ function refreshStageSources(photo, forceUncropped = false) {
   }
 }
 
+const activeTasks = new Map();
+let lastIdleStatus = "Ready";
+
+function renderActivityIndicator() {
+  if (!els.activityStatus || !els.renderTiming || !els.activitySpinner) return;
+  if (activeTasks.size > 0) {
+    let latestLabel = "Processing…";
+    for (const label of activeTasks.values()) latestLabel = label;
+    els.activityStatus.dataset.busy = "true";
+    els.activitySpinner.hidden = false;
+    els.renderTiming.textContent = latestLabel;
+  } else {
+    els.activityStatus.dataset.busy = "false";
+    els.activitySpinner.hidden = true;
+    els.renderTiming.textContent = lastIdleStatus;
+  }
+}
+
+function setActivityBusy(key, label) {
+  activeTasks.set(key, label);
+  renderActivityIndicator();
+}
+
+function clearActivityBusy(key, idleText = null) {
+  activeTasks.delete(key);
+  if (idleText !== null) lastIdleStatus = idleText;
+  renderActivityIndicator();
+}
+
+function setActivityIdle(label) {
+  lastIdleStatus = label;
+  renderActivityIndicator();
+}
+
 function schedulePush(delayMs = 75) {
   clearTimeout(pushTimer);
   pushTimerPhotoName = activeName;
+  setActivityBusy("render", "Rendering…");
   pushTimer = setTimeout(() => {
     const targetName = pushTimerPhotoName;
     pushTimer = null;
@@ -1383,9 +1420,13 @@ function schedulePush(delayMs = 75) {
 
 async function pushStateToServer(targetPhoto = null) {
   const photo = targetPhoto || activePhoto();
-  if (!photo) return;
+  if (!photo) {
+    clearActivityBusy("render");
+    return;
+  }
   if (pushInFlight) {
     pendingPushNames.add(photo.name);
+    setActivityBusy("render", "Rendering…");
     return;
   }
   pushInFlight = true;
@@ -1395,9 +1436,7 @@ async function pushStateToServer(targetPhoto = null) {
     pushTimerPhotoName = null;
   }
 
-  if (photo.name === activeName) {
-    els.renderTiming.textContent = "Rendering…";
-  }
+  setActivityBusy("render", "Rendering…");
   const sentGen = editGen;
   const payload = cloneObj(photo.state.edits);
 
@@ -1408,7 +1447,7 @@ async function pushStateToServer(targetPhoto = null) {
       body: JSON.stringify(payload),
     });
     if (!resp.ok) {
-      if (photo.name === activeName) els.renderTiming.textContent = "Render error";
+      if (photo.name === activeName) setActivityIdle("Render error");
       return;
     }
     const data = await resp.json();
@@ -1426,17 +1465,25 @@ async function pushStateToServer(targetPhoto = null) {
 
     if (sameActive) {
       refreshStageSources(photo, cropMode);
-      els.renderTiming.textContent = `${photo.state.last_render_ms} ms`;
+      setActivityIdle(`${photo.state.last_render_ms} ms`);
       syncStockCards(photo.state.edits.stock_id, !!photo.state.edits.modern_film);
       els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
     }
+  } catch {
+    if (photo.name === activeName) setActivityIdle("Render error");
   } finally {
     pushInFlight = false;
     if (pendingPushNames.size > 0) {
       const [nextName] = pendingPushNames;
       pendingPushNames.delete(nextName);
       const nextPhoto = photos.find((x) => x.name === nextName);
-      if (nextPhoto) void pushStateToServer(nextPhoto);
+      if (nextPhoto) {
+        void pushStateToServer(nextPhoto);
+      } else {
+        clearActivityBusy("render");
+      }
+    } else if (pushTimer === null) {
+      clearActivityBusy("render");
     }
   }
 }
@@ -1524,6 +1571,7 @@ function applyExifStrip(p) {
 
 async function ensurePhotoInfo(p) {
   if (!p || p.telemetry || p._infoPromise) return p._infoPromise;
+  setActivityBusy("decode", `Decoding ${p.stem}…`);
   p._infoPromise = fetch(`/api/photos/${encodeURIComponent(p.name)}/info`)
     .then((resp) => (resp.ok ? resp.json() : null))
     .then((data) => {
@@ -1537,6 +1585,7 @@ async function ensurePhotoInfo(p) {
     .catch(() => {})
     .finally(() => {
       p._infoPromise = null;
+      clearActivityBusy("decode");
     });
   return p._infoPromise;
 }
@@ -1564,7 +1613,7 @@ function selectPhoto(name) {
   if (!p.telemetry) {
     void ensurePhotoInfo(p);
   }
-  els.renderTiming.textContent = p.state.last_render_ms ? `${p.state.last_render_ms} ms` : "Ready";
+  setActivityIdle(p.state.last_render_ms ? `${p.state.last_render_ms} ms` : "Ready");
 
   syncAllDevelopControls(p);
   els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
@@ -1629,9 +1678,12 @@ async function runExportBatch(items, opts) {
   els.runExportBtn.disabled = true;
 
   let done = 0;
+  setActivityBusy("batchExport", `Exporting 1/${items.length}…`);
   try {
     for (const p of items) {
-      els.expStatusText.textContent = `Exporting ${done + 1}/${items.length} · ${p.stem}`;
+      const msg = `Exporting ${done + 1}/${items.length} · ${p.stem}`;
+      els.expStatusText.textContent = msg;
+      setActivityBusy("batchExport", `Exporting ${done + 1}/${items.length}…`);
       const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/export`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1645,8 +1697,10 @@ async function runExportBatch(items, opts) {
       els.expStatusText.textContent = `${done}/${items.length} saved (${res.width}×${res.height}, ${res.size_mb} MB)`;
       renderFilmstripCards();
     }
+    clearActivityBusy("batchExport", `Exported ${done} photos`);
   } catch (err) {
     els.expStatusText.textContent = `Export error: ${err.message}`;
+    clearActivityBusy("batchExport", "Export error");
   } finally {
     els.runExportBtn.disabled = false;
   }
@@ -1686,7 +1740,7 @@ function clearEmptyWorkspace() {
   els.metaDims.textContent = "—";
   els.metaEv.textContent = "—";
   els.metaClip.textContent = "—";
-  els.renderTiming.textContent = appConfig && appConfig.raw_dir ? "Empty folder" : "No project";
+  setActivityIdle(appConfig && appConfig.raw_dir ? "Empty folder" : "No project");
   els.clipShadowLed.classList.remove("lit");
   els.clipHighLed.classList.remove("lit");
   const hctx = els.histCanvas.getContext("2d");
@@ -1992,7 +2046,7 @@ async function openProjectByPath(folderPath) {
   setProjError("");
   els.projOpenSelectedBtn.disabled = true;
   els.projOpenSelectedBtn.textContent = "Opening…";
-  els.renderTiming.textContent = "Opening project…";
+  setActivityBusy("openProject", "Opening project…");
 
   try {
     const resp = await fetch("/api/projects/open", {
@@ -2009,17 +2063,19 @@ async function openProjectByPath(folderPath) {
       setProjError(detail);
       els.projOpenSelectedBtn.disabled = false;
       els.projOpenSelectedBtn.textContent = "Open Project";
-      els.renderTiming.textContent = appConfig && appConfig.raw_dir ? "Ready" : "No project";
+      clearActivityBusy("openProject", appConfig && appConfig.raw_dir ? "Ready" : "No project");
       return;
     }
 
     activeName = null;
     if (els.projectDialog.open) els.projectDialog.close("opened");
     await loadWorkspaceData();
+    clearActivityBusy("openProject");
   } catch (err) {
     setProjError(err && err.message ? err.message : "Failed to open project");
     els.projOpenSelectedBtn.disabled = false;
     els.projOpenSelectedBtn.textContent = "Open Project";
+    clearActivityBusy("openProject", "Open failed");
   }
 }
 
@@ -2159,7 +2215,7 @@ function wireEvents() {
     if (!p) return;
     copiedEdits = cloneObj(p.state.edits);
     els.pasteEditsBtn.disabled = false;
-    els.renderTiming.textContent = "Settings copied";
+    setActivityIdle("Settings copied");
   });
 
   els.pasteEditsBtn.addEventListener("click", () => {
@@ -2186,7 +2242,7 @@ function wireEvents() {
     const p = activePhoto();
     if (!p || photos.length === 0) return;
     els.syncAllBtn.disabled = true;
-    els.renderTiming.textContent = `Syncing ${photos.length} photos…`;
+    setActivityBusy("syncAll", `Syncing ${photos.length} photos…`);
     try {
       const resp = await fetch("/api/batch/apply", {
         method: "POST",
@@ -2203,8 +2259,12 @@ function wireEvents() {
           if (item) item.state = u.state;
         }
         renderFilmstrip();
-        els.renderTiming.textContent = `Synced ${res.count} photos`;
+        clearActivityBusy("syncAll", `Synced ${res.count} photos`);
+      } else {
+        clearActivityBusy("syncAll", "Sync failed");
       }
+    } catch {
+      clearActivityBusy("syncAll", "Sync error");
     } finally {
       els.syncAllBtn.disabled = false;
     }
@@ -2298,7 +2358,7 @@ function wireEvents() {
     const p = activePhoto();
     if (!p) return;
     els.reanalyzeBtn.disabled = true;
-    els.renderTiming.textContent = "Re-decoding RAW…";
+    setActivityBusy("reanalyze", "Re-decoding RAW…");
     try {
       const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/reanalyze`, { method: "POST" });
       if (resp.ok) {
@@ -2310,6 +2370,7 @@ function wireEvents() {
       }
     } finally {
       els.reanalyzeBtn.disabled = false;
+      clearActivityBusy("reanalyze");
     }
   });
 
@@ -2317,11 +2378,16 @@ function wireEvents() {
     const p = activePhoto();
     if (!p) return;
     recordUndoSnapshot(p, cloneObj(p.state.edits));
-    const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/reset`, { method: "POST" });
-    if (resp.ok) {
-      const data = await resp.json();
-      p.state = data.state;
-      selectPhoto(p.name);
+    setActivityBusy("resetPhoto", "Resetting photo…");
+    try {
+      const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/reset`, { method: "POST" });
+      if (resp.ok) {
+        const data = await resp.json();
+        p.state = data.state;
+        selectPhoto(p.name);
+      }
+    } finally {
+      clearActivityBusy("resetPhoto");
     }
   });
 
@@ -2334,6 +2400,7 @@ function wireEvents() {
     }
     els.quickExportBtn.disabled = true;
     els.quickExportBtn.textContent = "Exporting…";
+    setActivityBusy("quickExport", `Exporting ${p.stem}…`);
     try {
       const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/export`, {
         method: "POST",
@@ -2344,8 +2411,12 @@ function wireEvents() {
         const res = await resp.json();
         p.state.exported_file = res.exported_file;
         renderFilmstripCards();
-        els.renderTiming.textContent = `Exported ${res.width}×${res.height} (${res.size_mb} MB)`;
+        clearActivityBusy("quickExport", `Exported ${res.width}×${res.height} (${res.size_mb} MB)`);
+      } else {
+        clearActivityBusy("quickExport", "Export error");
       }
+    } catch {
+      clearActivityBusy("quickExport", "Export error");
     } finally {
       els.quickExportBtn.disabled = false;
       els.quickExportBtn.textContent = "Quick Export";
@@ -2455,8 +2526,13 @@ function wireEvents() {
     const v = els.resetConfirmDialog.returnValue;
     els.resetConfirmDialog.returnValue = "";
     if (v !== "confirm") return;
-    const resp = await fetch("/api/reset-all", { method: "POST" });
-    if (resp.ok) await loadWorkspaceData();
+    setActivityBusy("resetAll", "Resetting folder…");
+    try {
+      const resp = await fetch("/api/reset-all", { method: "POST" });
+      if (resp.ok) await loadWorkspaceData();
+    } finally {
+      clearActivityBusy("resetAll");
+    }
   });
 
   // Light-dismiss polyfill for Safari/older browsers on <dialog closedby="any">

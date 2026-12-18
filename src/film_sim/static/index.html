@@ -18,6 +18,12 @@
     </div>
 
     <div class="bar-group">
+      <div class="activity-pill" id="activityStatus" role="status" aria-live="polite" data-busy="false">
+        <progress class="loading-spinner" id="activitySpinner" aria-label="Processing" hidden></progress>
+        <span class="activity-dot" aria-hidden="true"></span>
+        <span class="activity-text" id="renderTiming">Ready</span>
+      </div>
+      <div class="bar-divider"></div>
       <button type="button" class="btn btn-sm" id="undoBtn" disabled title="Undo (Ctrl/Cmd+Z)">Undo</button>
       <button type="button" class="btn btn-sm" id="redoBtn" disabled title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
       <div class="bar-divider"></div>
@@ -49,7 +55,6 @@
 
         <div class="bar-group">
           <span class="badge-pill teal" id="activeStockPill">Kodak Gold 200</span>
-          <span class="mono-status" id="renderTiming">Ready</span>
         </div>
 
         <div class="bar-group">
