@@ -49,3 +49,9 @@ uv run bromidelab app --ui-url http://localhost:5173
 ```
 
 - Chromium remote debugging (CDP) runs on port `9222` by default (`--cdp-port 9222`, or `--cdp-port 0` to disable).
+
+## Trademarks & Disclaimer
+
+BromideLab is an independent software project and is not affiliated with, sponsored by, or endorsed by Eastman Kodak Company, Fujifilm Corporation, Harman Technology Ltd. (Ilford), CineStill Film, Lomography, AgfaPhoto, or any other film manufacturer.
+
+All film brand and emulsion names (`Kodak`, `Portra`, `Gold`, `ColorPlus`, `UltraMax`, `Ektar`, `Ektachrome`, `Kodachrome`, `Tri-X`, `Vision3`, `Double-X`, `Fujifilm`, `Fujicolor`, `Velvia`, `Provia`, `Astia`, `Superia`, `Acros`, `Ilford`, `HP5 Plus`, `FP4 Plus`, `CineStill`, `800T`, `Lomography`, `LomoChrome`, `Agfa Vista`, etc.) are trademarks of their respective owners and are referenced strictly for descriptive identification of the analog characteristics emulated by each mathematical color profile. No official logos, packaging art, or proprietary LUT binaries are included.
