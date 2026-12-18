@@ -2070,29 +2070,54 @@ async function runExportBatch(items, opts) {
   els.runExportBtn.disabled = true;
 
   let done = 0;
+  const failures = [];
   setActivityBusy("batchExport", `Exporting 1/${items.length}…`);
   try {
-    for (const p of items) {
-      const msg = `Exporting ${done + 1}/${items.length} · ${p.stem}`;
+    for (let i = 0; i < items.length; i += 1) {
+      const p = items[i];
+      const msg = `Exporting ${i + 1}/${items.length} · ${p.stem}`;
       els.expStatusText.textContent = msg;
-      setActivityBusy("batchExport", `Exporting ${done + 1}/${items.length}…`);
-      const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/export`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(opts),
-      });
-      if (!resp.ok) throw new Error(await resp.text());
-      const res = await resp.json();
-      p.state.exported_file = res.exported_file;
-      done += 1;
-      els.expProgress.value = done;
-      els.expStatusText.textContent = `${done}/${items.length} saved (${res.width}×${res.height}, ${res.size_mb} MB)`;
-      renderFilmstripCards();
+      setActivityBusy("batchExport", `Exporting ${i + 1}/${items.length}…`);
+      try {
+        const resp = await fetch(`/api/photos/${encodeURIComponent(p.name)}/export`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(opts),
+        });
+        if (!resp.ok) {
+          let errMsg = `HTTP ${resp.status}`;
+          try {
+            const txt = await resp.text();
+            try {
+              const parsed = JSON.parse(txt);
+              if (parsed && parsed.detail) errMsg = parsed.detail;
+              else if (txt) errMsg = txt;
+            } catch {
+              if (txt) errMsg = txt;
+            }
+          } catch {}
+          throw new Error(errMsg);
+        }
+        const res = await resp.json();
+        p.state.exported_file = res.exported_file;
+        done += 1;
+        els.expProgress.value = i + 1;
+        els.expStatusText.textContent = `${done}/${items.length} saved (${res.width}×${res.height}, ${res.size_mb} MB)`;
+        renderFilmstripCards();
+      } catch (err) {
+        failures.push({ name: p.name, error: err && err.message ? err.message : "Export failed" });
+        els.expProgress.value = i + 1;
+      }
     }
-    clearActivityBusy("batchExport", `Exported ${done} photos`);
-  } catch (err) {
-    els.expStatusText.textContent = `Export error: ${err.message}`;
-    clearActivityBusy("batchExport", "Export error");
+
+    if (failures.length === 0) {
+      clearActivityBusy("batchExport", `Exported ${done} photos`);
+    } else {
+      const first = failures[0];
+      const failText = `${done}/${items.length} saved · ${failures.length} failed (${first.name}: ${first.error})`;
+      els.expStatusText.textContent = failText;
+      clearActivityBusy("batchExport", `${failures.length} export error${failures.length > 1 ? "s" : ""}`);
+    }
   } finally {
     els.runExportBtn.disabled = false;
   }

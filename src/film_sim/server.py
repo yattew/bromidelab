@@ -4,14 +4,16 @@ from collections import OrderedDict
 import hashlib
 import io
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import subprocess
 import threading
 import time
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, Response
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 import numpy as np
 from PIL import Image
 from pydantic import BaseModel, Field
@@ -42,6 +44,18 @@ STATIC_DIR = Path(__file__).parent / "static"
 MAX_RECENT_PROJECTS = 25
 PREVIEW_THUMB_LRU_LIMIT = 256
 _DEFAULT_EDITS = EditParams()
+logger = logging.getLogger("bromidelab")
+
+
+def _configure_file_logger(cache_root: Path) -> None:
+    log_path = cache_root / "bromidelab.log"
+    for handler in logger.handlers:
+        if isinstance(handler, RotatingFileHandler) and Path(handler.baseFilename) == log_path:
+            return
+    logger.setLevel(logging.INFO)
+    fh = RotatingFileHandler(log_path, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+    fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+    logger.addHandler(fh)
 
 
 class BatchApplyRequest(BaseModel):
@@ -82,6 +96,7 @@ class WorkbenchService:
     ) -> None:
         self.cache_root = cache_dir.expanduser().resolve()
         self.cache_root.mkdir(parents=True, exist_ok=True)
+        _configure_file_logger(self.cache_root)
         self.cache_dir = self.cache_root
         self._legacy_sample_dir = (Path.cwd() / "sample-raws").resolve()
         self.projects_file = self.cache_root / "projects.json"
@@ -91,6 +106,7 @@ class WorkbenchService:
         self.export_dir = export_dir.expanduser().resolve()
 
         self._decode_sem = threading.Semaphore(2)
+        self._export_lock = threading.Lock()
         self._bg_lock = threading.Lock()
         self._bg_cond = threading.Condition(self._bg_lock)
         self._bg_gen = 0
@@ -734,9 +750,9 @@ class WorkbenchService:
                     if not edited_path.exists():
                         state = self.load_state(path, cache_dir)
                         self.render_edited_proxy(path, state, cache_dir=cache_dir, foreground=False)
-                except Exception:
+                except Exception as exc:
                     # Keep background warm moving across remaining files if one RAW fails
-                    pass
+                    logger.warning("Background warm skipped %s: %s", path.name, exc)
         finally:
             with self._bg_lock:
                 if self._bg_gen == gen:
@@ -785,6 +801,14 @@ def create_app(
     )
     app = FastAPI(title="BromideLab · Film Simulation Darkroom")
     app.state.svc = svc
+
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled error on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"{type(exc).__name__}: {exc}"},
+        )
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
@@ -1063,18 +1087,38 @@ def create_app(
         ext = "jpg" if req.format == "jpeg" else ("tif" if req.format == "tiff" else req.format)
         out_path = out_root / f"{p.stem}_{spec.stock_id}.{ext}"
 
-        res = process_image(
-            p,
-            out_path,
-            edits=state.edits,
-            fmt=req.format,
-            quality=req.quality,
-            max_edge=req.max_edge,
-        )
+        with svc._bg_lock:
+            svc._fg_decodes += 1
+        try:
+            with svc._export_lock:
+                res = process_image(
+                    p,
+                    out_path,
+                    edits=state.edits,
+                    fmt=req.format,
+                    quality=req.quality,
+                    max_edge=req.max_edge,
+                )
+        except Exception as exc:
+            logger.exception("Full-res export failed for %s -> %s: %s", p.name, out_path, exc)
+            raise HTTPException(status_code=500, detail=f"{p.name}: {type(exc).__name__}: {exc}") from exc
+        finally:
+            with svc._bg_lock:
+                svc._fg_decodes = max(0, svc._fg_decodes - 1)
+                svc._bg_cond.notify_all()
+
         with svc._get_lock(p):
             state.exported_file = str(out_path)
             svc.save_state(p, state)
 
+        logger.info(
+            "Exported %s -> %s (%dx%d, %.2fs)",
+            p.name,
+            out_path,
+            res.width,
+            res.height,
+            res.elapsed_s,
+        )
         return {
             "exported_file": str(out_path),
             "width": res.width,

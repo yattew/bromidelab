@@ -103,20 +103,12 @@ def _oidn_subgrid_step(height: int, width: int, is_proxy: bool) -> int:
     return 3 if min_dim >= 96 else 2
 
 
-def run_oidn_subgrid(linear_rec2020: np.ndarray, *, is_proxy: bool = False) -> np.ndarray:
-    """Execute Intel OIDN RT HDR across strided subgrids to break demosaic spatial correlation."""
-    arr = np.ascontiguousarray(
-        np.nan_to_num(np.maximum(linear_rec2020, np.float32(0.0)), nan=0.0, posinf=64.0, neginf=0.0),
-        dtype=np.float32,
-    )
+def _run_oidn_pass(arr: np.ndarray, step: int, dev: Any, dev_type: int) -> np.ndarray:
     h, w, _ = arr.shape
-    step = _oidn_subgrid_step(h, w, is_proxy)
     out = np.zeros_like(arr)
-
-    with _OIDN_LOCK:
-        dev, dev_type = _get_oidn_device()
-        use_cpu_shared = dev_type == pyoidn.OIDN_DEVICE_TYPE_CPU
-        b_in = b_out = None
+    use_cpu_shared = dev_type == pyoidn.OIDN_DEVICE_TYPE_CPU
+    b_in = b_out = None
+    try:
         if not use_cpu_shared:
             sh_max = (h + step - 1) // step
             sw_max = (w + step - 1) // step
@@ -124,40 +116,87 @@ def run_oidn_subgrid(linear_rec2020: np.ndarray, *, is_proxy: bool = False) -> n
             b_in = pyoidn.Buffer(dev, nbytes_max, storage=pyoidn.OIDN_STORAGE_HOST)
             b_out = pyoidn.Buffer(dev, nbytes_max, storage=pyoidn.OIDN_STORAGE_HOST)
 
-        try:
-            with pyoidn.Filter(dev, pyoidn.OIDN_FILTER_TYPE_RT) as flt:
-                flt.set_bool("hdr", True)
-                flt.set_quality(pyoidn.OIDN_QUALITY_HIGH)
-                for dy in range(step):
-                    for dx in range(step):
-                        sub = np.ascontiguousarray(arr[dy::step, dx::step])
-                        sh, sw, _ = sub.shape
-                        if sh == 0 or sw == 0:
-                            continue
-                        sub_out = np.empty_like(sub)
-                        if use_cpu_shared:
-                            flt.set_image(pyoidn.OIDN_IMAGE_COLOR, sub, pyoidn.OIDN_FORMAT_FLOAT3)
-                            flt.set_image(pyoidn.OIDN_IMAGE_OUTPUT, sub_out, pyoidn.OIDN_FORMAT_FLOAT3)
-                            flt.commit()
-                            flt.execute()
-                        else:
-                            b_in.write(0, sub.nbytes, sub)
-                            flt.set_image(pyoidn.OIDN_IMAGE_COLOR, b_in, pyoidn.OIDN_FORMAT_FLOAT3, width=sw, height=sh)
-                            flt.set_image(pyoidn.OIDN_IMAGE_OUTPUT, b_out, pyoidn.OIDN_FORMAT_FLOAT3, width=sw, height=sh)
-                            flt.commit()
-                            flt.execute()
-                            b_out.read(0, sub.nbytes, sub_out)
-                        out[dy::step, dx::step] = sub_out
+        with pyoidn.Filter(dev, pyoidn.OIDN_FILTER_TYPE_RT) as flt:
+            flt.set_bool("hdr", True)
+            flt.set_quality(pyoidn.OIDN_QUALITY_HIGH)
+            for dy in range(step):
+                for dx in range(step):
+                    sub = np.ascontiguousarray(arr[dy::step, dx::step])
+                    sh, sw, _ = sub.shape
+                    if sh == 0 or sw == 0:
+                        continue
+                    sub_out = np.empty_like(sub)
+                    if use_cpu_shared:
+                        flt.set_image(pyoidn.OIDN_IMAGE_COLOR, sub, pyoidn.OIDN_FORMAT_FLOAT3)
+                        flt.set_image(pyoidn.OIDN_IMAGE_OUTPUT, sub_out, pyoidn.OIDN_FORMAT_FLOAT3)
+                        flt.commit()
+                        flt.execute()
+                    else:
+                        b_in.write(0, sub.nbytes, sub)
+                        flt.set_image(pyoidn.OIDN_IMAGE_COLOR, b_in, pyoidn.OIDN_FORMAT_FLOAT3, width=sw, height=sh)
+                        flt.set_image(pyoidn.OIDN_IMAGE_OUTPUT, b_out, pyoidn.OIDN_FORMAT_FLOAT3, width=sw, height=sh)
+                        flt.commit()
+                        flt.execute()
+                        b_out.read(0, sub.nbytes, sub_out)
+                    out[dy::step, dx::step] = sub_out
 
-                if err := dev.get_error():
-                    raise RuntimeError(f"OIDN filter execution error: {err}")
-        finally:
-            if b_in is not None:
+            if err := dev.get_error():
+                raise RuntimeError(f"OIDN filter execution error: {err}")
+    finally:
+        if b_in is not None:
+            try:
                 b_in.release()
-            if b_out is not None:
+            except Exception:
+                pass
+        if b_out is not None:
+            try:
                 b_out.release()
+            except Exception:
+                pass
+    return out
 
-    return np.maximum(out, np.float32(0.0)).astype(np.float32)
+
+def run_oidn_subgrid(linear_rec2020: np.ndarray, *, is_proxy: bool = False) -> np.ndarray:
+    """Execute Intel OIDN RT HDR across strided subgrids with automatic Metal reset & CPU fallback."""
+    arr = np.ascontiguousarray(
+        np.nan_to_num(np.maximum(linear_rec2020, np.float32(0.0)), nan=0.0, posinf=64.0, neginf=0.0),
+        dtype=np.float32,
+    )
+    h, w, _ = arr.shape
+    step = _oidn_subgrid_step(h, w, is_proxy)
+
+    with _OIDN_LOCK:
+        last_err: Exception | None = None
+        for attempt in range(2):
+            try:
+                dev, dev_type = _get_oidn_device()
+                out = _run_oidn_pass(arr, step, dev, dev_type)
+                return np.maximum(out, np.float32(0.0)).astype(np.float32)
+            except Exception as exc:
+                last_err = exc
+                _release_oidn_device()
+                if attempt == 0:
+                    continue
+
+        # Final resilient CPU OIDN fallback if Metal stays unhealthy under memory pressure
+        cpu_dev = None
+        try:
+            cpu_dev = pyoidn.Device(pyoidn.OIDN_DEVICE_TYPE_CPU)
+            cpu_dev.commit()
+            if err := cpu_dev.get_error():
+                raise RuntimeError(f"OIDN CPU fallback init error: {err}")
+            out = _run_oidn_pass(arr, step, cpu_dev, pyoidn.OIDN_DEVICE_TYPE_CPU)
+            return np.maximum(out, np.float32(0.0)).astype(np.float32)
+        except Exception:
+            if last_err is not None:
+                raise last_err
+            raise
+        finally:
+            if cpu_dev is not None:
+                try:
+                    cpu_dev.release()
+                except Exception:
+                    pass
 
 
 def _smoothstep(lo: float, hi: float, x: np.ndarray) -> np.ndarray:
@@ -243,8 +282,10 @@ def apply_multiscale_denoise(
     # Blend raw vs OIDN chroma smoothly before wavelet cloud shrinking so 0..100 slider scales cleanly
     oidn_c = oidn_lin * (y_raw / y_cln)[..., None]
     base_c = raw_lin * np.float32(1.0 - min(1.0, chroma_s * 1.15)) + oidn_c * np.float32(min(1.0, chroma_s * 1.15))
+    del oidn_c
 
     p_src = np.power(np.maximum(base_c, np.float32(0.0)) + np.float32(1e-4), np.float32(1.0 / 2.2))
+    del base_c
     yp = (
         np.float32(0.2627) * p_src[..., 0]
         + np.float32(0.6780) * p_src[..., 1]
@@ -252,6 +293,7 @@ def apply_multiscale_denoise(
     )
     c1 = p_src[..., 0] - yp
     c2 = p_src[..., 2] - yp
+    del p_src
 
     # Measure high-freq noise floor from pre-OIDN perceptual raw chroma so OIDN attenuation doesn't under-estimate clouds
     p_raw = np.power(np.maximum(raw_lin, np.float32(0.0)) + np.float32(1e-4), np.float32(1.0 / 2.2))
@@ -263,26 +305,31 @@ def apply_multiscale_denoise(
     proxy_gain = 1.35 if is_proxy else 1.0
     sig1 = max(_hh1_sigma(p_raw[..., 0] - yp_raw) * proxy_gain, 0.0026)
     sig2 = max(_hh1_sigma(p_raw[..., 2] - yp_raw) * proxy_gain, 0.0032)
+    del p_raw, yp_raw
 
     shadow_boost = np.float32(1.0) + np.float32(0.85) * (np.float32(1.0) - _smoothstep(0.08, 0.36, yp))
     # Use clean OIDN perceptual luma gradient for rock-solid edge locking
     L_clean = np.power(np.clip(y_cln, 0.0, 2.5), np.float32(1.0 / 2.2))
     edge_grad = np.hypot(cv2.Sobel(L_clean, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(L_clean, cv2.CV_32F, 0, 1, ksize=3))
     edge_protect = np.clip(np.float32(1.0) - edge_grad / np.float32(0.25), 0.45, 1.0)
+    del L_clean, edge_grad
 
     sigmas = (1.2, 2.8, 6.2, 13.5) if is_proxy else (1.6, 4.0, 9.5, 22.0)
     mults = (2.0, 1.75, 1.50, 1.25)
 
     c1_clean = _shrink_chroma_plane(c1, sig1, chroma_s, shadow_boost, edge_protect, sigmas, mults)
     c2_clean = _shrink_chroma_plane(c2, sig2, chroma_s, shadow_boost, edge_protect, sigmas, mults)
+    del c1, c2, shadow_boost, edge_protect
 
     rp = yp + c1_clean
     bp = yp + c2_clean
     gp = (yp - np.float32(0.2627) * rp - np.float32(0.0593) * bp) / np.float32(0.6780)
+    del yp, c1_clean, c2_clean
     rgb_lin = np.maximum(
         np.power(np.maximum(np.stack([rp, gp, bp], axis=-1), np.float32(0.0)), np.float32(2.2)) - np.float32(1e-4),
         np.float32(0.0),
     )
+    del rp, gp, bp
 
     y_out_rgb = np.maximum(
         np.float32(0.2627) * rgb_lin[..., 0]

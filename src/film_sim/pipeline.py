@@ -1,6 +1,7 @@
 """Single-image RAW + Film Simulation export pipeline (grain-free, non-AI)."""
 
 from dataclasses import dataclass
+import gc
 from pathlib import Path
 import time
 
@@ -38,6 +39,7 @@ def process_image(
     edits = edits or EditParams()
     frame = load_linear_frame(input_path)
     telemetry = extract_telemetry(frame)
+    exif_bytes = frame.exif_bytes
     if auto_nr:
         rec_c, rec_l = recommend_nr_for_sigma(
             telemetry.noise_sigma, modern_film=edits.modern_film
@@ -50,7 +52,9 @@ def process_image(
         is_proxy=False,
         apply_crop=True,
     )
+    del frame
     im = Image.fromarray(final_u8)
+    del final_u8
     if max_edge and max(im.size) > max_edge:
         im.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
 
@@ -68,11 +72,17 @@ def process_image(
     else:
         save_kwargs = {"format": "JPEG", "quality": 96, "subsampling": 0, "optimize": True}
 
-    if frame.exif_bytes and fmt_low in ("jpg", "jpeg", "tif", "tiff", "webp"):
-        save_kwargs["exif"] = frame.exif_bytes
-    im.save(output_path, **save_kwargs)
+    if exif_bytes and fmt_low in ("jpg", "jpeg", "tif", "tiff", "webp"):
+        save_kwargs["exif"] = exif_bytes
+    try:
+        im.save(output_path, **save_kwargs)
+    except ValueError:
+        save_kwargs.pop("exif", None)
+        im.save(output_path, **save_kwargs)
 
     w_out, h_out = im.size
+    im.close()
+    gc.collect()
     return ProcessResult(
         input_path=input_path,
         output_path=output_path,

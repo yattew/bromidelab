@@ -832,6 +832,7 @@ def render_photo(
             else run_oidn_subgrid(linear_rec2020, is_proxy=is_proxy)
         )
         oidn_wb = _apply_precurve_wb_exposure(oidn_base, spec, edits)
+        del oidn_base
         img = apply_multiscale_denoise(
             img,
             oidn_wb,
@@ -839,6 +840,7 @@ def render_photo(
             luma_nr=edits.luma_nr,
             is_proxy=is_proxy,
         )
+        del oidn_wb
     img = _apply_linear_capture_sharpen(
         img, edits.sharpening, is_proxy=is_proxy, modern_w=mod_w
     )
