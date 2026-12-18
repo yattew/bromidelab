@@ -2,8 +2,10 @@
 
 import os
 from pathlib import Path
+import plistlib
 import signal
 import subprocess
+import sys
 import typer
 import uvicorn
 
@@ -96,6 +98,31 @@ def ui(
     uvicorn.run(app_asgi, host=host, port=port, log_level="warning")
 
 
+def _brand_macos_electron_bundle(electron_dir: Path) -> None:
+    """Ensure the Electron macOS bundle displays 'BromideLab' instead of 'Electron' in the menu bar."""
+    if sys.platform != "darwin":
+        return
+    bundle = electron_dir / "node_modules" / "electron" / "dist" / "Electron.app"
+    plist_path = bundle / "Contents" / "Info.plist"
+    if not plist_path.exists():
+        return
+    try:
+        with plist_path.open("rb") as f:
+            plist = plistlib.load(f)
+        desired = {
+            "CFBundleName": "BromideLab",
+            "CFBundleDisplayName": "BromideLab",
+            "CFBundleIdentifier": "com.bromidelab.desktop",
+        }
+        if any(plist.get(k) != v for k, v in desired.items()):
+            plist.update(desired)
+            with plist_path.open("wb") as f:
+                plistlib.dump(plist, f, sort_keys=False)
+            os.utime(bundle, None)
+    except OSError:
+        pass
+
+
 @app.command(name="app")
 def desktop_app(
     source: Path | None = typer.Option(None, "--source", "-s", help="Optional project folder to open directly, bypassing Select Project."),
@@ -106,6 +133,7 @@ def desktop_app(
 ) -> None:
     """Launch the BromideLab Electron desktop darkroom."""
     electron_dir = Path(__file__).resolve().parents[2] / "electron"
+    _brand_macos_electron_bundle(electron_dir)
     bin_dir = electron_dir / "node_modules" / ".bin"
     electron_bin = bin_dir / ("electron.cmd" if os.name == "nt" and (bin_dir / "electron.cmd").exists() else "electron")
     if not electron_bin.exists():

@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+"use strict";
+
+const { execFileSync } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+
+if (process.platform !== "darwin") {
+  process.exit(0);
+}
+
+const appBundle = path.resolve(__dirname, "..", "node_modules", "electron", "dist", "Electron.app");
+const plistPath = path.join(appBundle, "Contents", "Info.plist");
+
+if (!fs.existsSync(plistPath)) {
+  process.exit(0);
+}
+
+const desired = {
+  CFBundleName: "BromideLab",
+  CFBundleDisplayName: "BromideLab",
+  CFBundleIdentifier: "com.bromidelab.desktop",
+};
+
+function readPlistKey(key) {
+  try {
+    return execFileSync("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plistPath], {
+      encoding: "utf8",
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+let changed = false;
+for (const [key, val] of Object.entries(desired)) {
+  if (readPlistKey(key) !== val) {
+    execFileSync("/usr/bin/plutil", ["-replace", key, "-string", val, plistPath]);
+    changed = true;
+  }
+}
+
+if (changed) {
+  const now = new Date();
+  try {
+    fs.utimesSync(appBundle, now, now);
+  } catch {
+    // Non-fatal if bundle mtime cannot be updated
+  }
+}

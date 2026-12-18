@@ -205,6 +205,9 @@ let pushTimerPhotoName = null;
 let pushInFlight = false;
 const pendingPushNames = new Set();
 let editGen = 0;
+let zoomAnimTimer = null;
+let zoomAnimCleanup = null;
+let photoSwitchTimer = null;
 
 const undoStacks = new Map(); // name -> { undo: string[], redo: string[] }
 const histOffscreen = document.createElement("canvas");
@@ -1056,6 +1059,28 @@ function setZoom(nextZoom, clientX = null, clientY = null) {
   applyZoomTransform();
 }
 
+function animateZoomStep(fn) {
+  if (zoomAnimCleanup) zoomAnimCleanup();
+  els.stagePan.classList.add("is-zoom-animating");
+  fn();
+  let done = false;
+  const cleanup = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(zoomAnimTimer);
+    zoomAnimTimer = null;
+    els.stagePan.removeEventListener("transitionend", onEnd);
+    els.stagePan.classList.remove("is-zoom-animating");
+    if (zoomAnimCleanup === cleanup) zoomAnimCleanup = null;
+  };
+  const onEnd = (e) => {
+    if (e.target === els.stagePan && e.propertyName === "transform") cleanup();
+  };
+  zoomAnimCleanup = cleanup;
+  els.stagePan.addEventListener("transitionend", onEnd);
+  zoomAnimTimer = setTimeout(cleanup, 280);
+}
+
 function resetZoom() {
   zoomLevel = 1.0;
   panX = 0;
@@ -1077,8 +1102,8 @@ function setViewMode(mode) {
   els.beforeBadge.hidden = !isSplit && !beforeHeld;
   els.afterBadge.hidden = !isSplit;
 
-  // Before/hold only hides edited wipe overlay in single mode
-  els.wipeAfter.style.visibility = beforeHeld && !cropMode ? "hidden" : "visible";
+  // Before/hold smoothly fades edited overlay out to reveal raw base
+  els.compareFrame.classList.toggle("is-before-held", beforeHeld && !cropMode);
   const p = activePhoto();
   if (p) refreshStageSources(p, false);
 }
@@ -1154,23 +1179,25 @@ function initSplitAndZoom() {
   els.stage.addEventListener("pointerup", endPan);
   els.stage.addEventListener("pointercancel", endPan);
 
-  els.zoomFitBtn.addEventListener("click", resetZoom);
+  els.zoomFitBtn.addEventListener("click", () => animateZoomStep(resetZoom));
   els.zoom100Btn.addEventListener("click", () => {
-    const img = els.stageEditImg;
-    let targetZoom = 2.0;
-    if (img.complete && img.naturalWidth > 0) {
-      const dispW = img.getBoundingClientRect().width / Math.max(zoomLevel, 0.1);
-      targetZoom = Math.max(1.25, Math.min(6.0, img.naturalWidth / Math.max(100, dispW)));
-    }
-    panX = 0;
-    panY = 0;
-    setZoom(targetZoom);
+    animateZoomStep(() => {
+      const img = els.stageEditImg;
+      let targetZoom = 2.0;
+      if (img.complete && img.naturalWidth > 0) {
+        const dispW = img.getBoundingClientRect().width / Math.max(zoomLevel, 0.1);
+        targetZoom = Math.max(1.25, Math.min(6.0, img.naturalWidth / Math.max(100, dispW)));
+      }
+      panX = 0;
+      panY = 0;
+      setZoom(targetZoom);
+    });
   });
   els.zoomInBtn.addEventListener("click", () => {
-    setZoom(zoomLevel * 1.25);
+    animateZoomStep(() => setZoom(zoomLevel * 1.25));
   });
   els.zoomOutBtn.addEventListener("click", () => {
-    setZoom(zoomLevel / 1.25);
+    animateZoomStep(() => setZoom(zoomLevel / 1.25));
   });
 
   for (const b of document.querySelectorAll("[data-view]")) {
@@ -1598,6 +1625,7 @@ function selectPhoto(name) {
     pushTimerPhotoName = null;
     void pushStateToServer(prev);
   }
+  const switchingPhoto = !prev || prev.name !== name;
   if (cropMode) exitCropMode(false);
   activeName = name;
   activeStockFamily = "all";
@@ -1606,6 +1634,15 @@ function selectPhoto(name) {
   resetZoom();
   const p = activePhoto();
   if (!p) return;
+
+  if (switchingPhoto) {
+    clearTimeout(photoSwitchTimer);
+    els.stage.classList.add("is-photo-switching");
+    photoSwitchTimer = setTimeout(() => {
+      photoSwitchTimer = null;
+      els.stage.classList.remove("is-photo-switching");
+    }, 450);
+  }
 
   els.emptyStage.hidden = true;
   refreshStageSources(p, false);
@@ -1621,7 +1658,10 @@ function selectPhoto(name) {
   renderFilmstripCards();
 
   const card = els.filmstrip.querySelector(`.strip-card[data-name="${CSS.escape(name)}"]`);
-  if (card) card.scrollIntoView({ inline: "nearest", block: "nearest" });
+  if (card) {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card.scrollIntoView({ inline: "nearest", block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
+  }
 }
 
 // ---- Section Resets, Batch Copy/Sync, Export, Folder Load ----
@@ -1982,10 +2022,12 @@ async function selectProjectForPreview(folderPath) {
       els.projPvNote.textContent = "Folder contains 0 supported images";
     } else {
       els.projThumbEmpty.hidden = true;
+      let idx = 0;
       for (const item of data.items) {
         const stockName = item.stock_name || "Camera Neutral";
         const card = document.createElement("div");
         card.className = "proj-thumb-card";
+        card.style.setProperty("--stagger", String(Math.min(idx++, 11)));
         card.title = `${item.name} · ${stockName}${item.modern_film ? " (Modern Film)" : ""}`;
 
         const img = document.createElement("img");
@@ -2154,9 +2196,17 @@ async function openProjectModal() {
 }
 
 function wireEvents() {
-  // Compute histogram automatically on every edited image decode!
+  // Compute histogram and clear photo-switch settle state on image decode
   els.stageEditImg.addEventListener("load", () => {
     computeAndDrawHistogram(els.stageEditImg);
+    clearTimeout(photoSwitchTimer);
+    photoSwitchTimer = null;
+    requestAnimationFrame(() => els.stage.classList.remove("is-photo-switching"));
+  });
+  els.stageEditImg.addEventListener("error", () => {
+    clearTimeout(photoSwitchTimer);
+    photoSwitchTimer = null;
+    els.stage.classList.remove("is-photo-switching");
   });
 
   // Accurate vs Modern Film Recreation Toggle (auto-populates calibrated NR when NR was untouched)

@@ -76,6 +76,13 @@ if (!hasCdpSwitch && cdpPortForSwitch !== "0") {
 }
 
 app.setName("BromideLab");
+if (typeof app.setAboutPanelOptions === "function") {
+  app.setAboutPanelOptions({
+    applicationName: "BromideLab",
+    applicationVersion: "2.0.0",
+    copyright: "Photochemical RAW & Film Simulation Darkroom",
+  });
+}
 
 function sendSplash(message, progress = null) {
   latestSplashStatus = { message, progress };
@@ -323,17 +330,17 @@ function buildAppMenu() {
     ...(isMac
       ? [
           {
-            label: app.name,
+            label: "BromideLab",
             submenu: [
-              { role: "about" },
+              { role: "about", label: "About BromideLab" },
               { type: "separator" },
               { role: "services" },
               { type: "separator" },
-              { role: "hide" },
+              { role: "hide", label: "Hide BromideLab" },
               { role: "hideOthers" },
               { role: "unhide" },
               { type: "separator" },
-              { role: "quit" },
+              { role: "quit", label: "Quit BromideLab" },
             ],
           },
         ]

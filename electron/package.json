@@ -4,6 +4,9 @@
   "private": true,
   "main": "main.js",
   "scripts": {
+    "postinstall": "node scripts/brand-macos.js",
+    "prestart": "node scripts/brand-macos.js",
+    "predev": "node scripts/brand-macos.js",
     "start": "electron .",
     "dev": "electron . --dev"
   },
