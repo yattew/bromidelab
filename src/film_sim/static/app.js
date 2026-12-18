@@ -1853,6 +1853,27 @@ function wireEvents() {
   els.openFolderBtn.addEventListener("click", async () => {
     els.renderTiming.textContent = "Choosing folder…";
     try {
+      if (window.bromideDesktop && typeof window.bromideDesktop.pickFolder === "function") {
+        const picked = await window.bromideDesktop.pickFolder();
+        if (picked && picked.cancelled) {
+          els.renderTiming.textContent = "Ready";
+          return;
+        }
+        if (picked && picked.folderPath) {
+          const resp = await fetch("/api/folder/open", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ folder_path: picked.folderPath }),
+          });
+          if (resp.ok) {
+            await loadWorkspaceData();
+            if (!photos.length) els.renderTiming.textContent = "Ready";
+            return;
+          }
+        }
+        els.renderTiming.textContent = "Ready";
+        return;
+      }
       const resp = await fetch("/api/folder/pick", { method: "POST" });
       const res = await resp.json();
       if (!res.cancelled) await loadWorkspaceData();

@@ -13,3 +13,8 @@ samples/
 *.DNG
 *.dng
 *.cube
+
+# Electron
+electron/node_modules/
+electron/dist/
+electron/.electron-profile/

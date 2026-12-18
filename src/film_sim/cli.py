@@ -1,6 +1,9 @@
 """CLI entrypoint for BromideLab darkroom RAW editor and batch renderer."""
 
+import os
 from pathlib import Path
+import signal
+import subprocess
 import typer
 import uvicorn
 
@@ -92,6 +95,65 @@ def ui(
         app_asgi.state.svc.warm_all()
         typer.echo("Cache ready.")
     uvicorn.run(app_asgi, host=host, port=port, log_level="warning")
+
+
+@app.command(name="app")
+def desktop_app(
+    source: Path = typer.Option(Path("sample-raws"), "--source", "-s", help="RAW folder to browse."),
+    port: int = typer.Option(8765, "--port", help="Local BromideLab backend port."),
+    cdp_port: int = typer.Option(9222, "--cdp-port", help="Chromium remote debugging (CDP) port (0 disables)."),
+    ui_url: str | None = typer.Option(None, "--ui-url", help="Override frontend URL loaded inside Electron (e.g., Vite dev server)."),
+    dev: bool = typer.Option(False, "--dev", help="Open Chromium DevTools automatically on startup."),
+) -> None:
+    """Launch the BromideLab Electron desktop darkroom."""
+    electron_dir = Path(__file__).resolve().parents[2] / "electron"
+    bin_dir = electron_dir / "node_modules" / ".bin"
+    electron_bin = bin_dir / ("electron.cmd" if os.name == "nt" and (bin_dir / "electron.cmd").exists() else "electron")
+    if not electron_bin.exists():
+        typer.secho(
+            f"Electron binary not found at {electron_bin}. Run `npm --prefix electron install` first.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    env = os.environ.copy()
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    cmd = [
+        str(electron_bin),
+        ".",
+        f"--port={port}",
+        f"--source={source.expanduser().resolve()}",
+        f"--cdp-port={cdp_port}",
+    ]
+    if dev:
+        cmd.append("--dev")
+    if ui_url:
+        cmd.append(f"--ui-url={ui_url}")
+
+    child = subprocess.Popen(cmd, cwd=electron_dir, env=env)
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+    prev_sigint = signal.getsignal(signal.SIGINT)
+
+    def _forward_signal(_signum: int, _frame: object) -> None:
+        if child.poll() is None:
+            child.terminate()
+
+    signal.signal(signal.SIGTERM, _forward_signal)
+    signal.signal(signal.SIGINT, _forward_signal)
+    try:
+        rc = child.wait()
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        signal.signal(signal.SIGINT, prev_sigint)
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+    if rc:
+        raise typer.Exit(code=rc)
 
 
 if __name__ == "__main__":

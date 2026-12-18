@@ -28,3 +28,21 @@ uv run bromidelab render sample-raws --stock kodak_gold_200 --modern --out out/r
 # Launch BromideLab darkroom UI
 uv run bromidelab ui --source sample-raws
 ```
+
+## Desktop App (Electron)
+
+Install the Electron shell dependencies once, then launch the desktop darkroom:
+
+```bash
+# Install Electron dependencies (once)
+npm --prefix electron install
+
+# Launch the Electron desktop darkroom
+uv run bromidelab app --source sample-raws
+
+# Open DevTools on startup, or swap the loaded frontend URL (e.g., Vite dev server)
+uv run bromidelab app --dev
+uv run bromidelab app --ui-url http://localhost:5173
+```
+
+- Chromium remote debugging (CDP) runs on port `9222` by default (`--cdp-port 9222`, or `--cdp-port 0` to disable).

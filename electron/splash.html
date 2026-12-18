@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>BromideLab — Photochemical RAW Darkroom</title>
+  <style>
+    :root {
+      color-scheme: dark;
+
+      /* Darkroom palette tokens */
+      --bg-obsidian: #0f0f0e;
+      --bg-card: #191815;
+      --bg-card-deep: #131210;
+      --bg-track: #25221d;
+      --accent-amber: #e2a44a;
+      --accent-amber-deep: #b87c2a;
+      --accent-amber-bright: #f0be6e;
+      --accent-teal: #49b8ad;
+      --ink-parchment: #f3ede2;
+      --ink-muted: #a69c8e;
+
+      /* Hairlines & ambient safelight washes */
+      --border-subtle: rgb(243 237 226 / 0.09);
+      --border-reticle: rgb(226 164 74 / 0.32);
+      --glow-amber: rgb(226 164 74 / 0.14);
+      --glow-teal: rgb(73 184 173 / 0.1);
+
+      /* Typography & spacing tokens */
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", system-ui, sans-serif;
+      --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --stage-inline: 480px;
+      --stage-block: 320px;
+      --space-pad-inline: 28px;
+      --space-pad-block: 24px;
+    }
+
+    html,
+    body,
+    main,
+    div,
+    h1,
+    p,
+    svg,
+    progress {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      padding: 0;
+      min-block-size: 100dvh;
+      background-color: var(--bg-obsidian);
+      color: var(--ink-parchment);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      user-select: none;
+    }
+
+    body {
+      display: grid;
+      place-items: center;
+      background-image:
+        radial-gradient(circle at 30% 18%, rgb(226 164 74 / 0.08) 0%, transparent 55%),
+        radial-gradient(circle at 82% 88%, rgb(73 184 173 / 0.06) 0%, transparent 50%);
+    }
+
+    .splash-stage {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      inline-size: min(100%, var(--stage-inline));
+      block-size: min(100dvh, var(--stage-block));
+      padding-block: var(--space-pad-block);
+      padding-inline: var(--space-pad-inline);
+      overflow: hidden;
+      background:
+        radial-gradient(circle at 50% 34%, var(--glow-amber) 0%, transparent 56%),
+        radial-gradient(circle at 88% 92%, var(--glow-teal) 0%, transparent 48%),
+        linear-gradient(168deg, var(--bg-card) 0%, var(--bg-card-deep) 56%, var(--bg-obsidian) 100%);
+      border: 1px solid var(--border-subtle);
+    }
+
+    @media (min-width: 500px) and (min-height: 340px) {
+      .splash-stage {
+        border-radius: 14px;
+        corner-shape: squircle;
+        box-shadow:
+          0 24px 64px rgb(0 0 0 / 0.65),
+          0 0 0 1px rgb(243 237 226 / 0.04) inset;
+      }
+    }
+
+    /* Subtle ground-glass corner reticle ticks */
+    .reticle {
+      position: absolute;
+      inset: 10px;
+      pointer-events: none;
+    }
+
+    .reticle-corner {
+      position: absolute;
+      inline-size: 9px;
+      block-size: 9px;
+      border-color: var(--border-reticle);
+      border-style: solid;
+      border-width: 0;
+    }
+
+    .reticle-tl {
+      inset-block-start: 0;
+      inset-inline-start: 0;
+      border-block-start-width: 1px;
+      border-inline-start-width: 1px;
+    }
+
+    .reticle-tr {
+      inset-block-start: 0;
+      inset-inline-end: 0;
+      border-block-start-width: 1px;
+      border-inline-end-width: 1px;
+    }
+
+    .reticle-bl {
+      inset-block-end: 0;
+      inset-inline-start: 0;
+      border-block-end-width: 1px;
+      border-inline-start-width: 1px;
+    }
+
+    .reticle-br {
+      inset-block-end: 0;
+      inset-inline-end: 0;
+      border-block-end-width: 1px;
+      border-inline-end-width: 1px;
+    }
+
+    .brand-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      margin-block: auto;
+      padding-block-start: 4px;
+    }
+
+    .emblem-wrap {
+      position: relative;
+      display: grid;
+      place-items: center;
+      inline-size: 84px;
+      block-size: 84px;
+      margin-block-end: 12px;
+    }
+
+    .emblem-halo {
+      position: absolute;
+      inset: -10px;
+      border-radius: 50%;
+      background: radial-gradient(
+        circle,
+        rgb(226 164 74 / 0.24) 0%,
+        rgb(73 184 173 / 0.09) 46%,
+        transparent 72%
+      );
+      opacity: 0.75;
+      pointer-events: none;
+
+      @media (prefers-reduced-motion: no-preference) {
+        animation: safelight-breathe 4.4s ease-in-out infinite alternate;
+      }
+    }
+
+    .emblem {
+      position: relative;
+      display: block;
+      inline-size: 84px;
+      block-size: 84px;
+    }
+
+    .emblem-ring-outer,
+    .emblem-ring-inner {
+      transform-origin: 42px 42px;
+    }
+
+    .emblem-ring-outer {
+      @media (prefers-reduced-motion: no-preference) {
+        animation: optical-orbit 28s linear infinite;
+      }
+    }
+
+    .emblem-ring-inner {
+      @media (prefers-reduced-motion: no-preference) {
+        animation: optical-orbit 19s linear infinite reverse;
+      }
+    }
+
+    .wordmark {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 650;
+      line-height: 1.2;
+      letter-spacing: 0.26em;
+      padding-inline-start: 0.26em;
+      color: var(--ink-parchment);
+      text-transform: uppercase;
+    }
+
+    .subtitle {
+      margin: 7px 0 0;
+      font-size: 0.75rem;
+      font-weight: 450;
+      line-height: 1.4;
+      letter-spacing: 0.03em;
+      color: var(--ink-muted);
+    }
+
+    .boot-footer {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      inline-size: 100%;
+    }
+
+    .status-text {
+      margin: 0;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      line-height: 1.35;
+      letter-spacing: 0.02em;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    progress {
+      /* Reset default browser styles */
+      appearance: none;
+      border: 0 solid;
+      overflow: clip;
+      /* Lets the fill position itself in track units (cqi) */
+      container-type: inline-size;
+
+      display: block;
+      inline-size: 100%;
+      block-size: 4px;
+
+      --progress-bar-radius: 1e5px;
+      --progress-bar-track: var(--bg-track);
+      --progress-bar-fill: linear-gradient(
+        90deg,
+        var(--accent-amber-deep) 0%,
+        var(--accent-amber) 62%,
+        var(--accent-amber-bright) 100%
+      );
+      --progress-bar-indeterminate-size: 30%;
+      --progress-bar-indeterminate-animation-duration: 1.5s;
+
+      border-radius: var(--progress-bar-radius);
+      background: var(--progress-bar-track);
+      box-shadow: inset 0 0 0 1px rgb(243 237 226 / 0.07);
+
+      @media (prefers-reduced-motion: reduce) {
+        --progress-bar-indeterminate-animation-duration: 10s;
+      }
+    }
+
+    progress:indeterminate {
+      --progress-bar-animation: var(
+        --progress-bar-indeterminate-animation,
+        progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+      );
+    }
+
+    progress:dir(rtl) {
+      --progress-bar-indeterminate-animation: progress-bar-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+    }
+
+    /* Let <progress> track styling show through */
+    progress::-webkit-progress-bar {
+      background: transparent;
+    }
+
+    /* WebKit / Blink (Chromium / Electron) */
+    progress::-webkit-progress-value {
+      background: var(--progress-bar-fill);
+      border-radius: var(--progress-bar-radius);
+      transition: inline-size 0.3s ease-out;
+      animation: var(--progress-bar-animation, revert-rule);
+    }
+
+    /* Firefox */
+    progress::-moz-progress-bar {
+      background: var(--progress-bar-fill);
+      border-radius: var(--progress-bar-radius);
+      transition: inline-size 0.3s ease-out;
+      animation: var(--progress-bar-animation, revert-rule);
+    }
+
+    @keyframes progress-bar-indeterminate {
+      from, to {
+        inline-size: var(--progress-bar-indeterminate-size);
+        /* Pin to physical left so Chromium lays out segment consistently across LTR/RTL */
+        margin-right: auto;
+      }
+      from {
+        translate: -100%;
+      }
+      to {
+        translate: 100cqi;
+      }
+    }
+
+    @keyframes optical-orbit {
+      from {
+        transform: rotate(0deg);
+      }
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    @keyframes safelight-breathe {
+      from {
+        opacity: 0.52;
+      }
+      to {
+        opacity: 0.92;
+      }
+    }
+
+    @media (forced-colors: active) {
+      .splash-stage {
+        background: Canvas;
+        border-color: CanvasText;
+      }
+
+      .reticle-corner {
+        border-color: CanvasText;
+      }
+
+      .emblem-halo {
+        display: none;
+      }
+
+      progress {
+        --progress-bar-track: Canvas;
+        --progress-bar-fill: Highlight;
+        border: 1px solid CanvasText;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="splash-stage">
+    <div class="reticle" aria-hidden="true">
+      <span class="reticle-corner reticle-tl"></span>
+      <span class="reticle-corner reticle-tr"></span>
+      <span class="reticle-corner reticle-bl"></span>
+      <span class="reticle-corner reticle-br"></span>
+    </div>
+
+    <div class="brand-center">
+      <div class="emblem-wrap" aria-hidden="true">
+        <div class="emblem-halo"></div>
+        <svg class="emblem" viewBox="0 0 84 84" fill="none" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="amberArc" x1="8" y1="8" x2="76" y2="76" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#f0be6e" />
+              <stop offset="55%" stop-color="#e2a44a" />
+              <stop offset="100%" stop-color="#b87c2a" />
+            </linearGradient>
+          </defs>
+
+          <!-- Outer silver-halide optical barrel ring -->
+          <g class="emblem-ring-outer">
+            <circle cx="42" cy="42" r="36" stroke="#a69c8e" stroke-opacity="0.24" stroke-width="1" />
+            <circle
+              cx="42"
+              cy="42"
+              r="36"
+              stroke="url(#amberArc)"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-dasharray="46 68 20 92"
+            />
+            <line x1="42" y1="3" x2="42" y2="7" stroke="#e2a44a" stroke-opacity="0.72" stroke-width="1.1" stroke-linecap="round" />
+            <line x1="42" y1="77" x2="42" y2="81" stroke="#e2a44a" stroke-opacity="0.72" stroke-width="1.1" stroke-linecap="round" />
+            <line x1="3" y1="42" x2="7" y2="42" stroke="#a69c8e" stroke-opacity="0.55" stroke-width="1.1" stroke-linecap="round" />
+            <line x1="77" y1="42" x2="81" y2="42" stroke="#a69c8e" stroke-opacity="0.55" stroke-width="1.1" stroke-linecap="round" />
+          </g>
+
+          <!-- Counter-rotating teal secondary phase ring -->
+          <g class="emblem-ring-inner">
+            <circle
+              cx="42"
+              cy="42"
+              r="26"
+              stroke="#49b8ad"
+              stroke-opacity="0.34"
+              stroke-width="1"
+              stroke-dasharray="2.5 5.5"
+            />
+            <circle
+              cx="42"
+              cy="42"
+              r="26"
+              stroke="#49b8ad"
+              stroke-opacity="0.88"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-dasharray="28 135"
+            />
+          </g>
+
+          <!-- Static 6-blade geometric aperture stop & AgBr crystal nucleus -->
+          <g class="emblem-core">
+            <circle cx="42" cy="42" r="18.5" stroke="#f3ede2" stroke-opacity="0.2" stroke-width="1" />
+            <g stroke="#f3ede2" stroke-opacity="0.76" stroke-width="1.15" stroke-linecap="round">
+              <line x1="49.36" y1="46.25" x2="30.98" y2="56.86" />
+              <line x1="42.00" y1="50.50" x2="23.62" y2="39.89" />
+              <line x1="34.64" y1="46.25" x2="34.64" y2="25.03" />
+              <line x1="34.64" y1="37.75" x2="53.02" y2="27.14" />
+              <line x1="42.00" y1="33.50" x2="60.38" y2="44.11" />
+              <line x1="49.36" y1="37.75" x2="49.36" y2="58.97" />
+            </g>
+            <circle cx="42" cy="42" r="5.5" fill="#e2a44a" fill-opacity="0.2" />
+            <circle cx="42" cy="42" r="2.2" fill="#e2a44a" />
+          </g>
+        </svg>
+      </div>
+
+      <h1 class="wordmark">BROMIDELAB</h1>
+      <p class="subtitle">Photochemical RAW Darkroom · AgBr Simulation Engine</p>
+    </div>
+
+    <div class="boot-footer">
+      <p id="statusText" class="status-text" role="status" aria-live="polite">Initializing BromideLab RAW engine…</p>
+      <progress id="bootProgress" aria-label="Starting BromideLab"></progress>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      const statusEl = document.getElementById("statusText");
+      const progressEl = document.getElementById("bootProgress");
+
+      window.bromideDesktop?.onSplashStatus?.((payload) => {
+        if (!payload || typeof payload !== "object") return;
+        const { message, progress } = payload;
+
+        if (statusEl && typeof message === "string") {
+          const trimmed = message.trim();
+          if (trimmed.length > 0 && statusEl.textContent !== trimmed) {
+            statusEl.textContent = trimmed;
+          }
+        }
+
+        if (progressEl) {
+          if (typeof progress === "number" && Number.isFinite(progress) && progress >= 0 && progress <= 1) {
+            progressEl.value = progress;
+          } else if (progress === null) {
+            progressEl.removeAttribute("value");
+          }
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
