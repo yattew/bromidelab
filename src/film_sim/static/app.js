@@ -1010,6 +1010,48 @@ function initGradingWheel() {
 function applyZoomTransform() {
   els.stagePan.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
   els.zoomReadout.textContent = Math.abs(zoomLevel - 1.0) < 0.02 ? "Fit" : `${Math.round(zoomLevel * 100)}%`;
+  els.stage.classList.toggle("is-zoomed", zoomLevel > 1.01 && !cropMode);
+}
+
+function clampPan() {
+  if (zoomLevel <= 1.01) {
+    panX = 0;
+    panY = 0;
+    return;
+  }
+  const stageW = els.stage.clientWidth || 1;
+  const stageH = els.stage.clientHeight || 1;
+  const contentEl = els.compareFrame.hidden ? els.sideFrame : els.compareFrame;
+  const baseW = contentEl.offsetWidth || stageW;
+  const baseH = contentEl.offsetHeight || stageH;
+  const maxPanX = Math.max(48, (baseW * zoomLevel - stageW) * 0.5 + 40);
+  const maxPanY = Math.max(48, (baseH * zoomLevel - stageH) * 0.5 + 40);
+  panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+  panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+}
+
+function setZoom(nextZoom, clientX = null, clientY = null) {
+  const prevZoom = zoomLevel;
+  const clamped = Math.max(1.0, Math.min(6.0, nextZoom));
+  if (clamped <= 1.02) {
+    resetZoom();
+    return;
+  }
+  if (clientX !== null && clientY !== null) {
+    const rect = els.stage.getBoundingClientRect();
+    const ox = clientX - (rect.left + rect.width * 0.5);
+    const oy = clientY - (rect.top + rect.height * 0.5);
+    const ratio = clamped / prevZoom;
+    panX = ox - (ox - panX) * ratio;
+    panY = oy - (oy - panY) * ratio;
+  } else {
+    const ratio = clamped / prevZoom;
+    panX *= ratio;
+    panY *= ratio;
+  }
+  zoomLevel = clamped;
+  clampPan();
+  applyZoomTransform();
 }
 
 function resetZoom() {
@@ -1062,26 +1104,36 @@ function initSplitAndZoom() {
   els.wipeDivider.addEventListener("pointerup", endSplit);
   els.wipeDivider.addEventListener("pointercancel", endSplit);
 
-  // Wheel Zoom & Drag Pan on stage
+  // Pinch-to-Zoom (at pointer) & Two-Finger / Cursor Frame Panning
   els.stage.addEventListener("wheel", (ev) => {
     ev.preventDefault();
-    const factor = ev.deltaY < 0 ? 1.12 : 0.89;
-    zoomLevel = Math.max(1.0, Math.min(4.5, zoomLevel * factor));
-    if (zoomLevel <= 1.02) {
-      zoomLevel = 1.0;
-      panX = 0;
-      panY = 0;
+    if (photos.length === 0) return;
+    const dy = ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaMode === 2 ? ev.deltaY * 240 : ev.deltaY;
+    const dx = ev.deltaMode === 1 ? ev.deltaX * 16 : ev.deltaMode === 2 ? ev.deltaX * 240 : ev.deltaX;
+
+    if (ev.ctrlKey) {
+      const clampedDy = Math.max(-50, Math.min(50, dy));
+      const factor = Math.exp(-clampedDy * 0.01);
+      setZoom(zoomLevel * factor, ev.clientX, ev.clientY);
+      return;
     }
-    applyZoomTransform();
+
+    if (zoomLevel > 1.01 && !cropMode) {
+      panX -= dx;
+      panY -= dy;
+      clampPan();
+      applyZoomTransform();
+    }
   }, { passive: false });
 
   let panning = false;
   let lastX = 0, lastY = 0;
   els.stage.addEventListener("pointerdown", (ev) => {
-    if (zoomLevel <= 1.01 || cropMode || ev.target.closest("#wipeDivider")) return;
+    if (ev.button !== 0 || zoomLevel <= 1.01 || cropMode || ev.target.closest("#wipeDivider")) return;
     panning = true;
     lastX = ev.clientX;
     lastY = ev.clientY;
+    els.stage.classList.add("is-panning");
     els.stage.setPointerCapture(ev.pointerId);
   });
   els.stage.addEventListener("pointermove", (ev) => {
@@ -1090,33 +1142,33 @@ function initSplitAndZoom() {
     panY += ev.clientY - lastY;
     lastX = ev.clientX;
     lastY = ev.clientY;
+    clampPan();
     applyZoomTransform();
   });
-  const endPan = () => { panning = false; };
+  const endPan = () => {
+    panning = false;
+    els.stage.classList.remove("is-panning");
+  };
   els.stage.addEventListener("pointerup", endPan);
   els.stage.addEventListener("pointercancel", endPan);
 
   els.zoomFitBtn.addEventListener("click", resetZoom);
   els.zoom100Btn.addEventListener("click", () => {
     const img = els.stageEditImg;
+    let targetZoom = 2.0;
     if (img.complete && img.naturalWidth > 0) {
       const dispW = img.getBoundingClientRect().width / Math.max(zoomLevel, 0.1);
-      zoomLevel = Math.max(1.25, Math.min(3.5, img.naturalWidth / Math.max(100, dispW)));
-    } else {
-      zoomLevel = 2.0;
+      targetZoom = Math.max(1.25, Math.min(6.0, img.naturalWidth / Math.max(100, dispW)));
     }
     panX = 0;
     panY = 0;
-    applyZoomTransform();
+    setZoom(targetZoom);
   });
   els.zoomInBtn.addEventListener("click", () => {
-    zoomLevel = Math.min(4.5, zoomLevel * 1.25);
-    applyZoomTransform();
+    setZoom(zoomLevel * 1.25);
   });
   els.zoomOutBtn.addEventListener("click", () => {
-    zoomLevel = Math.max(1.0, zoomLevel / 1.25);
-    if (zoomLevel <= 1.02) resetZoom();
-    else applyZoomTransform();
+    setZoom(zoomLevel / 1.25);
   });
 
   for (const b of document.querySelectorAll("[data-view]")) {
@@ -2535,6 +2587,10 @@ function initPanelResizers() {
       spec.handle.setAttribute("aria-valuenow", String(val));
     }
     if (persist) writeSaved(spec.storageKey, val);
+    if (zoomLevel > 1.01) {
+      clampPan();
+      applyZoomTransform();
+    }
     return val;
   };
 

@@ -397,7 +397,10 @@ body.is-resizing-h, body.is-resizing-h * { cursor: row-resize !important; }
   align-items: center;
   justify-content: center;
   user-select: none;
+  touch-action: none;
 }
+.stage.is-zoomed { cursor: grab; }
+.stage.is-panning { cursor: grabbing; }
 .stage-pan {
   position: relative;
   inline-size: 100%;

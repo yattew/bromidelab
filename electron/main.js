@@ -105,6 +105,7 @@ function createSplashWindow() {
     },
   });
 
+  win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event) => {
     event.preventDefault();
@@ -421,6 +422,7 @@ async function createMainWindow({ uiUrl, uiOrigin, devMode }) {
 
   mainWin = win;
 
+  win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (event, targetUrl) => {
     try {
