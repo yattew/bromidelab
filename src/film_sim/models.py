@@ -1160,7 +1160,7 @@ class EditParams(BaseModel):
     crop_y: float = Field(default=0.0, ge=0.0, le=0.95)
     crop_w: float = Field(default=1.0, ge=0.05, le=1.0)
     crop_h: float = Field(default=1.0, ge=0.05, le=1.0)
-    crop_aspect: str = "original"
+    crop_aspect: str = "free"
 
     @classmethod
     def sanitize(cls, raw: dict) -> "EditParams":

@@ -117,6 +117,7 @@ const els = {
   cropOverlay: $("cropOverlay"),
   cropBox: $("cropBox"),
   cropDimsHint: $("cropDimsHint"),
+  cropResetBtn: $("cropResetBtn"),
   cropCancelBtn: $("cropCancelBtn"),
   cropApplyBtn: $("cropApplyBtn"),
   sideFrame: $("sideFrame"),
@@ -197,6 +198,7 @@ let viewMode = "single";   // single | split | side
 let beforeHeld = false;
 let cropMode = false;
 let tempCrop = null;
+let tempAspect = null;
 let activeStockFamily = "all";
 let activeHslBand = "red";
 let activeGradeZone = "shadows"; // shadows | midtones | highlights
@@ -581,9 +583,7 @@ function syncAllDevelopControls(photo) {
     syncSliderVisual(sl, def.bipolar);
   }
 
-  for (const b of document.querySelectorAll("#aspectRow [data-aspect]")) {
-    b.classList.toggle("btn-primary", b.dataset.aspect === ed.crop_aspect);
-  }
+  syncCropAspectButtons(cropMode && tempAspect ? tempAspect : (ed.crop_aspect || "free"));
   for (const b of document.querySelectorAll(".grade-tabs [data-zone]")) {
     b.classList.toggle("active", b.dataset.zone === activeGradeZone);
   }
@@ -1223,17 +1223,48 @@ function initSplitAndZoom() {
 }
 
 // ---- Interactive Crop Overlay ----
+function syncCropAspectButtons(aspectStr) {
+  const active = aspectStr || "free";
+  for (const b of document.querySelectorAll("#cropAspectRow [data-aspect], #aspectRow [data-aspect]")) {
+    const match = b.dataset.aspect === active;
+    b.classList.toggle("btn-primary", match);
+    b.setAttribute("aria-pressed", match ? "true" : "false");
+  }
+}
+
+function getCropImgRatio() {
+  const p = activePhoto();
+  const img = els.stageEditImg;
+  const isUncroppedLoaded =
+    img && img.complete && img.naturalWidth > 0 && img.getAttribute("src")?.includes("uncropped=1");
+  if (isUncroppedLoaded) {
+    return img.naturalWidth / Math.max(1, img.naturalHeight);
+  }
+  if (p && p.telemetry && p.telemetry.width > 0 && p.telemetry.height > 0) {
+    const oddRot = ((p.state?.edits?.rotate_90 || 0) % 2 + 2) % 2 === 1;
+    const w = oddRot ? p.telemetry.height : p.telemetry.width;
+    const h = oddRot ? p.telemetry.width : p.telemetry.height;
+    return w / Math.max(1, h);
+  }
+  if (img && img.complete && img.naturalWidth > 0) {
+    return img.naturalWidth / Math.max(1, img.naturalHeight);
+  }
+  return 1.5;
+}
+
 function renderCropBox() {
   if (!tempCrop) return;
   els.cropBox.style.left = `${tempCrop.x * 100}%`;
   els.cropBox.style.top = `${tempCrop.y * 100}%`;
   els.cropBox.style.width = `${tempCrop.w * 100}%`;
   els.cropBox.style.height = `${tempCrop.h * 100}%`;
-  els.cropDimsHint.textContent = `${Math.round(tempCrop.w * 100)}% × ${Math.round(tempCrop.h * 100)}%`;
+  const pct = `${Math.round(tempCrop.w * 100)}% × ${Math.round(tempCrop.h * 100)}%`;
+  const aspectLabel = !tempAspect || tempAspect === "free" ? "Free" : (tempAspect === "original" ? "Orig" : tempAspect);
+  els.cropDimsHint.textContent = `${pct} · ${aspectLabel}`;
 }
 
 function getAspectNumeric(aspectStr, imgW, imgH) {
-  if (aspectStr === "free") return null;
+  if (!aspectStr || aspectStr === "free") return null;
   if (aspectStr === "original") return imgW / Math.max(1, imgH);
   const [a, b] = aspectStr.split(":").map(Number);
   return a && b ? a / b : null;
@@ -1242,9 +1273,14 @@ function getAspectNumeric(aspectStr, imgW, imgH) {
 function fitCropToAspect(aspectStr) {
   const p = activePhoto();
   if (!p) return;
-  const img = els.stageEditImg;
-  const ratio = getAspectNumeric(aspectStr, img.naturalWidth || 3, img.naturalHeight || 2);
-  if (!ratio) return;
+  tempAspect = aspectStr || "free";
+  syncCropAspectButtons(tempAspect);
+  const imgRatio = getCropImgRatio();
+  const ratio = getAspectNumeric(tempAspect, imgRatio, 1);
+  if (!ratio) {
+    if (cropMode) renderCropBox();
+    return;
+  }
 
   const target = tempCrop || {
     x: p.state.edits.crop_x,
@@ -1252,16 +1288,21 @@ function fitCropToAspect(aspectStr) {
     w: p.state.edits.crop_w,
     h: p.state.edits.crop_h,
   };
-  const imgRatio = (img.naturalWidth || 3) / Math.max(1, img.naturalHeight || 2);
-  // Normalized rect ratio = (w * imgW) / (h * imgH) = ratio => h_norm = w_norm * imgRatio / ratio
+  const k = ratio / imgRatio; // w_norm / h_norm
   let nw = target.w;
-  let nh = (nw * imgRatio) / ratio;
+  let nh = nw / k;
   if (nh > 1.0) {
     nh = 1.0;
-    nw = (nh * ratio) / imgRatio;
+    nw = nh * k;
   }
-  const cx = Math.min(1 - nw, Math.max(0, target.x + (target.w - nw) / 2));
-  const cy = Math.min(1 - nh, Math.max(0, target.y + (target.h - nh) / 2));
+  if (nw > 1.0) {
+    nw = 1.0;
+    nh = nw / k;
+  }
+  const cx0 = target.x + target.w / 2;
+  const cy0 = target.y + target.h / 2;
+  const cx = Math.min(1 - nw, Math.max(0, cx0 - nw / 2));
+  const cy = Math.min(1 - nh, Math.max(0, cy0 - nh / 2));
   tempCrop = { x: cx, y: cy, w: nw, h: nh };
   if (cropMode) renderCropBox();
 }
@@ -1278,6 +1319,8 @@ function enterCropMode() {
     w: p.state.edits.crop_w,
     h: p.state.edits.crop_h,
   };
+  tempAspect = p.state.edits.crop_aspect || "free";
+  syncCropAspectButtons(tempAspect);
   setViewMode(viewMode);
   els.cropOverlay.hidden = false;
   refreshStageSources(p, true);
@@ -1293,13 +1336,16 @@ function exitCropMode(applyChanges) {
     p.state.edits.crop_y = tempCrop.y;
     p.state.edits.crop_w = tempCrop.w;
     p.state.edits.crop_h = tempCrop.h;
+    p.state.edits.crop_aspect = tempAspect || "free";
     editGen += 1;
     schedulePush(10);
   }
   cropMode = false;
   tempCrop = null;
+  tempAspect = null;
   els.cropToolBtn.setAttribute("aria-pressed", "false");
   els.cropOverlay.hidden = true;
+  syncCropAspectButtons(p && p.state && p.state.edits ? (p.state.edits.crop_aspect || "free") : "free");
   setViewMode(viewMode);
 }
 
@@ -1308,6 +1354,11 @@ function initCropOverlay() {
   let startRect = null;
   let startCrop = null;
   let startX = 0, startY = 0;
+
+  const floatingBar = els.cropOverlay.querySelector(".crop-floating-bar");
+  if (floatingBar) {
+    floatingBar.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+  }
 
   els.cropBox.addEventListener("pointerdown", (ev) => {
     if (!cropMode || !tempCrop) return;
@@ -1323,46 +1374,84 @@ function initCropOverlay() {
 
   els.cropBox.addEventListener("pointermove", (ev) => {
     if (!mode || !startRect || !startCrop) return;
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const dx = (ev.clientX - startX) / Math.max(1, startRect.width);
     const dy = (ev.clientY - startY) / Math.max(1, startRect.height);
     let { x, y, w, h } = startCrop;
 
     if (mode === "move") {
-      x = Math.max(0, Math.min(1 - w, x + dx));
-      y = Math.max(0, Math.min(1 - h, y + dy));
+      x = clamp(x + dx, 0, 1 - w);
+      y = clamp(y + dy, 0, 1 - h);
     } else {
-      const minS = 0.08;
-      if (mode.includes("w")) {
-        const nx = Math.max(0, Math.min(x + w - minS, x + dx));
-        w = w + (x - nx);
+      const minS = 0.06;
+      const right0 = startCrop.x + startCrop.w;
+      const bottom0 = startCrop.y + startCrop.h;
+      const hasW = mode.includes("w");
+      const hasE = mode.includes("e");
+      const hasN = mode.includes("n");
+      const hasS = mode.includes("s");
+
+      if (hasW) {
+        const nx = clamp(startCrop.x + dx, 0, right0 - minS);
+        w = right0 - nx;
         x = nx;
-      }
-      if (mode.includes("e")) {
-        w = Math.max(minS, Math.min(1 - x, w + dx));
-      }
-      if (mode.includes("n")) {
-        const ny = Math.max(0, Math.min(y + h - minS, y + dy));
-        h = h + (y - ny);
-        y = ny;
-      }
-      if (mode.includes("s")) {
-        h = Math.max(minS, Math.min(1 - y, h + dy));
+      } else if (hasE) {
+        w = clamp(startCrop.w + dx, minS, 1 - startCrop.x);
       }
 
-      const p = activePhoto();
-      const aspect = p ? p.state.edits.crop_aspect : "free";
-      const ratio = getAspectNumeric(aspect, els.stageEditImg.naturalWidth || 3, els.stageEditImg.naturalHeight || 2);
+      if (hasN) {
+        const ny = clamp(startCrop.y + dy, 0, bottom0 - minS);
+        h = bottom0 - ny;
+        y = ny;
+      } else if (hasS) {
+        h = clamp(startCrop.h + dy, minS, 1 - startCrop.y);
+      }
+
+      const aspect = tempAspect || "free";
+      const imgRatio = getCropImgRatio();
+      const ratio = getAspectNumeric(aspect, imgRatio, 1);
       if (ratio) {
-        const imgRatio = (els.stageEditImg.naturalWidth || 3) / Math.max(1, els.stageEditImg.naturalHeight || 2);
-        h = Math.min(1 - y, (w * imgRatio) / ratio);
-        w = Math.min(1 - x, (h * ratio) / imgRatio);
+        const k = ratio / imgRatio; // w_norm / h_norm
+        if ((hasN || hasS) && !hasW && !hasE) {
+          const anchorY = hasN ? bottom0 : startCrop.y;
+          const availH = hasN ? bottom0 : 1 - startCrop.y;
+          const maxH = Math.min(availH, 1 / k);
+          const minH = Math.min(maxH, Math.max(minS, minS / k));
+          h = clamp(h, minH, maxH);
+          w = h * k;
+          const cx0 = startCrop.x + startCrop.w / 2;
+          x = clamp(cx0 - w / 2, 0, 1 - w);
+          y = hasN ? anchorY - h : anchorY;
+        } else if ((hasW || hasE) && !hasN && !hasS) {
+          const anchorX = hasW ? right0 : startCrop.x;
+          const availW = hasW ? right0 : 1 - startCrop.x;
+          const maxW = Math.min(availW, k);
+          const minW = Math.min(maxW, Math.max(minS, minS * k));
+          w = clamp(w, minW, maxW);
+          h = w / k;
+          const cy0 = startCrop.y + startCrop.h / 2;
+          y = clamp(cy0 - h / 2, 0, 1 - h);
+          x = hasW ? anchorX - w : anchorX;
+        } else {
+          const anchorX = hasW ? right0 : startCrop.x;
+          const anchorY = hasN ? bottom0 : startCrop.y;
+          const availW = hasW ? right0 : 1 - startCrop.x;
+          const availH = hasN ? bottom0 : 1 - startCrop.y;
+          const maxW = Math.min(availW, availH * k);
+          const minW = Math.min(maxW, Math.max(minS, minS * k));
+          const chosenW = Math.abs(dx) >= Math.abs(dy) ? w : h * k;
+          w = clamp(chosenW, minW, maxW);
+          h = w / k;
+          x = hasW ? anchorX - w : anchorX;
+          y = hasN ? anchorY - h : anchorY;
+        }
       }
     }
     tempCrop = { x, y, w, h };
     renderCropBox();
   });
 
-  const endCropDrag = () => { mode = null; startRect = null; };
+  const endCropDrag = () => { mode = null; startRect = null; startCrop = null; };
   els.cropBox.addEventListener("pointerup", endCropDrag);
   els.cropBox.addEventListener("pointercancel", endCropDrag);
 
@@ -1374,19 +1463,23 @@ function initCropOverlay() {
     if (cropMode) exitCropMode(true);
     else enterCropMode();
   });
+  els.cropResetBtn.addEventListener("click", () => {
+    if (!cropMode) return;
+    tempCrop = { x: 0, y: 0, w: 1, h: 1 };
+    tempAspect = "free";
+    syncCropAspectButtons("free");
+    renderCropBox();
+  });
   els.cropApplyBtn.addEventListener("click", () => exitCropMode(true));
   els.cropCancelBtn.addEventListener("click", () => exitCropMode(false));
 
-  for (const b of document.querySelectorAll("#aspectRow [data-aspect]")) {
+  for (const b of document.querySelectorAll("#cropAspectRow [data-aspect], #aspectRow [data-aspect]")) {
     b.addEventListener("click", () => {
       const p = activePhoto();
       if (!p) return;
-      p.state.edits.crop_aspect = b.dataset.aspect;
-      for (const x of document.querySelectorAll("#aspectRow [data-aspect]")) {
-        x.classList.toggle("btn-primary", x === b);
-      }
+      const chosen = b.dataset.aspect || "free";
       if (!cropMode) enterCropMode();
-      fitCropToAspect(b.dataset.aspect);
+      fitCropToAspect(chosen);
     });
   }
 }
@@ -2493,6 +2586,7 @@ function wireEvents() {
     clearTimeout(photoSwitchTimer);
     photoSwitchTimer = null;
     requestAnimationFrame(() => els.stage.classList.remove("is-photo-switching"));
+    if (cropMode) renderCropBox();
   });
   els.stageEditImg.addEventListener("error", () => {
     clearTimeout(photoSwitchTimer);

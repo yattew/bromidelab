@@ -102,9 +102,24 @@
                 <span class="crop-handle ch-e" data-handle="e"></span>
               </div>
               <div class="crop-floating-bar">
-                <span class="crop-dims-hint" id="cropDimsHint">100% × 100%</span>
-                <button type="button" class="btn btn-xs" id="cropCancelBtn">Cancel</button>
-                <button type="button" class="btn btn-xs btn-primary" id="cropApplyBtn">Apply Crop</button>
+                <div class="crop-aspect-row" id="cropAspectRow" role="group" aria-label="Crop aspect ratios">
+                  <button type="button" class="btn btn-xs btn-primary" data-aspect="free">Free</button>
+                  <button type="button" class="btn btn-xs" data-aspect="original">Orig</button>
+                  <button type="button" class="btn btn-xs" data-aspect="1:1">1:1</button>
+                  <button type="button" class="btn btn-xs" data-aspect="4:5">4:5</button>
+                  <button type="button" class="btn btn-xs" data-aspect="3:2">3:2</button>
+                  <button type="button" class="btn btn-xs" data-aspect="2:3">2:3</button>
+                  <button type="button" class="btn btn-xs" data-aspect="4:3">4:3</button>
+                  <button type="button" class="btn btn-xs" data-aspect="5:7">5:7</button>
+                  <button type="button" class="btn btn-xs" data-aspect="16:9">16:9</button>
+                  <button type="button" class="btn btn-xs" data-aspect="9:16">9:16</button>
+                </div>
+                <div class="crop-bar-actions">
+                  <span class="crop-dims-hint" id="cropDimsHint">100% × 100%</span>
+                  <button type="button" class="btn btn-xs" id="cropResetBtn" title="Reset crop box to full frame">Reset</button>
+                  <button type="button" class="btn btn-xs" id="cropCancelBtn">Cancel</button>
+                  <button type="button" class="btn btn-xs btn-primary" id="cropApplyBtn">Apply Crop</button>
+                </div>
               </div>
             </div>
           </div>
@@ -301,13 +316,16 @@
           <summary><span>Crop &amp; Straighten</span><button type="button" class="mini-reset" data-reset-group="crop" title="Reset Crop &amp; Transform">Reset</button></summary>
           <div class="acc-body">
             <div class="aspect-row" id="aspectRow">
-              <button type="button" class="btn btn-xs" data-aspect="original">Orig</button>
               <button type="button" class="btn btn-xs" data-aspect="free">Free</button>
-              <button type="button" class="btn btn-xs" data-aspect="3:2">3:2</button>
-              <button type="button" class="btn btn-xs" data-aspect="4:3">4:3</button>
-              <button type="button" class="btn btn-xs" data-aspect="4:5">4:5</button>
+              <button type="button" class="btn btn-xs" data-aspect="original">Orig</button>
               <button type="button" class="btn btn-xs" data-aspect="1:1">1:1</button>
+              <button type="button" class="btn btn-xs" data-aspect="4:5">4:5</button>
+              <button type="button" class="btn btn-xs" data-aspect="3:2">3:2</button>
+              <button type="button" class="btn btn-xs" data-aspect="2:3">2:3</button>
+              <button type="button" class="btn btn-xs" data-aspect="4:3">4:3</button>
+              <button type="button" class="btn btn-xs" data-aspect="5:7">5:7</button>
               <button type="button" class="btn btn-xs" data-aspect="16:9">16:9</button>
+              <button type="button" class="btn btn-xs" data-aspect="9:16">9:16</button>
             </div>
             <div class="slider-stack" id="slidersCrop"></div>
             <div class="transform-btns">
