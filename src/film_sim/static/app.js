@@ -65,6 +65,10 @@ const $ = (id) => document.getElementById(id);
 const els = {
   studioShell: document.querySelector(".studio-shell"),
   workspace: $("workspace"),
+  developRail: $("developRail"),
+  railResizer: $("railResizer"),
+  filmstripBar: $("filmstripBar"),
+  stripResizer: $("stripResizer"),
   shortcutsBtn: $("shortcutsBtn"),
   shortcutsDialog: $("shortcutsDialog"),
   toggleStripBtn: $("toggleStripBtn"),
@@ -2411,6 +2415,7 @@ function wireEvents() {
       return;
     }
     if (els.exportDialog.open || els.shortcutsDialog.open || els.projectDialog.open || els.resetConfirmDialog.open) return;
+    if (ev.target && ev.target.closest && ev.target.closest(".pane-resizer")) return;
     const tag = ev.target.tagName;
     if (tag === "INPUT" && ev.target.type !== "range") return;
     if (tag === "TEXTAREA" || tag === "SELECT") return;
@@ -2474,12 +2479,145 @@ function wireEvents() {
   });
 }
 
+function initPanelResizers() {
+  const specs = [
+    {
+      handle: els.railResizer,
+      target: els.developRail,
+      cssVar: "--rail-width",
+      storageKey: "bromidelab.railWidth",
+      axis: "x",
+      defaultVal: 348,
+      min: 260,
+      maxFn: () => Math.max(280, Math.min(620, window.innerWidth - 360)),
+      bodyClass: "is-resizing-v",
+    },
+    {
+      handle: els.stripResizer,
+      target: els.filmstripBar,
+      cssVar: "--strip-height",
+      storageKey: "bromidelab.stripHeight",
+      axis: "y",
+      defaultVal: 104,
+      min: 68,
+      maxFn: () => Math.max(120, Math.min(300, Math.round(window.innerHeight * 0.42))),
+      bodyClass: "is-resizing-h",
+    },
+  ];
+
+  const readSaved = (key, fallback) => {
+    try {
+      const n = Number.parseFloat(localStorage.getItem(key) || "");
+      return Number.isFinite(n) ? n : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
+  const writeSaved = (key, val) => {
+    try {
+      localStorage.setItem(key, String(Math.round(val)));
+    } catch {}
+  };
+
+  const clampVal = (spec, val) => {
+    const hi = spec.maxFn();
+    return Math.round(Math.max(spec.min, Math.min(hi, val)));
+  };
+
+  const applySize = (spec, rawVal, persist = false) => {
+    const val = clampVal(spec, rawVal);
+    spec.currentVal = val;
+    els.studioShell.style.setProperty(spec.cssVar, `${val}px`);
+    if (spec.handle) {
+      spec.handle.setAttribute("aria-valuemin", String(spec.min));
+      spec.handle.setAttribute("aria-valuemax", String(spec.maxFn()));
+      spec.handle.setAttribute("aria-valuenow", String(val));
+    }
+    if (persist) writeSaved(spec.storageKey, val);
+    return val;
+  };
+
+  for (const spec of specs) {
+    if (!spec.handle || !spec.target) continue;
+    applySize(spec, readSaved(spec.storageKey, spec.defaultVal), false);
+
+    let dragging = false;
+    let startPos = 0;
+    let startSize = spec.currentVal;
+
+    spec.handle.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      dragging = true;
+      startPos = spec.axis === "x" ? ev.clientX : ev.clientY;
+      const rect = spec.target.getBoundingClientRect();
+      startSize = spec.axis === "x" ? rect.width : rect.height;
+      spec.handle.classList.add("dragging");
+      document.body.classList.add("is-resizing-pane", spec.bodyClass);
+      spec.handle.setPointerCapture(ev.pointerId);
+    });
+
+    spec.handle.addEventListener("pointermove", (ev) => {
+      if (!dragging) return;
+      const curPos = spec.axis === "x" ? ev.clientX : ev.clientY;
+      // Moving left (smaller clientX) or up (smaller clientY) expands right/bottom panels
+      const delta = startPos - curPos;
+      applySize(spec, startSize + delta, false);
+    });
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      spec.handle.classList.remove("dragging");
+      document.body.classList.remove("is-resizing-pane", spec.bodyClass);
+      writeSaved(spec.storageKey, spec.currentVal);
+    };
+
+    spec.handle.addEventListener("pointerup", endDrag);
+    spec.handle.addEventListener("pointercancel", endDrag);
+
+    spec.handle.addEventListener("dblclick", () => {
+      applySize(spec, spec.defaultVal, true);
+    });
+
+    spec.handle.addEventListener("keydown", (ev) => {
+      const step = ev.shiftKey ? 48 : 16;
+      const incKey = spec.axis === "x" ? "ArrowLeft" : "ArrowUp";
+      const decKey = spec.axis === "x" ? "ArrowRight" : "ArrowDown";
+      if (ev.key === incKey) {
+        ev.preventDefault();
+        applySize(spec, spec.currentVal + step, true);
+      } else if (ev.key === decKey) {
+        ev.preventDefault();
+        applySize(spec, spec.currentVal - step, true);
+      } else if (ev.key === "Home") {
+        ev.preventDefault();
+        applySize(spec, spec.min, true);
+      } else if (ev.key === "End") {
+        ev.preventDefault();
+        applySize(spec, spec.maxFn(), true);
+      } else if (ev.key === "Enter" || ev.key === "0") {
+        ev.preventDefault();
+        applySize(spec, spec.defaultVal, true);
+      }
+    });
+  }
+
+  window.addEventListener("resize", () => {
+    for (const spec of specs) {
+      applySize(spec, spec.currentVal, false);
+    }
+  });
+}
+
 async function init() {
   buildDevelopControls();
   initCurveEditor();
   initGradingWheel();
   initSplitAndZoom();
   initCropOverlay();
+  initPanelResizers();
   wireEvents();
   await loadWorkspaceData();
   if (!appConfig || !appConfig.raw_dir) {

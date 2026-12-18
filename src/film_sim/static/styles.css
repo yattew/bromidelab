@@ -47,13 +47,20 @@ html, body {
   .scroller::-webkit-scrollbar-thumb { background: #3f3830; border-radius: 5px; }
 }
 
-/* Studio Shell: Topbar + Workspace Grid + Filmstrip */
+/* Studio Shell: Topbar + Workspace Grid + Resizer + Filmstrip */
 .studio-shell {
+  --rail-width: 348px;
+  --strip-height: 104px;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   block-size: 100dvb;
   inline-size: 100%;
 }
+body.is-resizing-pane {
+  user-select: none;
+}
+body.is-resizing-v, body.is-resizing-v * { cursor: col-resize !important; }
+body.is-resizing-h, body.is-resizing-h * { cursor: row-resize !important; }
 
 .topbar {
   background: var(--bg-bar);
@@ -176,17 +183,18 @@ html, body {
 }
 .seg-btn:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 
-/* 2-Column Middle Workspace: Full Canvas + Develop Studio */
+/* 2-Column Middle Workspace: Full Canvas + Splitter + Develop Studio */
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 348px;
+  grid-template-columns: minmax(0, 1fr) 6px var(--rail-width);
   min-block-size: 0;
   min-inline-size: 0;
 }
 
 .develop-rail {
+  container: rail / inline-size;
+  contain: layout style;
   background: var(--bg-panel);
-  border-inline-start: 1px solid var(--border);
   overflow-y: auto;
   overscroll-behavior: contain;
   min-block-size: 0;
@@ -195,6 +203,74 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+/* Interactive Pane Splitters */
+.pane-resizer {
+  position: relative;
+  background: #12100e;
+  touch-action: none;
+  user-select: none;
+  z-index: 6;
+}
+.pane-resizer::before {
+  content: "";
+  position: absolute;
+  background: var(--border);
+  transition: background-color 0.12s ease;
+}
+.pane-resizer::after {
+  content: "";
+  position: absolute;
+  border-radius: 999px;
+  background: #554c42;
+  opacity: 0.6;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+.pane-resizer-v {
+  cursor: col-resize;
+}
+.pane-resizer-v::before {
+  inset-block: 0;
+  inset-inline-start: 2px;
+  inline-size: 1px;
+}
+.pane-resizer-v::after {
+  inset-block-start: 50%;
+  inset-inline-start: 2px;
+  inline-size: 2px;
+  block-size: 32px;
+  transform: translateY(-50%);
+}
+.pane-resizer-h {
+  block-size: 6px;
+  cursor: row-resize;
+}
+.pane-resizer-h::before {
+  inset-inline: 0;
+  inset-block-start: 2px;
+  block-size: 1px;
+}
+.pane-resizer-h::after {
+  inset-inline-start: 50%;
+  inset-block-start: 2px;
+  inline-size: 36px;
+  block-size: 2px;
+  transform: translateX(-50%);
+}
+.pane-resizer:hover::before,
+.pane-resizer:focus-visible::before,
+.pane-resizer.dragging::before {
+  background: var(--amber);
+}
+.pane-resizer:hover::after,
+.pane-resizer:focus-visible::after,
+.pane-resizer.dragging::after {
+  background: var(--amber);
+  opacity: 1;
+}
+.pane-resizer:focus-visible {
+  outline: none;
 }
 
 .shortcut-grid {
@@ -528,7 +604,7 @@ html, body {
 #histCanvas {
   display: block;
   inline-size: 100%;
-  block-size: 76px;
+  block-size: clamp(64px, 22cqi, 108px);
   background: #100e0c;
   border-radius: 5px;
   border: 1px solid var(--border);
@@ -816,7 +892,7 @@ input[type="range"].film-slider::-moz-range-thumb {
 #curveCanvas {
   display: block;
   inline-size: 100%;
-  block-size: 165px;
+  block-size: clamp(148px, 48cqi, 216px);
   background: #100e0c;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
@@ -885,19 +961,20 @@ input[type="range"].film-slider::-moz-range-thumb {
 
 /* Bottom Horizontal Filmstrip */
 .filmstrip-bar {
+  contain: layout style;
   background: var(--bg-bar);
-  border-block-start: 1px solid var(--border);
-  block-size: 102px;
+  block-size: var(--strip-height);
   min-inline-size: 0;
 }
+.studio-shell.strip-collapsed #stripResizer,
 .studio-shell.strip-collapsed .filmstrip-bar {
   display: none;
 }
 .filmstrip {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 8px;
-  padding: 7px 12px;
+  padding: 6px 12px;
   block-size: 100%;
   overflow-x: auto;
   overflow-y: hidden;
@@ -906,8 +983,8 @@ input[type="range"].film-slider::-moz-range-thumb {
 .strip-card {
   position: relative;
   flex: 0 0 auto;
-  inline-size: 112px;
-  block-size: 86px;
+  inline-size: clamp(76px, calc((var(--strip-height) - 22px) * 1.42), 340px);
+  block-size: 100%;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: 7px;
@@ -918,6 +995,24 @@ input[type="range"].film-slider::-moz-range-thumb {
   flex-direction: column;
   gap: 3px;
   text-align: left;
+}
+
+/* Container-adaptive inner grid when resizing the Develop Rail */
+@container rail (inline-size < 310px) {
+  .stock-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container rail (inline-size >= 450px) {
+  .stock-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    max-block-size: 240px;
+  }
+  .slider-stack {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
 }
 .strip-card.active {
   border-color: var(--amber);

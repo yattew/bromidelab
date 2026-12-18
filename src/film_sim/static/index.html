@@ -149,6 +149,21 @@
       </div>
     </main>
 
+    <!-- VERTICAL PANE RESIZER (Canvas <-> Right Develop Toolbar) -->
+    <div
+      class="pane-resizer pane-resizer-v"
+      id="railResizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize right develop toolbar"
+      aria-controls="developRail"
+      aria-valuemin="260"
+      aria-valuemax="620"
+      aria-valuenow="348"
+      tabindex="0"
+      title="Drag to resize toolbar · Double-click to reset"
+    ></div>
+
     <!-- RIGHT DEVELOP INSPECTOR -->
     <aside class="develop-rail scroller" id="developRail" aria-label="Develop studio">
       <!-- Live RGB + Luminance Histogram -->
@@ -297,6 +312,21 @@
       </section>
     </aside>
   </div>
+
+  <!-- HORIZONTAL PANE RESIZER (Workspace <-> Bottom Filmstrip) -->
+  <div
+    class="pane-resizer pane-resizer-h"
+    id="stripResizer"
+    role="separator"
+    aria-orientation="horizontal"
+    aria-label="Resize bottom filmstrip panel"
+    aria-controls="filmstripBar"
+    aria-valuemin="68"
+    aria-valuemax="300"
+    aria-valuenow="104"
+    tabindex="0"
+    title="Drag to resize filmstrip · Double-click to reset"
+  ></div>
 
   <!-- BOTTOM HORIZONTAL FILMSTRIP -->
   <footer class="filmstrip-bar" id="filmstripBar" aria-label="Photo filmstrip">
