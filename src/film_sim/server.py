@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from film_sim.denoise import recommend_nr_for_sigma, run_oidn_subgrid
 from film_sim.engine import apply_geometry, render_photo
 from film_sim.models import (
     HSL_BANDS,
@@ -73,6 +74,7 @@ class WorkbenchService:
         self._photo_locks: dict[str, threading.RLock] = {}
         self._photo_locks_guard = threading.Lock()
         self._proxy_lru: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._oidn_lru: OrderedDict[str, np.ndarray] = OrderedDict()
         self._lru_lock = threading.Lock()
 
     def switch_folder(self, new_dir: Path) -> None:
@@ -88,6 +90,7 @@ class WorkbenchService:
             self.cache_dir = self.cache_root / "_folders" / f"{resolved.name}_{key}"
         with self._lru_lock:
             self._proxy_lru.clear()
+            self._oidn_lru.clear()
 
     def _lru_key(self, path: Path) -> str:
         return f"{self.cache_dir}::{path.name}"
@@ -127,13 +130,13 @@ class WorkbenchService:
         tel_path = cdir / "telemetry.json"
         orig_path = cdir / "original.jpg"
         thumb_path = cdir / "thumb.jpg"
-        v2_marker = cdir / ".cache_v2_area"
+        v3_marker = cdir / ".cache_v3_dht"
         lkey = self._lru_key(path)
 
         with self._get_lock(path):
             if (
                 not force_reanalyze
-                and v2_marker.exists()
+                and v3_marker.exists()
                 and proxy_path.exists()
                 and tel_path.exists()
                 and orig_path.exists()
@@ -166,11 +169,14 @@ class WorkbenchService:
                 thumb_im.thumbnail((280, 280), Image.Resampling.LANCZOS)
                 thumb_im.save(thumb_path, format="JPEG", quality=82)
 
-                # Clear stale edited artifacts if migrating from pre-v2 nearest-neighbor cache
-                if not v2_marker.exists():
-                    for stale in (cdir / "edited.jpg", cdir / "thumb_edited.jpg"):
-                        if stale.exists():
-                            stale.unlink()
+                # Clear stale artifacts whenever RAW decode cache upgrades or re-decodes
+                for stale in (cdir / "proxy_oidn.npy", cdir / "edited.jpg", cdir / "thumb_edited.jpg"):
+                    if stale.exists():
+                        stale.unlink()
+                with self._lru_lock:
+                    self._oidn_lru.pop(lkey, None)
+
+                if not v3_marker.exists():
                     state_path = cdir / "state.json"
                     if state_path.exists():
                         st = self.load_state(path)
@@ -179,7 +185,7 @@ class WorkbenchService:
                         st.edits.halation_threshold = spec.default_halation_thresh
                         st.edits.halation_spread = spec.default_halation_spread
                         self.save_state(path, st)
-                    v2_marker.write_text("2", encoding="utf-8")
+                    v3_marker.write_text("3", encoding="utf-8")
 
             with self._lru_lock:
                 self._proxy_lru[lkey] = proxy
@@ -187,6 +193,28 @@ class WorkbenchService:
                 if len(self._proxy_lru) > 8:
                     self._proxy_lru.popitem(last=False)
             return proxy, tel
+
+    def _ensure_oidn_proxy(self, path: Path, proxy: np.ndarray) -> np.ndarray:
+        """Lazily compute and cache the 2x2 subgrid Metal OIDN base proxy once per RAW."""
+        cdir = self._photo_cache_dir(path)
+        oidn_path = cdir / "proxy_oidn.npy"
+        lkey = self._lru_key(path)
+        with self._get_lock(path):
+            with self._lru_lock:
+                if lkey in self._oidn_lru:
+                    self._oidn_lru.move_to_end(lkey)
+                    return self._oidn_lru[lkey]
+            if oidn_path.exists():
+                oidn_proxy = np.load(oidn_path)
+            else:
+                oidn_proxy = run_oidn_subgrid(proxy, is_proxy=True)
+                np.save(oidn_path, oidn_proxy)
+            with self._lru_lock:
+                self._oidn_lru[lkey] = oidn_proxy
+                self._oidn_lru.move_to_end(lkey)
+                if len(self._oidn_lru) > 8:
+                    self._oidn_lru.popitem(last=False)
+            return oidn_proxy
 
     def load_state(self, path: Path) -> PhotoState:
         """Load PhotoState cleanly, resetting legacy grain/AI schemas to clean defaults."""
@@ -226,9 +254,16 @@ class WorkbenchService:
     ) -> bytes:
         with self._get_lock(path):
             proxy, _ = self._ensure_cached(path)
+            oidn_proxy = None
+            if state.edits.chroma_nr > 1e-3 or state.edits.luma_nr > 1e-3:
+                oidn_proxy = self._ensure_oidn_proxy(path, proxy)
             t0 = time.perf_counter()
             edited_u8 = render_photo(
-                proxy, edits=state.edits, is_proxy=True, apply_crop=apply_crop
+                proxy,
+                edits=state.edits,
+                is_proxy=True,
+                apply_crop=apply_crop,
+                oidn_linear=oidn_proxy,
             )
             state.last_render_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
@@ -330,11 +365,17 @@ def create_app(
         for path in svc.list_raw_files():
             _, tel = svc._ensure_cached(path)
             state = svc.load_state(path)
+            acc_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=False)
+            mod_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=True)
             items.append(
                 {
                     "name": path.name,
                     "stem": path.stem,
                     "telemetry": tel.model_dump(),
+                    "recommended_nr": {
+                        "accurate": {"chroma_nr": acc_nr[0], "luma_nr": acc_nr[1]},
+                        "modern": {"chroma_nr": mod_nr[0], "luma_nr": mod_nr[1]},
+                    },
                     "state": state.model_dump(),
                 }
             )
@@ -419,7 +460,16 @@ def create_app(
         _, tel = svc._ensure_cached(p, force_reanalyze=True)
         state = svc.load_state(p)
         svc.render_edited_proxy(p, state)
-        return {"telemetry": tel.model_dump(), "state": state.model_dump()}
+        acc_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=False)
+        mod_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=True)
+        return {
+            "telemetry": tel.model_dump(),
+            "recommended_nr": {
+                "accurate": {"chroma_nr": acc_nr[0], "luma_nr": acc_nr[1]},
+                "modern": {"chroma_nr": mod_nr[0], "luma_nr": mod_nr[1]},
+            },
+            "state": state.model_dump(),
+        }
 
     @app.post("/api/photos/{name}/reset")
     def reset_single_photo(name: str) -> dict:

@@ -14,6 +14,7 @@ import numpy as np
 import rawpy
 from PIL import ExifTags, Image
 
+from film_sim.denoise import estimate_noise_sigma
 from film_sim.models import SceneTelemetry
 
 # Calibrates rawpy [0..1] linear (where WhiteLevel = 1.0) so Sony sensor saturation
@@ -116,7 +117,11 @@ def load_linear_frame(path: Path) -> RawFrame:
     exif_bytes, exif_summary = _read_exif_best_effort(path)
     if path.suffix.lower() in RAW_EXTENSIONS:
         with rawpy.imread(str(path)) as raw:
-            for algo in (rawpy.DemosaicAlgorithm.DCB, rawpy.DemosaicAlgorithm.AHD):
+            for algo in (
+                rawpy.DemosaicAlgorithm.DHT,
+                rawpy.DemosaicAlgorithm.DCB,
+                rawpy.DemosaicAlgorithm.AHD,
+            ):
                 try:
                     rgb16 = raw.postprocess(
                         demosaic_algorithm=algo,
@@ -128,7 +133,7 @@ def load_linear_frame(path: Path) -> RawFrame:
                         gamma=(1, 1),
                         output_color=rawpy.ColorSpace.Rec2020,
                         highlight_mode=rawpy.HighlightMode.Clip,
-                        fbdd_noise_reduction=rawpy.FBDDNoiseReductionMode.Light,
+                        fbdd_noise_reduction=rawpy.FBDDNoiseReductionMode.Full,
                     )
                     break
                 except rawpy.LibRawError:
@@ -142,6 +147,7 @@ def load_linear_frame(path: Path) -> RawFrame:
                     gamma=(1, 1),
                     output_color=rawpy.ColorSpace.Rec2020,
                     highlight_mode=rawpy.HighlightMode.Clip,
+                    fbdd_noise_reduction=rawpy.FBDDNoiseReductionMode.Full,
                 )
         linear = rgb16.astype(np.float32) * (SCENE_LINEAR_SCALE / 65535.0)
     else:
@@ -182,8 +188,10 @@ def downsample_proxy(img: np.ndarray, max_edge: int = 1024) -> np.ndarray:
 
 
 def extract_telemetry(frame: RawFrame) -> SceneTelemetry:
-    """Compute linear tonal percentiles, clipping, and CIELab color cast stats."""
-    sample = downsample_proxy(frame.linear_rec2020, max_edge=512)
+    """Compute linear tonal percentiles, clipping, noise floor, and CIELab color stats."""
+    proxy = downsample_proxy(frame.linear_rec2020, max_edge=1024)
+    noise_sig = estimate_noise_sigma(proxy)
+    sample = downsample_proxy(proxy, max_edge=512)
     luma = 0.2627 * sample[..., 0] + 0.6780 * sample[..., 1] + 0.0593 * sample[..., 2]
     p5, p50, p95, p99 = [float(x) for x in np.percentile(luma, [5, 50, 95, 99])]
     mean_luma = float(np.mean(luma))
@@ -207,6 +215,7 @@ def extract_telemetry(frame: RawFrame) -> SceneTelemetry:
         crushed_shadow_pct=round(crushed_pct, 2),
         mean_a_star=round(float(np.mean(lab[..., 1])), 2),
         mean_b_star=round(float(np.mean(lab[..., 2])), 2),
+        noise_sigma=round(noise_sig, 5),
         exif_summary=frame.exif_summary,
     )
 

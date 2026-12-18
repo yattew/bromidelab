@@ -8,6 +8,11 @@ from PIL import Image
 from scipy.interpolate import PchipInterpolator
 from scipy.ndimage import gaussian_filter, minimum_filter
 
+from film_sim.denoise import (
+    apply_multiscale_denoise,
+    estimate_noise_sigma,
+    run_oidn_subgrid,
+)
 from film_sim.models import (
     DEFAULT_CURVE_POINTS,
     HSL_BANDS,
@@ -183,26 +188,6 @@ def _apply_precurve_wb_exposure(
     return img * gains
 
 
-def _estimate_noise_sigma(img: np.ndarray) -> float:
-    """Measure Anscombe noise std via Haar HH1 wavelet MAD cleanly without striding pixels."""
-    h, w, _ = img.shape
-    if h > 1400 or w > 1400:
-        cy, cx = h // 2, w // 2
-        hy, hx = min(512, h // 2), min(512, w // 2)
-        sample = img[cy - hy : cy + hy, cx - hx : cx + hx]
-    else:
-        sample = img
-    y_s = np.maximum(
-        np.float32(0.2627) * sample[..., 0]
-        + np.float32(0.6780) * sample[..., 1]
-        + np.float32(0.0593) * sample[..., 2],
-        np.float32(0.0),
-    )
-    guide = np.sqrt(y_s + np.float32(0.002))
-    hh = (guide[0:-1:2, 0:-1:2] - guide[0:-1:2, 1::2] - guide[1::2, 0:-1:2] + guide[1::2, 1::2]) * np.float32(0.5)
-    return float(np.median(np.abs(hh - np.median(hh)))) / 0.6745
-
-
 def _apply_linear_capture_sharpen(
     img: np.ndarray,
     sharpen_pct: float,
@@ -210,13 +195,13 @@ def _apply_linear_capture_sharpen(
     is_proxy: bool = False,
     modern_w: float = 0.0,
 ) -> np.ndarray:
-    """Noise-masked damped Richardson-Lucy capture deconvolution + micro-acutance (no denoising)."""
+    """Noise-masked damped Richardson-Lucy capture deconvolution + micro-acutance."""
     base_s = float(sharpen_pct) / 100.0
     if base_s <= 1e-3:
         return img
     sharp_s = min(1.0, base_s * (1.0 + 0.48 * modern_w) + 0.22 * modern_w)
 
-    sig_ans = _estimate_noise_sigma(img)
+    sig_ans = estimate_noise_sigma(img)
     h, w, _ = img.shape
     out = np.empty_like(img)
     strip_rows = 1024
@@ -832,6 +817,7 @@ def render_photo(
     *,
     is_proxy: bool = False,
     apply_crop: bool = True,
+    oidn_linear: np.ndarray | None = None,
 ) -> np.ndarray:
     """Execute the full grain-free Lightroom + Film Simulation DAG -> uint8 RGB."""
     edits = edits or EditParams()
@@ -839,6 +825,20 @@ def render_photo(
     mod_w = _modern_weight(edits)
 
     img = _apply_precurve_wb_exposure(linear_rec2020, spec, edits)
+    if edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3:
+        oidn_base = (
+            oidn_linear
+            if oidn_linear is not None
+            else run_oidn_subgrid(linear_rec2020, is_proxy=is_proxy)
+        )
+        oidn_wb = _apply_precurve_wb_exposure(oidn_base, spec, edits)
+        img = apply_multiscale_denoise(
+            img,
+            oidn_wb,
+            chroma_nr=edits.chroma_nr,
+            luma_nr=edits.luma_nr,
+            is_proxy=is_proxy,
+        )
     img = _apply_linear_capture_sharpen(
         img, edits.sharpening, is_proxy=is_proxy, modern_w=mod_w
     )

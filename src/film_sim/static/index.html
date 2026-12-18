@@ -211,10 +211,16 @@
           </div>
         </details>
 
-        <!-- 3. Presence & Detail -->
-        <details id="panelPresence">
-          <summary><span>Presence &amp; Detail</span><button type="button" class="mini-reset" data-reset-group="presence" title="Reset Presence &amp; Detail">Reset</button></summary>
+        <!-- 3. Presence, Detail & Noise Reduction -->
+        <details open id="panelPresence">
+          <summary><span>Presence, Detail &amp; Noise</span><button type="button" class="mini-reset" data-reset-group="presence" title="Reset Presence, Detail &amp; Noise">Reset</button></summary>
           <div class="acc-body">
+            <div class="wb-quick-pills nr-quick-pills" aria-label="Quick noise reduction presets">
+              <button type="button" class="btn btn-xs" data-nr="0,0" title="Disable OIDN + Wavelet Noise Reduction">NR Off</button>
+              <button type="button" class="btn btn-xs" data-nr="auto" title="Calibrate Chroma &amp; Luma NR from measured RAW noise floor">Auto by ISO</button>
+              <button type="button" class="btn btn-xs" data-nr="92,42" title="Eliminate green/purple clouds while preserving skin pores">Portrait</button>
+              <button type="button" class="btn btn-xs" data-nr="100,82" title="Full-power OIDN + 4-scale Wavelet Chroma cleanup">Max Power</button>
+            </div>
             <div class="slider-stack" id="slidersPresence"></div>
           </div>
         </details>

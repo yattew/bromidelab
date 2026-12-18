@@ -1079,6 +1079,7 @@ class SceneTelemetry(BaseModel):
     crushed_shadow_pct: float
     mean_a_star: float
     mean_b_star: float
+    noise_sigma: float = 0.004
     exif_summary: str = "unavailable"
 
 
@@ -1127,6 +1128,8 @@ class EditParams(BaseModel):
     vibrance: float = Field(default=0.0, ge=-100.0, le=100.0)
     saturation: float = Field(default=0.0, ge=-100.0, le=100.0)
     sharpening: float = Field(default=25.0, ge=0.0, le=100.0)
+    chroma_nr: float = Field(default=0.0, ge=0.0, le=100.0)
+    luma_nr: float = Field(default=0.0, ge=0.0, le=100.0)
 
     # Optics & Physical Glow
     bloom: float = Field(default=0.0, ge=0.0, le=100.0)

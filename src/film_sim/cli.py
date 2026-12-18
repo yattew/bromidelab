@@ -37,6 +37,9 @@ def render(
     quality: int = typer.Option(96, "--quality", "-q", help="JPEG/WebP quality (60-100)."),
     ev: float = typer.Option(0.0, "--ev", help="Exposure shift (-3.0..+3.0 EV)."),
     modern: bool = typer.Option(False, "--modern/--accurate", help="Use Modern Film refined recreation vs. Accurate analog."),
+    chroma_nr: float | None = typer.Option(None, "--chroma-nr", help="Chroma noise reduction (0-100)."),
+    luma_nr: float | None = typer.Option(None, "--luma-nr", help="Luminance noise reduction (0-100)."),
+    auto_nr: bool = typer.Option(False, "--auto-nr/--no-auto-nr", help="Auto-enable noise-calibrated OIDN + wavelet NR."),
 ) -> None:
     """Batch-render a file or folder cleanly using a chosen Film Simulation."""
     if not source.exists():
@@ -53,10 +56,24 @@ def render(
         raise typer.Exit(code=1)
 
     ext = "jpg" if fmt.lower() in ("jpg", "jpeg") else fmt.lower()
-    edits = EditParams(stock_id=stock, exposure_ev=ev, modern_film=modern)
+    use_auto_nr = auto_nr or (modern and chroma_nr is None and luma_nr is None)
+    edits = EditParams(
+        stock_id=stock,
+        exposure_ev=ev,
+        modern_film=modern,
+        chroma_nr=float(chroma_nr or 0.0),
+        luma_nr=float(luma_nr or 0.0),
+    )
     for path in files:
         out_path = out / f"{path.stem}_{stock}.{ext}"
-        res = process_image(path, out_path, edits=edits, fmt=fmt, quality=quality)
+        res = process_image(
+            path,
+            out_path,
+            edits=edits,
+            fmt=fmt,
+            quality=quality,
+            auto_nr=use_auto_nr,
+        )
         typer.echo(f"{path.name} -> {out_path} ({res.width}x{res.height}) in {res.elapsed_s}s")
 
 

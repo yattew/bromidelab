@@ -11,6 +11,7 @@ dependencies = [
     "opencv-python-headless>=5.1.0.95",
     "pillow>=11.0.0",
     "pydantic>=2.10.0",
+    "pyoidn>=2.5.1.0",
     "rawpy>=0.25.0",
     "scipy>=1.14.0",
     "typer>=0.15.0",

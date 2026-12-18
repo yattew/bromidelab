@@ -19,6 +19,8 @@ const SLIDER_GROUPS = {
     { key: "clarity", label: "Clarity", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
     { key: "dehaze", label: "Dehaze", min: -100, max: 100, step: 1, def: 0, bipolar: true, fmt: v => `${v > 0 ? "+" : ""}${Math.round(v)}` },
     { key: "sharpening", label: "Capture Sharpen", min: 0, max: 100, step: 1, def: 25, bipolar: false, fmt: v => `${Math.round(v)}` },
+    { key: "chroma_nr", label: "Chroma NR (Wavelet)", min: 0, max: 100, step: 1, def: 0, bipolar: false, fmt: v => `${Math.round(v)}` },
+    { key: "luma_nr", label: "Luma NR (OIDN GPU)", min: 0, max: 100, step: 1, def: 0, bipolar: false, fmt: v => `${Math.round(v)}` },
   ],
   optics: [
     { key: "bloom", label: "Lens Bloom", min: 0, max: 100, step: 1, def: 0, bipolar: false, fmt: v => `${Math.round(v)}%` },
@@ -1480,7 +1482,7 @@ function resetSection(groupName) {
       p.state.edits[k] = def[k];
     }
   } else if (groupName === "presence") {
-    for (const k of ["clarity", "dehaze", "sharpening"]) {
+    for (const k of ["clarity", "dehaze", "sharpening", "chroma_nr", "luma_nr"]) {
       p.state.edits[k] = def[k];
     }
   } else if (groupName === "hsl") {
@@ -1570,14 +1572,23 @@ function wireEvents() {
     computeAndDrawHistogram(els.stageEditImg);
   });
 
-  // Accurate vs Modern Film Recreation Toggle
+  // Accurate vs Modern Film Recreation Toggle (auto-populates calibrated NR when NR was untouched)
   for (const btn of els.filmModeBar.querySelectorAll("[data-modern]")) {
     btn.addEventListener("click", () => {
       const p = activePhoto();
       const targetModern = btn.dataset.modern === "true";
       if (!p || !!p.state.edits.modern_film === targetModern) return;
       recordUndoSnapshot(p, cloneObj(p.state.edits));
-      p.state.edits.modern_film = targetModern;
+      const ed = p.state.edits;
+      const recMod = p.recommended_nr && p.recommended_nr.modern ? p.recommended_nr.modern : { chroma_nr: 80, luma_nr: 35 };
+      if (targetModern && Math.abs(ed.chroma_nr || 0) < 0.5 && Math.abs(ed.luma_nr || 0) < 0.5) {
+        ed.chroma_nr = recMod.chroma_nr;
+        ed.luma_nr = recMod.luma_nr;
+      } else if (!targetModern && Math.abs((ed.chroma_nr || 0) - recMod.chroma_nr) < 0.5 && Math.abs((ed.luma_nr || 0) - recMod.luma_nr) < 0.5) {
+        ed.chroma_nr = 0;
+        ed.luma_nr = 0;
+      }
+      ed.modern_film = targetModern;
       syncAllDevelopControls(p);
       els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
       editGen += 1;
@@ -1677,6 +1688,28 @@ function wireEvents() {
     });
   }
 
+  // Quick Noise Reduction Presets
+  for (const btn of document.querySelectorAll(".nr-quick-pills [data-nr]")) {
+    btn.addEventListener("click", () => {
+      const p = activePhoto();
+      if (!p) return;
+      recordUndoSnapshot(p, cloneObj(p.state.edits));
+      if (btn.dataset.nr === "auto") {
+        const key = p.state.edits.modern_film ? "modern" : "accurate";
+        const rec = p.recommended_nr && p.recommended_nr[key] ? p.recommended_nr[key] : { chroma_nr: 75, luma_nr: 32 };
+        p.state.edits.chroma_nr = rec.chroma_nr;
+        p.state.edits.luma_nr = rec.luma_nr;
+      } else {
+        const [cnr, lnr] = btn.dataset.nr.split(",").map(Number);
+        p.state.edits.chroma_nr = cnr;
+        p.state.edits.luma_nr = lnr;
+      }
+      syncAllDevelopControls(p);
+      editGen += 1;
+      schedulePush(10);
+    });
+  }
+
   // WB Quick Buttons
   for (const btn of document.querySelectorAll(".wb-quick-pills [data-wb]")) {
     btn.addEventListener("click", () => {
@@ -1740,6 +1773,7 @@ function wireEvents() {
       if (resp.ok) {
         const data = await resp.json();
         p.telemetry = data.telemetry;
+        if (data.recommended_nr) p.recommended_nr = data.recommended_nr;
         p.state = data.state;
         selectPhoto(p.name);
       }

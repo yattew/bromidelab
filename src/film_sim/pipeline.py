@@ -6,6 +6,7 @@ import time
 
 from PIL import Image
 
+from film_sim.denoise import recommend_nr_for_sigma
 from film_sim.engine import render_photo
 from film_sim.models import EditParams, SceneTelemetry
 from film_sim.raw_io import extract_telemetry, load_linear_frame
@@ -30,12 +31,18 @@ def process_image(
     fmt: str = "jpeg",
     quality: int = 96,
     max_edge: int | None = None,
+    auto_nr: bool = False,
 ) -> ProcessResult:
     """Render one RAW/image file with the given EditParams + Film Simulation to disk."""
     t0 = time.perf_counter()
     edits = edits or EditParams()
     frame = load_linear_frame(input_path)
     telemetry = extract_telemetry(frame)
+    if auto_nr:
+        rec_c, rec_l = recommend_nr_for_sigma(
+            telemetry.noise_sigma, modern_film=edits.modern_film
+        )
+        edits = edits.model_copy(update={"chroma_nr": rec_c, "luma_nr": rec_l})
 
     final_u8 = render_photo(
         frame.linear_rec2020,
