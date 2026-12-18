@@ -1,6 +1,7 @@
 """Sony RAW (.ARW) full-resolution linear decoding, EXIF extraction, and scene telemetry."""
 
 from dataclasses import dataclass
+import io
 from pathlib import Path
 import subprocess
 import warnings
@@ -12,7 +13,7 @@ with warnings.catch_warnings():
 import cv2
 import numpy as np
 import rawpy
-from PIL import ExifTags, Image
+from PIL import ExifTags, Image, ImageOps
 
 from film_sim.denoise import estimate_noise_sigma
 from film_sim.models import SceneTelemetry
@@ -22,6 +23,49 @@ from film_sim.models import SceneTelemetry
 SCENE_LINEAR_SCALE = 1.80
 
 RAW_EXTENSIONS = {".arw", ".dng", ".nef", ".cr2", ".cr3", ".raf", ".orf", ".rw2"}
+ALLOWED_IMAGE_EXTENSIONS = RAW_EXTENSIONS | {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+
+
+def list_supported_images(folder: Path) -> list[Path]:
+    """Return sorted visible RAW and standard image files directly inside folder."""
+    if not folder.exists() or not folder.is_dir():
+        return []
+    return sorted(
+        p
+        for p in folder.iterdir()
+        if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in ALLOWED_IMAGE_EXTENSIONS
+    )
+
+
+def extract_fast_thumbnail(path: Path, max_edge: int = 280) -> bytes:
+    """Extract an EXIF-oriented JPEG thumbnail quickly without full RAW demosaicing."""
+    im: Image.Image | None = None
+    if path.suffix.lower() in RAW_EXTENSIONS:
+        with rawpy.imread(str(path)) as raw:
+            try:
+                thumb = raw.extract_thumb()
+                if thumb.format == rawpy.ThumbFormat.JPEG:
+                    im = Image.open(io.BytesIO(thumb.data))
+                elif thumb.format == rawpy.ThumbFormat.BITMAP:
+                    im = Image.fromarray(thumb.data)
+            except Exception:
+                im = None
+            if im is None:
+                rgb8 = raw.postprocess(
+                    half_size=True,
+                    use_camera_wb=True,
+                    output_bps=8,
+                )
+                im = Image.fromarray(rgb8)
+    else:
+        im = Image.open(path)
+
+    with im:
+        oriented = ImageOps.exif_transpose(im).convert("RGB")
+        oriented.thumbnail((max_edge, max_edge), Image.Resampling.BILINEAR)
+        buf = io.BytesIO()
+        oriented.save(buf, format="JPEG", quality=80)
+        return buf.getvalue()
 
 _BT2020_TO_XYZ = colour.models.RGB_COLOURSPACE_BT2020.matrix_RGB_to_XYZ.astype(np.float32)
 _BT2020_TO_SRGB = (

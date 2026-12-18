@@ -45,7 +45,8 @@ function parseOptions() {
     throw new Error(`Unsupported UI URL protocol: ${parsedUrl.protocol}`);
   }
 
-  const sourceDir = getCliArg("source") || process.env.BROMIDELAB_SOURCE || "sample-raws";
+  const rawSource = getCliArg("source") || process.env.BROMIDELAB_SOURCE || "";
+  const sourceDir = rawSource.trim() || null;
   const devMode = process.argv.includes("--dev") || process.env.BROMIDELAB_DEV === "1";
   const rawCdp = getCliArg("cdp-port") || process.env.BROMIDELAB_CDP_PORT || "9222";
   const cdpPort = String(rawCdp).trim() || "9222";
@@ -274,9 +275,17 @@ async function ensureBackendRunning({ host, port, sourceDir }) {
     env.PYTHONUNBUFFERED = "1";
   }
 
+  const uiArgs = ["run", "bromidelab", "ui", "--host", host, "--port", String(port)];
+  if (sourceDir) {
+    uiArgs.push("--source", sourceDir);
+  } else {
+    uiArgs.push("--no-warm");
+    sendSplash("Preparing project launcher…", 0.52);
+  }
+
   const proc = spawn(
     "uv",
-    ["run", "bromidelab", "ui", "--host", host, "--port", String(port), "--source", sourceDir],
+    uiArgs,
     {
       cwd: projectRoot,
       env,
@@ -330,7 +339,19 @@ function buildAppMenu() {
       : []),
     {
       label: "File",
-      submenu: [isMac ? { role: "close" } : { role: "quit" }],
+      submenu: [
+        {
+          label: "Open Project…",
+          accelerator: "CommandOrControl+O",
+          click: () => {
+            if (mainWin && !mainWin.isDestroyed()) {
+              mainWin.webContents.send("bromide:menu-open-project");
+            }
+          },
+        },
+        { type: "separator" },
+        isMac ? { role: "close" } : { role: "quit" },
+      ],
     },
     {
       label: "Edit",
@@ -476,7 +497,7 @@ async function createMainWindow({ uiUrl, uiOrigin, devMode }) {
 function registerIpcHandlers(opts) {
   ipcMain.handle("bromide:pick-folder", async () => {
     const dialogOpts = {
-      title: "Select RAW Photos Folder",
+      title: "Select Project Folder (Folder of Images)",
       properties: ["openDirectory"],
     };
     const res =

@@ -37,7 +37,10 @@ Install the Electron shell dependencies once, then launch the desktop darkroom:
 # Install Electron dependencies (once)
 npm --prefix electron install
 
-# Launch the Electron desktop darkroom
+# Launch the Electron desktop darkroom (opens Select Project picker)
+uv run bromidelab app
+
+# Or open directly into a specific project folder
 uv run bromidelab app --source sample-raws
 
 # Open DevTools on startup, or swap the loaded frontend URL (e.g., Vite dev server)

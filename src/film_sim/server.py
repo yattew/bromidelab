@@ -28,14 +28,20 @@ from film_sim.models import (
 )
 from film_sim.pipeline import process_image
 from film_sim.raw_io import (
+    ALLOWED_IMAGE_EXTENSIONS,
     RAW_EXTENSIONS,
     downsample_proxy,
+    extract_fast_thumbnail,
     extract_telemetry,
     linear_rec2020_to_srgb_uint8,
+    list_supported_images,
     load_linear_frame,
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
+MAX_RECENT_PROJECTS = 25
+PREVIEW_THUMB_LRU_LIMIT = 256
+_DEFAULT_EDITS = EditParams()
 
 
 class BatchApplyRequest(BaseModel):
@@ -55,27 +61,268 @@ class OpenFolderRequest(BaseModel):
 
 
 class WorkbenchService:
-    """Manages cached 1024px linear proxies, live Lightroom state, and full-res exports."""
+    """Manages cached 1024px linear proxies, live Lightroom state, projects, and full-res exports."""
 
     def __init__(
         self,
-        raw_dir: Path,
+        raw_dir: Path | None = None,
         *,
         export_dir: Path = Path("out/ui"),
         cache_dir: Path = Path(".cache/ui"),
     ) -> None:
-        self._initial_raw_dir = raw_dir.resolve()
-        self.raw_dir = raw_dir
-        self.export_dir = export_dir
-        self.cache_root = cache_dir
-        self.cache_dir = cache_dir
+        self.cache_root = cache_dir.expanduser().resolve()
+        self.cache_root.mkdir(parents=True, exist_ok=True)
+        self.cache_dir = self.cache_root
+        self._legacy_sample_dir = (Path.cwd() / "sample-raws").resolve()
+        self.projects_file = self.cache_root / "projects.json"
+
+        self.raw_dir: Path | None = None
+        self.export_dir = export_dir.expanduser().resolve()
 
         self._decode_sem = threading.Semaphore(2)
         self._photo_locks: dict[str, threading.RLock] = {}
         self._photo_locks_guard = threading.Lock()
+        self._projects_lock = threading.Lock()
         self._proxy_lru: OrderedDict[str, np.ndarray] = OrderedDict()
         self._oidn_lru: OrderedDict[str, np.ndarray] = OrderedDict()
+        self._preview_thumb_lru: OrderedDict[str, bytes] = OrderedDict()
         self._lru_lock = threading.Lock()
+
+        self._seed_projects_if_needed()
+        if raw_dir is not None:
+            self.switch_folder(raw_dir)
+
+    def _has_legacy_sample_cache(self) -> bool:
+        for child in self.cache_root.iterdir():
+            if not child.is_dir() or child.name == "_folders":
+                continue
+            if (child / "state.json").exists() or (child / ".cache_v3_dht").exists():
+                return True
+        return False
+
+    def _project_cache_dir(self, resolved_dir: Path) -> Path:
+        key = hashlib.sha1(str(resolved_dir).encode("utf-8")).hexdigest()[:12]
+        hashed = self.cache_root / "_folders" / f"{resolved_dir.name}_{key}"
+        if not hashed.exists() and resolved_dir == self._legacy_sample_dir and self._has_legacy_sample_cache():
+            return self.cache_root
+        return hashed
+
+    def _load_projects_locked(self) -> list[dict]:
+        if not self.projects_file.exists():
+            return []
+        try:
+            raw = json.loads(self.projects_file.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                return [x for x in raw if isinstance(x, dict) and isinstance(x.get("path"), str)]
+        except Exception:
+            pass
+        return []
+
+    def _write_projects_locked(self, items: list[dict]) -> None:
+        tmp = self.projects_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(items[:MAX_RECENT_PROJECTS], indent=2), encoding="utf-8")
+        tmp.replace(self.projects_file)
+
+    def _seed_projects_if_needed(self) -> None:
+        with self._projects_lock:
+            if self.projects_file.exists():
+                return
+            initial: list[dict] = []
+            if self._legacy_sample_dir.is_dir() and list_supported_images(self._legacy_sample_dir):
+                initial.append(
+                    {
+                        "path": str(self._legacy_sample_dir),
+                        "name": self._legacy_sample_dir.name,
+                        "last_opened": time.time(),
+                    }
+                )
+            self._write_projects_locked(initial)
+
+    def _record_project(self, resolved_dir: Path) -> None:
+        with self._projects_lock:
+            items = self._load_projects_locked()
+            target = str(resolved_dir)
+            filtered = [x for x in items if str(Path(x["path"]).expanduser().resolve()) != target]
+            filtered.insert(
+                0,
+                {
+                    "path": target,
+                    "name": resolved_dir.name or target,
+                    "last_opened": time.time(),
+                },
+            )
+            self._write_projects_locked(filtered)
+
+    def remove_project(self, folder_path: str) -> None:
+        raw_str = str(folder_path).strip()
+        try:
+            resolved_str = str(Path(raw_str).expanduser().resolve())
+        except Exception:
+            resolved_str = raw_str
+        with self._projects_lock:
+            items = self._load_projects_locked()
+            kept = [
+                x
+                for x in items
+                if x.get("path") != raw_str and str(Path(x["path"]).expanduser()) != resolved_str
+            ]
+            self._write_projects_locked(kept)
+
+    def _read_custom_edit_stock(self, state_path: Path) -> tuple[bool, str | None, float]:
+        """Return (has_custom_edit, stock_id, mtime) for an existing state.json without mutating disk."""
+        if not state_path.exists():
+            return False, None, 0.0
+        try:
+            obj = json.loads(state_path.read_text(encoding="utf-8"))
+            edits = obj.get("edits") if isinstance(obj, dict) else None
+            exported = obj.get("exported_file") if isinstance(obj, dict) else None
+            if not isinstance(edits, dict):
+                return False, None, 0.0
+            parsed = EditParams.sanitize(edits)
+            stock_id = parsed.stock_id
+            changed = bool(exported) or parsed != _DEFAULT_EDITS
+            if changed:
+                return True, stock_id, state_path.stat().st_mtime
+        except Exception:
+            pass
+        return False, None, 0.0
+
+    def _inspect_folder_summary(self, target_dir: Path) -> dict:
+        expanded = target_dir.expanduser()
+        exists = expanded.exists() and expanded.is_dir()
+        if not exists:
+            return {
+                "path": str(expanded),
+                "name": expanded.name or str(expanded),
+                "exists": False,
+                "active": False,
+                "total_count": 0,
+                "raw_count": 0,
+                "other_count": 0,
+                "edited_count": 0,
+                "last_stock_name": None,
+                "files": [],
+                "cache_dir": None,
+            }
+
+        resolved = expanded.resolve()
+        files = list_supported_images(resolved)
+        raw_count = sum(1 for f in files if f.suffix.lower() in RAW_EXTENSIONS)
+        pcache = self._project_cache_dir(resolved)
+        edited_count = 0
+        latest_stock: tuple[float, str | None] = (0.0, None)
+        edited_stems: set[str] = set()
+
+        if pcache.exists():
+            for f in files:
+                has_edit, stock_id, mtime = self._read_custom_edit_stock(pcache / f.stem / "state.json")
+                if has_edit:
+                    edited_count += 1
+                    edited_stems.add(f.stem)
+                    if mtime >= latest_stock[0] and stock_id in STOCK_SPECS:
+                        latest_stock = (mtime, get_stock_spec(stock_id).display_name)
+
+        return {
+            "path": str(resolved),
+            "name": resolved.name or str(resolved),
+            "exists": True,
+            "active": self.raw_dir is not None and resolved == self.raw_dir,
+            "total_count": len(files),
+            "raw_count": raw_count,
+            "other_count": len(files) - raw_count,
+            "edited_count": edited_count,
+            "last_stock_name": latest_stock[1],
+            "files": files,
+            "cache_dir": pcache,
+            "edited_stems": edited_stems,
+        }
+
+    def list_projects(self) -> list[dict]:
+        with self._projects_lock:
+            entries = self._load_projects_locked()
+        out: list[dict] = []
+        for entry in entries:
+            info = self._inspect_folder_summary(Path(entry["path"]))
+            out.append(
+                {
+                    "path": info["path"],
+                    "name": info["name"] or entry.get("name") or info["path"],
+                    "last_opened": entry.get("last_opened", 0),
+                    "exists": info["exists"],
+                    "active": info["active"],
+                    "total_count": info["total_count"],
+                    "raw_count": info["raw_count"],
+                    "other_count": info["other_count"],
+                    "edited_count": info["edited_count"],
+                    "last_stock_name": info["last_stock_name"],
+                }
+            )
+        return out
+
+    def preview_project(self, folder_path: Path, limit: int = 12) -> dict:
+        info = self._inspect_folder_summary(folder_path)
+        files: list[Path] = info["files"]
+        edited_stems: set[str] = info.get("edited_stems", set())
+        shown = files[:limit]
+        items = [
+            {
+                "name": f.name,
+                "stem": f.stem,
+                "is_raw": f.suffix.lower() in RAW_EXTENSIONS,
+                "has_edit": f.stem in edited_stems,
+            }
+            for f in shown
+        ]
+        return {
+            "path": info["path"],
+            "name": info["name"],
+            "exists": info["exists"],
+            "active": info["active"],
+            "total_count": info["total_count"],
+            "raw_count": info["raw_count"],
+            "other_count": info["other_count"],
+            "edited_count": info["edited_count"],
+            "last_stock_name": info["last_stock_name"],
+            "remaining_count": max(0, len(files) - len(shown)),
+            "items": items,
+        }
+
+    def get_project_thumb_bytes(self, folder_path: Path, name: str) -> bytes:
+        resolved_dir = folder_path.expanduser().resolve()
+        if not resolved_dir.exists() or not resolved_dir.is_dir():
+            raise HTTPException(status_code=404, detail=f"Project folder not found: {folder_path}")
+
+        target = (resolved_dir / name).resolve()
+        if (
+            target.parent != resolved_dir
+            or not target.is_file()
+            or target.name.startswith(".")
+            or target.suffix.lower() not in ALLOWED_IMAGE_EXTENSIONS
+        ):
+            raise HTTPException(status_code=404, detail=f"Photo not found: {name}")
+
+        cdir = self._project_cache_dir(resolved_dir) / target.stem
+        ed_thumb = cdir / "thumb_edited.jpg"
+        if ed_thumb.exists():
+            return ed_thumb.read_bytes()
+        orig_thumb = cdir / "thumb.jpg"
+        if orig_thumb.exists():
+            return orig_thumb.read_bytes()
+
+        stat = target.stat()
+        lru_key = f"{target}::{stat.st_mtime_ns}::{stat.st_size}"
+        with self._lru_lock:
+            if lru_key in self._preview_thumb_lru:
+                self._preview_thumb_lru.move_to_end(lru_key)
+                return self._preview_thumb_lru[lru_key]
+
+        data = extract_fast_thumbnail(target, max_edge=280)
+        with self._lru_lock:
+            self._preview_thumb_lru[lru_key] = data
+            self._preview_thumb_lru.move_to_end(lru_key)
+            if len(self._preview_thumb_lru) > PREVIEW_THUMB_LRU_LIMIT:
+                self._preview_thumb_lru.popitem(last=False)
+        return data
 
     def switch_folder(self, new_dir: Path) -> None:
         """Switch active RAW/image folder cleanly with isolated proxy cache."""
@@ -83,11 +330,8 @@ class WorkbenchService:
         if not resolved.exists() or not resolved.is_dir():
             raise HTTPException(status_code=400, detail=f"Not a valid folder: {new_dir}")
         self.raw_dir = resolved
-        if resolved == self._initial_raw_dir:
-            self.cache_dir = self.cache_root
-        else:
-            key = hashlib.sha1(str(resolved).encode("utf-8")).hexdigest()[:12]
-            self.cache_dir = self.cache_root / "_folders" / f"{resolved.name}_{key}"
+        self.cache_dir = self._project_cache_dir(resolved)
+        self._record_project(resolved)
         with self._lru_lock:
             self._proxy_lru.clear()
             self._oidn_lru.clear()
@@ -103,12 +347,9 @@ class WorkbenchService:
             return self._photo_locks[k]
 
     def list_raw_files(self) -> list[Path]:
-        if not self.raw_dir.exists():
+        if self.raw_dir is None:
             return []
-        allowed = RAW_EXTENSIONS | {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
-        return sorted(
-            p for p in self.raw_dir.iterdir() if p.is_file() and p.suffix.lower() in allowed
-        )
+        return list_supported_images(self.raw_dir)
 
     def resolve_photo(self, name: str) -> Path:
         for p in self.list_raw_files():
@@ -120,6 +361,44 @@ class WorkbenchService:
         d = self.cache_dir / path.stem
         d.mkdir(parents=True, exist_ok=True)
         return d
+
+    def get_photo_payload(self, path: Path, *, ensure_decoded: bool = False) -> dict:
+        """Return photo telemetry & state; avoid heavy RAW decoding on list unless cached."""
+        cdir = self.cache_dir / path.stem
+        is_cached = all(
+            (cdir / fname).exists()
+            for fname in (".cache_v3_dht", "proxy.npy", "telemetry.json", "original.jpg", "thumb.jpg")
+        )
+        if ensure_decoded or is_cached:
+            _, tel = self._ensure_cached(path)
+            state = self.load_state(path)
+            acc_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=False)
+            mod_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=True)
+            return {
+                "name": path.name,
+                "stem": path.stem,
+                "cached": True,
+                "telemetry": tel.model_dump(),
+                "recommended_nr": {
+                    "accurate": {"chroma_nr": acc_nr[0], "luma_nr": acc_nr[1]},
+                    "modern": {"chroma_nr": mod_nr[0], "luma_nr": mod_nr[1]},
+                },
+                "state": state.model_dump(),
+            }
+
+        state_path = cdir / "state.json"
+        if state_path.exists():
+            state = self.load_state(path)
+        else:
+            state = PhotoState()
+        return {
+            "name": path.name,
+            "stem": path.stem,
+            "cached": False,
+            "telemetry": None,
+            "recommended_nr": None,
+            "state": state.model_dump(),
+        }
 
     def _ensure_cached(
         self, path: Path, *, force_reanalyze: bool = False
@@ -313,7 +592,7 @@ class WorkbenchService:
 
 
 def create_app(
-    raw_dir: Path = Path("sample-raws"),
+    raw_dir: Path | None = None,
     export_dir: Path = Path("out/ui"),
     cache_dir: Path = Path(".cache/ui"),
 ) -> FastAPI:
@@ -347,7 +626,8 @@ def create_app(
     @app.get("/api/config")
     def get_config() -> Response:
         payload = {
-            "raw_dir": str(svc.raw_dir),
+            "raw_dir": str(svc.raw_dir) if svc.raw_dir else None,
+            "project_name": (svc.raw_dir.name or str(svc.raw_dir)) if svc.raw_dir else None,
             "export_dir": str(svc.export_dir),
             "hsl_bands": list(HSL_BANDS),
             "default_edits": EditParams().model_dump(),
@@ -359,36 +639,70 @@ def create_app(
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.get("/api/projects")
+    def list_projects() -> Response:
+        payload = {
+            "active_path": str(svc.raw_dir) if svc.raw_dir else None,
+            "projects": svc.list_projects(),
+        }
+        return Response(
+            content=json.dumps(payload),
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/projects/preview")
+    def preview_project(
+        path: str = Query(...),
+        limit: int = Query(default=12, ge=1, le=24),
+    ) -> Response:
+        payload = svc.preview_project(Path(path), limit=limit)
+        return Response(
+            content=json.dumps(payload),
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/projects/thumb")
+    def get_project_thumb(path: str = Query(...), name: str = Query(...)) -> Response:
+        data = svc.get_project_thumb_bytes(Path(path), name)
+        return Response(
+            content=data,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/projects/open")
+    def open_project(req: OpenFolderRequest) -> dict:
+        svc.switch_folder(Path(req.folder_path))
+        return {
+            "raw_dir": str(svc.raw_dir),
+            "project_name": (svc.raw_dir.name or str(svc.raw_dir)) if svc.raw_dir else None,
+            "count": len(svc.list_raw_files()),
+        }
+
+    @app.post("/api/projects/remove")
+    def remove_recent_project(req: OpenFolderRequest) -> dict:
+        svc.remove_project(req.folder_path)
+        return {"removed": True, "projects": svc.list_projects()}
+
     @app.get("/api/photos")
     def list_photos() -> list[dict]:
-        items: list[dict] = []
-        for path in svc.list_raw_files():
-            _, tel = svc._ensure_cached(path)
-            state = svc.load_state(path)
-            acc_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=False)
-            mod_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=True)
-            items.append(
-                {
-                    "name": path.name,
-                    "stem": path.stem,
-                    "telemetry": tel.model_dump(),
-                    "recommended_nr": {
-                        "accurate": {"chroma_nr": acc_nr[0], "luma_nr": acc_nr[1]},
-                        "modern": {"chroma_nr": mod_nr[0], "luma_nr": mod_nr[1]},
-                    },
-                    "state": state.model_dump(),
-                }
-            )
-        return items
+        return [svc.get_photo_payload(p, ensure_decoded=False) for p in svc.list_raw_files()]
+
+    @app.get("/api/photos/{name}/info")
+    def get_photo_info(name: str) -> dict:
+        p = svc.resolve_photo(name)
+        return svc.get_photo_payload(p, ensure_decoded=True)
 
     @app.post("/api/folder/pick")
-    def pick_folder_macos() -> dict:
+    def pick_folder_macos(open_now: bool = Query(default=True)) -> dict:
         try:
             chosen = subprocess.check_output(
                 [
                     "osascript",
                     "-e",
-                    'POSIX path of (choose folder with prompt "Select RAW Photos Folder")',
+                    'POSIX path of (choose folder with prompt "Select Project Folder (Folder of Images)")',
                 ],
                 text=True,
                 stderr=subprocess.PIPE,
@@ -401,8 +715,16 @@ def create_app(
 
         if not chosen:
             return {"cancelled": True}
-        svc.switch_folder(Path(chosen))
-        return {"cancelled": False, "raw_dir": str(svc.raw_dir), "count": len(svc.list_raw_files())}
+        resolved = str(Path(chosen).expanduser().resolve())
+        if open_now:
+            svc.switch_folder(Path(resolved))
+            return {
+                "cancelled": False,
+                "folder_path": resolved,
+                "raw_dir": str(svc.raw_dir),
+                "count": len(svc.list_raw_files()),
+            }
+        return {"cancelled": False, "folder_path": resolved}
 
     @app.post("/api/folder/open")
     def open_folder_path(req: OpenFolderRequest) -> dict:
@@ -416,12 +738,9 @@ def create_app(
     @app.get("/api/photos/{name}/thumb")
     def get_thumb(name: str) -> Response:
         p = svc.resolve_photo(name)
-        svc._ensure_cached(p)
-        cdir = svc._photo_cache_dir(p)
-        ed_thumb = cdir / "thumb_edited.jpg"
-        fp = ed_thumb if ed_thumb.exists() else (cdir / "thumb.jpg")
+        assert svc.raw_dir is not None
         return Response(
-            content=fp.read_bytes(),
+            content=svc.get_project_thumb_bytes(svc.raw_dir, p.name),
             media_type="image/jpeg",
             headers={"Cache-Control": "no-store"},
         )

@@ -13,9 +13,8 @@
   <header class="topbar">
     <div class="bar-group">
       <span class="brand">BROMIDELAB</span>
-      <span class="folder-pill" id="folderLabel" title="">sample-raws</span>
-      <button type="button" class="btn" id="openFolderBtn">Open Folder…</button>
-      <button type="button" class="btn btn-sm" id="typeFolderBtn" title="Enter folder path">Path…</button>
+      <span class="folder-pill" id="folderLabel" title="No active project">No project</span>
+      <button type="button" class="btn" id="openProjectBtn" title="Select or open a project folder (⌘O)">Open Project…</button>
     </div>
 
     <div class="bar-group">
@@ -64,6 +63,13 @@
 
       <!-- Stage Wrapper -->
       <div class="stage" id="stage">
+        <div class="stage-empty" id="emptyStage" hidden>
+          <div class="stage-empty-card">
+            <h2 id="emptyStageTitle">No Project Open</h2>
+            <p id="emptyStageSub">Every folder of images is a self-contained BromideLab project.</p>
+            <button type="button" class="btn btn-primary" id="emptyOpenProjectBtn">Select Project…</button>
+          </div>
+        </div>
         <div class="stage-pan" id="stagePan">
           <!-- Single + Split Wipe layered frame -->
           <div class="compare-frame" id="compareFrame">
@@ -353,6 +359,7 @@
   <form method="dialog" class="dlg-card">
     <h1 id="shortcutsDlgTitle">Keyboard Shortcuts</h1>
     <div class="shortcut-grid">
+      <span>⌘O</span><span>Select / Open Project</span>
       <span>← / →</span><span>Previous / Next Photo</span>
       <span>\ (Hold)</span><span>Before Original RAW</span>
       <span>C</span><span>Toggle Crop &amp; Straighten</span>
@@ -367,17 +374,60 @@
   </form>
 </dialog>
 
-<!-- Open Folder Path Dialog -->
-<dialog id="folderDialog" closedby="any" aria-labelledby="folderDlgTitle">
-  <form method="dialog" class="dlg-card" id="folderForm">
-    <h1 id="folderDlgTitle">Open Photo Folder</h1>
-    <p class="dlg-sub">Enter a folder containing Sony .ARW, DNG, or image files.</p>
-    <input type="text" id="folderPathInput" class="text-input" autofocus />
-    <div class="dlg-actions">
-      <button type="submit" value="cancel" class="btn">Cancel</button>
-      <button type="submit" value="open" class="btn btn-primary">Open</button>
+<!-- Select Project Modal Dialog (Recent Projects + Right-Side Thumbnail Preview Pane) -->
+<dialog id="projectDialog" class="proj-dialog" closedby="any" aria-labelledby="projectDlgTitle">
+  <div class="proj-dlg-shell">
+    <div class="proj-dlg-head">
+      <div>
+        <h1 id="projectDlgTitle">Select Project</h1>
+        <p class="dlg-sub">Every folder containing RAWs or images is a self-contained BromideLab project.</p>
+      </div>
+      <button type="button" class="btn btn-sm" id="projCloseBtn" aria-label="Close project picker">Close</button>
     </div>
-  </form>
+
+    <div class="proj-dlg-body">
+      <!-- Left Column: Recent Projects + Open New -->
+      <div class="proj-left-pane">
+        <div class="proj-action-row">
+          <button type="button" class="btn btn-primary" id="projBrowseBtn" autofocus>+ Browse Folder…</button>
+          <button type="button" class="btn btn-sm" id="projTogglePathBtn" aria-expanded="false">Paste Path…</button>
+          <input type="search" id="projFilterInput" class="text-input proj-search-input" placeholder="Filter recent…" aria-label="Filter recent projects" />
+        </div>
+
+        <form class="proj-path-bar" id="projPathForm" hidden>
+          <input type="text" id="projPathInput" class="text-input" placeholder="/path/to/photo-folder" aria-label="Project folder path" />
+          <button type="button" class="btn btn-sm" id="projPathPreviewBtn">Preview</button>
+          <button type="submit" class="btn btn-sm btn-primary">Open</button>
+        </form>
+        <div class="proj-error-banner" id="projErrorMsg" role="status" hidden></div>
+
+        <div class="proj-list scroller" id="projList" role="listbox" aria-label="Recent projects"></div>
+      </div>
+
+      <!-- Right Column: Miniature Thumbnail Preview Pane -->
+      <aside class="proj-right-pane" aria-label="Project thumbnail preview">
+        <div class="proj-pv-head">
+          <div class="proj-pv-titles">
+            <h2 id="projPvTitle">Select a project</h2>
+            <div class="proj-pv-path" id="projPvPath">Choose a recent project or browse any folder.</div>
+          </div>
+          <span class="tag-pill" id="projPvBadge" hidden>0 photos</span>
+        </div>
+
+        <div class="proj-thumb-stage scroller" id="projThumbStage">
+          <div class="proj-thumb-grid" id="projThumbGrid"></div>
+          <div class="proj-thumb-empty" id="projThumbEmpty">
+            Click any recent project on the left to inspect its thumbnails before opening.
+          </div>
+        </div>
+
+        <div class="proj-pv-foot">
+          <span class="proj-pv-note" id="projPvNote">Embedded camera previews · RAWs decode on open</span>
+          <button type="button" class="btn btn-primary" id="projOpenSelectedBtn" disabled>Open Project</button>
+        </div>
+      </aside>
+    </div>
+  </div>
 </dialog>
 
 <!-- Confirm Reset All Dialog -->

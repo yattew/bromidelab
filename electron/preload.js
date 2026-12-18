@@ -13,4 +13,10 @@ contextBridge.exposeInMainWorld("bromideDesktop", {
     ipcRenderer.on("splash:status", fn);
     return () => ipcRenderer.removeListener("splash:status", fn);
   },
+  onMenuOpenProject: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const fn = () => callback();
+    ipcRenderer.on("bromide:menu-open-project", fn);
+    return () => ipcRenderer.removeListener("bromide:menu-open-project", fn);
+  },
 });

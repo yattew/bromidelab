@@ -9,7 +9,7 @@ import uvicorn
 
 from film_sim.models import STOCK_SPECS, EditParams
 from film_sim.pipeline import process_image
-from film_sim.raw_io import RAW_EXTENSIONS
+from film_sim.raw_io import list_supported_images
 from film_sim.server import create_app
 
 app = typer.Typer(
@@ -52,8 +52,7 @@ def render(
         typer.echo(f"Unknown stock '{stock}'. Run `bromidelab stocks` to see options.", err=True)
         raise typer.Exit(code=1)
 
-    allowed = RAW_EXTENSIONS | {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
-    files = [source] if source.is_file() else sorted(p for p in source.iterdir() if p.is_file() and p.suffix.lower() in allowed)
+    files = [source] if source.is_file() else list_supported_images(source)
     if not files:
         typer.echo(f"No supported images in {source}.", err=True)
         raise typer.Exit(code=1)
@@ -82,15 +81,15 @@ def render(
 
 @app.command()
 def ui(
-    source: Path = typer.Option(Path("sample-raws"), "--source", "-s", help="RAW folder to browse."),
+    source: Path | None = typer.Option(None, "--source", "-s", help="Optional RAW project folder to open on launch."),
     export_dir: Path = typer.Option(Path("out/ui"), "--export-dir", help="Default export folder."),
     host: str = typer.Option("127.0.0.1", "--host"),
     port: int = typer.Option(8765, "--port"),
-    warm: bool = typer.Option(True, "--warm/--no-warm", help="Pre-warm thumbnails/proxies before serving."),
+    warm: bool = typer.Option(True, "--warm/--no-warm", help="Pre-warm thumbnails/proxies when --source is set."),
 ) -> None:
     """Start the BromideLab Darkroom RAW photo studio UI."""
     app_asgi = create_app(raw_dir=source, export_dir=export_dir)
-    if warm:
+    if warm and source is not None:
         typer.echo(f"Warming preview cache for {source}...")
         app_asgi.state.svc.warm_all()
         typer.echo("Cache ready.")
@@ -99,7 +98,7 @@ def ui(
 
 @app.command(name="app")
 def desktop_app(
-    source: Path = typer.Option(Path("sample-raws"), "--source", "-s", help="RAW folder to browse."),
+    source: Path | None = typer.Option(None, "--source", "-s", help="Optional project folder to open directly, bypassing Select Project."),
     port: int = typer.Option(8765, "--port", help="Local BromideLab backend port."),
     cdp_port: int = typer.Option(9222, "--cdp-port", help="Chromium remote debugging (CDP) port (0 disables)."),
     ui_url: str | None = typer.Option(None, "--ui-url", help="Override frontend URL loaded inside Electron (e.g., Vite dev server)."),
@@ -123,9 +122,10 @@ def desktop_app(
         str(electron_bin),
         ".",
         f"--port={port}",
-        f"--source={source.expanduser().resolve()}",
         f"--cdp-port={cdp_port}",
     ]
+    if source is not None:
+        cmd.append(f"--source={source.expanduser().resolve()}")
     if dev:
         cmd.append("--dev")
     if ui_url:

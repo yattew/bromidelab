@@ -69,8 +69,11 @@ const els = {
   shortcutsDialog: $("shortcutsDialog"),
   toggleStripBtn: $("toggleStripBtn"),
   folderLabel: $("folderLabel"),
-  openFolderBtn: $("openFolderBtn"),
-  typeFolderBtn: $("typeFolderBtn"),
+  openProjectBtn: $("openProjectBtn"),
+  emptyStage: $("emptyStage"),
+  emptyStageTitle: $("emptyStageTitle"),
+  emptyStageSub: $("emptyStageSub"),
+  emptyOpenProjectBtn: $("emptyOpenProjectBtn"),
   undoBtn: $("undoBtn"),
   redoBtn: $("redoBtn"),
   copyEditsBtn: $("copyEditsBtn"),
@@ -154,8 +157,23 @@ const els = {
   expProgress: $("expProgress"),
   expStatusText: $("expStatusText"),
   runExportBtn: $("runExportBtn"),
-  folderDialog: $("folderDialog"),
-  folderPathInput: $("folderPathInput"),
+  projectDialog: $("projectDialog"),
+  projCloseBtn: $("projCloseBtn"),
+  projBrowseBtn: $("projBrowseBtn"),
+  projTogglePathBtn: $("projTogglePathBtn"),
+  projFilterInput: $("projFilterInput"),
+  projPathForm: $("projPathForm"),
+  projPathInput: $("projPathInput"),
+  projPathPreviewBtn: $("projPathPreviewBtn"),
+  projErrorMsg: $("projErrorMsg"),
+  projList: $("projList"),
+  projPvTitle: $("projPvTitle"),
+  projPvPath: $("projPvPath"),
+  projPvBadge: $("projPvBadge"),
+  projThumbGrid: $("projThumbGrid"),
+  projThumbEmpty: $("projThumbEmpty"),
+  projPvNote: $("projPvNote"),
+  projOpenSelectedBtn: $("projOpenSelectedBtn"),
   resetConfirmDialog: $("resetConfirmDialog"),
 };
 
@@ -1410,26 +1428,17 @@ function renderFilmstripCards() {
   }
 }
 
-function selectPhoto(name) {
-  const prev = activePhoto();
-  if (prev && prev.name !== name && pushTimer !== null && pushTimerPhotoName === prev.name) {
-    clearTimeout(pushTimer);
-    pushTimer = null;
-    pushTimerPhotoName = null;
-    void pushStateToServer(prev);
-  }
-  if (cropMode) exitCropMode(false);
-  activeName = name;
-  activeStockFamily = "all";
-  activeHslBand = "red";
-  activeGradeZone = "shadows";
-  resetZoom();
-  const p = activePhoto();
-  if (!p) return;
-
-  refreshStageSources(p, false);
-  const t = p.telemetry;
+function applyExifStrip(p) {
   els.metaFile.textContent = p.name;
+  const t = p.telemetry;
+  if (!t) {
+    els.metaExif.textContent = "Analyzing RAW…";
+    els.metaExif.title = "";
+    els.metaDims.textContent = "—";
+    els.metaEv.textContent = "—";
+    els.metaClip.textContent = "—";
+    return;
+  }
   const exifTokens = (t.exif_summary || "—")
     .split(",")
     .map((s) => s.trim())
@@ -1451,10 +1460,54 @@ function selectPhoto(name) {
       return nodes;
     })
   );
-  els.metaExif.title = t.exif_summary;
+  els.metaExif.title = t.exif_summary || "";
   els.metaDims.textContent = `${t.width} × ${t.height}`;
   els.metaEv.textContent = `${t.estimated_ev_from_midgray >= 0 ? "+" : ""}${t.estimated_ev_from_midgray.toFixed(2)} EV`;
   els.metaClip.textContent = `Clip ${t.clipped_highlight_pct.toFixed(1)}% / ${t.crushed_shadow_pct.toFixed(1)}%`;
+}
+
+async function ensurePhotoInfo(p) {
+  if (!p || p.telemetry || p._infoPromise) return p._infoPromise;
+  p._infoPromise = fetch(`/api/photos/${encodeURIComponent(p.name)}/info`)
+    .then((resp) => (resp.ok ? resp.json() : null))
+    .then((data) => {
+      if (!data) return;
+      p.telemetry = data.telemetry;
+      p.recommended_nr = data.recommended_nr;
+      if (p.name === activeName) {
+        applyExifStrip(p);
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      p._infoPromise = null;
+    });
+  return p._infoPromise;
+}
+
+function selectPhoto(name) {
+  const prev = activePhoto();
+  if (prev && prev.name !== name && pushTimer !== null && pushTimerPhotoName === prev.name) {
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    pushTimerPhotoName = null;
+    void pushStateToServer(prev);
+  }
+  if (cropMode) exitCropMode(false);
+  activeName = name;
+  activeStockFamily = "all";
+  activeHslBand = "red";
+  activeGradeZone = "shadows";
+  resetZoom();
+  const p = activePhoto();
+  if (!p) return;
+
+  els.emptyStage.hidden = true;
+  refreshStageSources(p, false);
+  applyExifStrip(p);
+  if (!p.telemetry) {
+    void ensurePhotoInfo(p);
+  }
   els.renderTiming.textContent = p.state.last_render_ms ? `${p.state.last_render_ms} ms` : "Ready";
 
   syncAllDevelopControls(p);
@@ -1543,6 +1596,56 @@ async function runExportBatch(items, opts) {
   }
 }
 
+let recentProjects = [];
+let selectedPreviewPath = null;
+let previewAbort = null;
+let previewData = null;
+
+function formatRelDate(epochSec) {
+  if (!epochSec) return "";
+  const d = new Date(epochSec * 1000);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfDay) / 86400000);
+  if (diffDays <= 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function shortHomePath(fullPath) {
+  return String(fullPath || "").replace(/^\/Users\/[^/]+(?=\/|$)/, "~");
+}
+
+function clearEmptyWorkspace() {
+  activeName = null;
+  els.stageOrigImg.removeAttribute("src");
+  els.stageEditImg.removeAttribute("src");
+  els.sideOrigImg.removeAttribute("src");
+  els.sideEditImg.removeAttribute("src");
+  els.metaFile.textContent = "—";
+  els.metaExif.textContent = "—";
+  els.metaExif.title = "";
+  els.metaDims.textContent = "—";
+  els.metaEv.textContent = "—";
+  els.metaClip.textContent = "—";
+  els.renderTiming.textContent = appConfig && appConfig.raw_dir ? "Empty folder" : "No project";
+  els.clipShadowLed.classList.remove("lit");
+  els.clipHighLed.classList.remove("lit");
+  const hctx = els.histCanvas.getContext("2d");
+  if (hctx) hctx.clearRect(0, 0, els.histCanvas.width, els.histCanvas.height);
+
+  els.emptyStage.hidden = false;
+  if (!appConfig || !appConfig.raw_dir) {
+    els.emptyStageTitle.textContent = "No Project Open";
+    els.emptyStageSub.textContent = "Open a recent photo project or browse any folder containing Sony .ARW, DNG, or image files.";
+  } else {
+    els.emptyStageTitle.textContent = "Empty Project Folder";
+    els.emptyStageSub.textContent = `No supported RAW or image files found inside "${appConfig.project_name || appConfig.raw_dir}".`;
+  }
+}
+
 async function loadWorkspaceData() {
   const [cfgResp, photosResp] = await Promise.all([
     fetch("/api/config"),
@@ -1551,8 +1654,8 @@ async function loadWorkspaceData() {
   appConfig = await cfgResp.json();
   photos = await photosResp.json();
 
-  els.folderLabel.textContent = appConfig.raw_dir;
-  els.folderLabel.title = appConfig.raw_dir;
+  els.folderLabel.textContent = appConfig.project_name || "No project";
+  els.folderLabel.title = appConfig.raw_dir || "No active project";
   els.expOutDir.value = appConfig.export_dir;
 
   buildStockGrid();
@@ -1562,7 +1665,362 @@ async function loadWorkspaceData() {
     const keep = photos.find((x) => x.name === activeName);
     selectPhoto(keep ? keep.name : photos[0].name);
   } else {
+    clearEmptyWorkspace();
+  }
+}
+
+function setProjError(msg) {
+  if (!msg) {
+    els.projErrorMsg.hidden = true;
+    els.projErrorMsg.textContent = "";
+    return;
+  }
+  els.projErrorMsg.textContent = msg;
+  els.projErrorMsg.hidden = false;
+}
+
+function resetPreviewPane(message = "Click any recent project on the left to inspect its thumbnails before opening.") {
+  previewData = null;
+  els.projPvTitle.textContent = "Select a project";
+  els.projPvPath.textContent = "Choose a recent project or browse any folder.";
+  els.projPvBadge.hidden = true;
+  els.projThumbGrid.innerHTML = "";
+  els.projThumbEmpty.textContent = message;
+  els.projThumbEmpty.hidden = false;
+  els.projPvNote.textContent = "Embedded camera previews · RAWs decode on open";
+  els.projOpenSelectedBtn.disabled = true;
+  els.projOpenSelectedBtn.textContent = "Open Project";
+}
+
+function renderProjectList() {
+  const q = els.projFilterInput.value.trim().toLowerCase();
+  const visible = recentProjects.filter((p) => {
+    if (!q) return true;
+    return `${p.name} ${p.path}`.toLowerCase().includes(q);
+  });
+
+  els.projList.innerHTML = "";
+  if (visible.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "proj-thumb-empty";
+    empty.textContent = recentProjects.length
+      ? "No recent projects match your filter."
+      : "No recent projects yet. Click + Browse Folder… to open your first folder.";
+    els.projList.appendChild(empty);
+    return;
+  }
+
+  for (const proj of visible) {
+    const row = document.createElement("div");
+    row.className = "proj-item";
+    if (selectedPreviewPath === proj.path) row.classList.add("selected");
+    row.dataset.path = proj.path;
+    row.tabIndex = 0;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", selectedPreviewPath === proj.path ? "true" : "false");
+
+    const main = document.createElement("div");
+    main.className = "proj-item-main";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "proj-item-title-row";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "proj-item-name";
+    nameEl.textContent = proj.name;
+    titleRow.appendChild(nameEl);
+
+    if (proj.active) {
+      const b = document.createElement("span");
+      b.className = "tag-pill teal";
+      b.textContent = "Open";
+      titleRow.appendChild(b);
+    } else if (!proj.exists) {
+      const b = document.createElement("span");
+      b.className = "tag-pill crimson";
+      b.textContent = "Missing";
+      titleRow.appendChild(b);
+    } else if (proj.last_stock_name) {
+      const b = document.createElement("span");
+      b.className = "tag-pill amber";
+      b.textContent = proj.last_stock_name;
+      titleRow.appendChild(b);
+    }
+
+    const pathEl = document.createElement("div");
+    pathEl.className = "proj-item-path";
+    pathEl.textContent = shortHomePath(proj.path);
+    pathEl.title = proj.path;
+
+    main.appendChild(titleRow);
+    main.appendChild(pathEl);
+
+    const side = document.createElement("div");
+    side.className = "proj-item-side";
+
+    const stats = document.createElement("div");
+    stats.className = "proj-item-stats";
+    const countLine = proj.exists
+      ? `${proj.total_count} photo${proj.total_count === 1 ? "" : "s"}`
+      : "Offline";
+    const subParts = [];
+    if (proj.exists && proj.edited_count > 0) subParts.push(`${proj.edited_count} edited`);
+    const rel = formatRelDate(proj.last_opened);
+    if (rel) subParts.push(rel);
+    stats.innerHTML = "";
+    const line1 = document.createElement("div");
+    line1.textContent = countLine;
+    const line2 = document.createElement("div");
+    line2.textContent = subParts.join(" · ") || "—";
+    stats.appendChild(line1);
+    stats.appendChild(line2);
+
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button";
+    removeBtn.className = "proj-remove-btn";
+    removeBtn.textContent = "×";
+    removeBtn.title = "Remove from Recent Projects (keeps files on disk)";
+    removeBtn.setAttribute("aria-label", `Remove ${proj.name} from Recent Projects`);
+    removeBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      void removeRecentProject(proj.path);
+    });
+
+    side.appendChild(stats);
+    side.appendChild(removeBtn);
+
+    row.appendChild(main);
+    row.appendChild(side);
+
+    row.addEventListener("click", () => {
+      void selectProjectForPreview(proj.path);
+    });
+    row.addEventListener("dblclick", () => {
+      if (proj.exists) void openProjectByPath(proj.path);
+    });
+    row.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        if (selectedPreviewPath === proj.path && proj.exists && ev.key === "Enter") {
+          void openProjectByPath(proj.path);
+        } else {
+          void selectProjectForPreview(proj.path);
+        }
+      }
+    });
+
+    els.projList.appendChild(row);
+  }
+}
+
+async function selectProjectForPreview(folderPath) {
+  selectedPreviewPath = folderPath;
+  for (const row of els.projList.querySelectorAll(".proj-item")) {
+    const match = row.dataset.path === folderPath;
+    row.classList.toggle("selected", match);
+    row.setAttribute("aria-selected", match ? "true" : "false");
+  }
+
+  if (previewAbort) previewAbort.abort();
+  const controller = new AbortController();
+  previewAbort = controller;
+
+  setProjError("");
+  els.projOpenSelectedBtn.disabled = true;
+  els.projOpenSelectedBtn.textContent = "Loading preview…";
+
+  try {
+    const resp = await fetch(
+      `/api/projects/preview?path=${encodeURIComponent(folderPath)}&limit=12`,
+      { signal: controller.signal }
+    );
+    if (!resp.ok) {
+      throw new Error("Could not inspect project folder");
+    }
+    const data = await resp.json();
+    if (selectedPreviewPath !== folderPath) return;
+
+    previewData = data;
+    els.projPvTitle.textContent = data.name;
+    els.projPvPath.textContent = data.path;
+    els.projPvBadge.hidden = false;
+
+    if (!data.exists) {
+      els.projPvBadge.className = "tag-pill crimson";
+      els.projPvBadge.textContent = "Folder unavailable";
+      els.projThumbGrid.innerHTML = "";
+      els.projThumbEmpty.textContent = `Folder not found on disk (${data.path}). Reconnect drive or remove it from Recent Projects.`;
+      els.projThumbEmpty.hidden = false;
+      els.projPvNote.textContent = "Files missing or external drive disconnected";
+      els.projOpenSelectedBtn.disabled = true;
+      els.projOpenSelectedBtn.textContent = "Unavailable";
+      return;
+    }
+
+    const parts = [];
+    if (data.raw_count) parts.push(`${data.raw_count} RAW`);
+    if (data.other_count) parts.push(`${data.other_count} IMG`);
+    if (!parts.length) parts.push("0 photos");
+    if (data.edited_count) parts.push(`${data.edited_count} edited`);
+    els.projPvBadge.className = data.edited_count ? "tag-pill teal" : "tag-pill";
+    els.projPvBadge.textContent = parts.join(" · ");
+
+    els.projThumbGrid.innerHTML = "";
+    if (!data.items.length) {
+      els.projThumbEmpty.textContent = "No supported RAW (.ARW, .DNG…) or image files found inside this folder.";
+      els.projThumbEmpty.hidden = false;
+      els.projPvNote.textContent = "Folder contains 0 supported images";
+    } else {
+      els.projThumbEmpty.hidden = true;
+      for (const item of data.items) {
+        const card = document.createElement("div");
+        card.className = "proj-thumb-card";
+
+        const img = document.createElement("img");
+        img.src = `/api/projects/thumb?path=${encodeURIComponent(data.path)}&name=${encodeURIComponent(item.name)}`;
+        img.alt = item.stem;
+        img.loading = "eager";
+        card.appendChild(img);
+
+        const cap = document.createElement("div");
+        cap.className = "proj-thumb-cap";
+        const stemEl = document.createElement("span");
+        stemEl.textContent = item.stem;
+        cap.appendChild(stemEl);
+        if (item.has_edit) {
+          const edEl = document.createElement("span");
+          edEl.className = "pt-ed";
+          edEl.textContent = "EDITED";
+          cap.appendChild(edEl);
+        }
+        card.appendChild(cap);
+        els.projThumbGrid.appendChild(card);
+      }
+
+      if (data.remaining_count > 0) {
+        els.projPvNote.textContent = `Showing ${data.items.length} of ${data.total_count} photos (+${data.remaining_count} more)`;
+      } else {
+        els.projPvNote.textContent = `${data.total_count} photo${data.total_count === 1 ? "" : "s"} · embedded previews ready`;
+      }
+    }
+
+    els.projOpenSelectedBtn.disabled = false;
+    els.projOpenSelectedBtn.textContent = data.active ? "Return to Project" : "Open Project";
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    resetPreviewPane("Unable to preview folder thumbnails.");
+  }
+}
+
+async function openProjectByPath(folderPath) {
+  const cleanPath = String(folderPath || "").trim();
+  if (!cleanPath) return;
+
+  setProjError("");
+  els.projOpenSelectedBtn.disabled = true;
+  els.projOpenSelectedBtn.textContent = "Opening…";
+  els.renderTiming.textContent = "Opening project…";
+
+  try {
+    const resp = await fetch("/api/projects/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder_path: cleanPath }),
+    });
+    if (!resp.ok) {
+      let detail = `Failed to open folder (${resp.status})`;
+      try {
+        const body = await resp.json();
+        if (body && body.detail) detail = body.detail;
+      } catch {}
+      setProjError(detail);
+      els.projOpenSelectedBtn.disabled = false;
+      els.projOpenSelectedBtn.textContent = "Open Project";
+      els.renderTiming.textContent = appConfig && appConfig.raw_dir ? "Ready" : "No project";
+      return;
+    }
+
     activeName = null;
+    if (els.projectDialog.open) els.projectDialog.close("opened");
+    await loadWorkspaceData();
+  } catch (err) {
+    setProjError(err && err.message ? err.message : "Failed to open project");
+    els.projOpenSelectedBtn.disabled = false;
+    els.projOpenSelectedBtn.textContent = "Open Project";
+  }
+}
+
+async function removeRecentProject(folderPath) {
+  try {
+    const resp = await fetch("/api/projects/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder_path: folderPath }),
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    recentProjects = data.projects || [];
+    if (selectedPreviewPath === folderPath) {
+      selectedPreviewPath = recentProjects[0] ? recentProjects[0].path : null;
+    }
+    renderProjectList();
+    if (selectedPreviewPath) {
+      void selectProjectForPreview(selectedPreviewPath);
+    } else {
+      resetPreviewPane();
+    }
+  } catch {}
+}
+
+async function browseNewProjectFolder() {
+  setProjError("");
+  try {
+    if (window.bromideDesktop && typeof window.bromideDesktop.pickFolder === "function") {
+      const picked = await window.bromideDesktop.pickFolder();
+      if (picked && !picked.cancelled && picked.folderPath) {
+        await openProjectByPath(picked.folderPath);
+      }
+      return;
+    }
+    const resp = await fetch("/api/folder/pick?open_now=0", { method: "POST" });
+    const res = await resp.json();
+    if (res && !res.cancelled && res.folder_path) {
+      await openProjectByPath(res.folder_path);
+    }
+  } catch {
+    els.projPathForm.hidden = false;
+    els.projTogglePathBtn.setAttribute("aria-expanded", "true");
+    els.projPathInput.focus();
+  }
+}
+
+async function openProjectModal() {
+  setProjError("");
+  els.projFilterInput.value = "";
+  els.projPathForm.hidden = true;
+  els.projTogglePathBtn.setAttribute("aria-expanded", "false");
+  els.projPathInput.value = (appConfig && appConfig.raw_dir) || "";
+  if (!els.projectDialog.open) {
+    els.projectDialog.showModal();
+  }
+
+  try {
+    const resp = await fetch("/api/projects");
+    const data = await resp.json();
+    recentProjects = data.projects || [];
+    const activeProj = recentProjects.find((p) => p.active);
+    const defaultPick = activeProj || recentProjects[0] || null;
+    selectedPreviewPath = defaultPick ? defaultPick.path : null;
+    renderProjectList();
+    if (selectedPreviewPath) {
+      void selectProjectForPreview(selectedPreviewPath);
+    } else {
+      resetPreviewPane();
+    }
+  } catch {
+    recentProjects = [];
+    renderProjectList();
+    resetPreviewPane("Could not load recent projects.");
   }
 }
 
@@ -1849,57 +2307,75 @@ function wireEvents() {
     });
   });
 
-  // Folder Open & Reset All Dialogs
-  els.openFolderBtn.addEventListener("click", async () => {
-    els.renderTiming.textContent = "Choosing folder…";
-    try {
-      if (window.bromideDesktop && typeof window.bromideDesktop.pickFolder === "function") {
-        const picked = await window.bromideDesktop.pickFolder();
-        if (picked && picked.cancelled) {
-          els.renderTiming.textContent = "Ready";
-          return;
-        }
-        if (picked && picked.folderPath) {
-          const resp = await fetch("/api/folder/open", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ folder_path: picked.folderPath }),
-          });
-          if (resp.ok) {
-            await loadWorkspaceData();
-            if (!photos.length) els.renderTiming.textContent = "Ready";
-            return;
-          }
-        }
-        els.renderTiming.textContent = "Ready";
-        return;
-      }
-      const resp = await fetch("/api/folder/pick", { method: "POST" });
-      const res = await resp.json();
-      if (!res.cancelled) await loadWorkspaceData();
-      else els.renderTiming.textContent = "Ready";
-    } catch {
-      els.folderPathInput.value = appConfig ? appConfig.raw_dir : "";
-      els.folderDialog.showModal();
+  // Select Project Hub & Reset All Dialogs
+  els.openProjectBtn.addEventListener("click", () => {
+    void openProjectModal();
+  });
+  els.emptyOpenProjectBtn.addEventListener("click", () => {
+    void openProjectModal();
+  });
+  els.projCloseBtn.addEventListener("click", () => {
+    if (els.projectDialog.open) els.projectDialog.close("cancel");
+  });
+  els.projBrowseBtn.addEventListener("click", () => {
+    void browseNewProjectFolder();
+  });
+  els.projTogglePathBtn.addEventListener("click", () => {
+    const nextHidden = !els.projPathForm.hidden;
+    els.projPathForm.hidden = nextHidden;
+    els.projTogglePathBtn.setAttribute("aria-expanded", nextHidden ? "false" : "true");
+    if (!nextHidden) {
+      els.projPathInput.focus();
+      els.projPathInput.select();
     }
   });
-  els.typeFolderBtn.addEventListener("click", () => {
-    els.folderPathInput.value = appConfig ? appConfig.raw_dir : "";
-    els.folderDialog.showModal();
+  els.projFilterInput.addEventListener("input", () => {
+    renderProjectList();
   });
-  els.folderDialog.addEventListener("close", async () => {
-    const v = els.folderDialog.returnValue;
-    els.folderDialog.returnValue = "";
-    if (v !== "open") return;
-    const fp = els.folderPathInput.value.trim();
-    if (!fp) return;
-    const resp = await fetch("/api/folder/open", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder_path: fp }),
+  els.projPathPreviewBtn.addEventListener("click", () => {
+    const fp = els.projPathInput.value.trim();
+    if (fp) void selectProjectForPreview(fp);
+  });
+  els.projPathForm.addEventListener("submit", (ev) => {
+    ev.preventDefault();
+    const fp = els.projPathInput.value.trim();
+    if (fp) void openProjectByPath(fp);
+  });
+  els.projOpenSelectedBtn.addEventListener("click", () => {
+    if (!selectedPreviewPath) return;
+    if (previewData && previewData.active && els.projectDialog.open) {
+      els.projectDialog.close("same");
+      return;
+    }
+    void openProjectByPath(selectedPreviewPath);
+  });
+  els.projList.addEventListener("keydown", (ev) => {
+    if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+    const rows = [...els.projList.querySelectorAll(".proj-item")];
+    if (!rows.length) return;
+    ev.preventDefault();
+    const curIdx = rows.findIndex((r) => r.dataset.path === selectedPreviewPath);
+    const delta = ev.key === "ArrowDown" ? 1 : -1;
+    const nextIdx = curIdx < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, curIdx + delta));
+    const nextRow = rows[nextIdx];
+    if (nextRow) {
+      nextRow.focus();
+      void selectProjectForPreview(nextRow.dataset.path);
+    }
+  });
+  els.projectDialog.addEventListener("close", () => {
+    if (previewAbort) {
+      previewAbort.abort();
+      previewAbort = null;
+    }
+    els.projectDialog.returnValue = "";
+  });
+
+  if (window.bromideDesktop && typeof window.bromideDesktop.onMenuOpenProject === "function") {
+    window.bromideDesktop.onMenuOpenProject(() => {
+      void openProjectModal();
     });
-    if (resp.ok) await loadWorkspaceData();
-  });
+  }
 
   els.resetAllBtn.addEventListener("click", () => els.resetConfirmDialog.showModal());
   els.resetConfirmDialog.addEventListener("close", async () => {
@@ -1928,12 +2404,17 @@ function wireEvents() {
 
   // Keyboard Shortcuts (Lightroom-style)
   document.addEventListener("keydown", (ev) => {
-    if (els.exportDialog.open || els.shortcutsDialog.open || els.folderDialog.open || els.resetConfirmDialog.open) return;
+    const meta = ev.metaKey || ev.ctrlKey;
+    if (meta && ev.key.toLowerCase() === "o" && !els.exportDialog.open && !els.resetConfirmDialog.open) {
+      ev.preventDefault();
+      void openProjectModal();
+      return;
+    }
+    if (els.exportDialog.open || els.shortcutsDialog.open || els.projectDialog.open || els.resetConfirmDialog.open) return;
     const tag = ev.target.tagName;
     if (tag === "INPUT" && ev.target.type !== "range") return;
     if (tag === "TEXTAREA" || tag === "SELECT") return;
 
-    const meta = ev.metaKey || ev.ctrlKey;
     if (meta && ev.key.toLowerCase() === "z") {
       ev.preventDefault();
       stepHistory(ev.shiftKey ? "redo" : "undo");
@@ -2001,6 +2482,9 @@ async function init() {
   initCropOverlay();
   wireEvents();
   await loadWorkspaceData();
+  if (!appConfig || !appConfig.raw_dir) {
+    await openProjectModal();
+  }
 }
 
 init();
