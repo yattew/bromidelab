@@ -1981,6 +1981,8 @@ dialog.proj-dialog {
   flex-shrink: 0;
 }
 .proj-pv-note {
+  flex: 1 1 auto;
+  min-inline-size: 0;
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--muted);
@@ -1988,7 +1990,14 @@ dialog.proj-dialog {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#projOpenSelectedBtn {
+.proj-pv-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+#projOpenSelectedBtn,
+#projRemoveSelectedBtn {
   white-space: nowrap;
   flex-shrink: 0;
 }

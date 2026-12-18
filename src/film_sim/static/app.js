@@ -179,6 +179,7 @@ const els = {
   projThumbGrid: $("projThumbGrid"),
   projThumbEmpty: $("projThumbEmpty"),
   projPvNote: $("projPvNote"),
+  projRemoveSelectedBtn: $("projRemoveSelectedBtn"),
   projOpenSelectedBtn: $("projOpenSelectedBtn"),
   resetConfirmDialog: $("resetConfirmDialog"),
 };
@@ -208,6 +209,9 @@ let editGen = 0;
 let zoomAnimTimer = null;
 let zoomAnimCleanup = null;
 let photoSwitchTimer = null;
+let activeDecodeName = null;
+let warmPollTimer = null;
+let warmPollToken = 0;
 
 const undoStacks = new Map(); // name -> { undo: string[], redo: string[] }
 const histOffscreen = document.createElement("canvas");
@@ -1399,13 +1403,30 @@ function refreshStageSources(photo, forceUncropped = false) {
 }
 
 const activeTasks = new Map();
+const ACTIVITY_PRIORITY = [
+  "bgWarm",
+  "render",
+  "decode",
+  "reanalyze",
+  "syncAll",
+  "resetAll",
+  "openProject",
+  "batchExport",
+];
 let lastIdleStatus = "Ready";
 
 function renderActivityIndicator() {
   if (!els.activityStatus || !els.renderTiming || !els.activitySpinner) return;
   if (activeTasks.size > 0) {
     let latestLabel = "Processing…";
-    for (const label of activeTasks.values()) latestLabel = label;
+    let bestRank = -1;
+    for (const [key, label] of activeTasks.entries()) {
+      const rank = ACTIVITY_PRIORITY.indexOf(key);
+      if (rank >= bestRank) {
+        bestRank = rank;
+        latestLabel = label;
+      }
+    }
     els.activityStatus.dataset.busy = "true";
     els.activitySpinner.hidden = false;
     els.renderTiming.textContent = latestLabel;
@@ -1430,6 +1451,78 @@ function clearActivityBusy(key, idleText = null) {
 function setActivityIdle(label) {
   lastIdleStatus = label;
   renderActivityIndicator();
+}
+
+function stopWarmStatusPoller() {
+  warmPollToken += 1;
+  clearTimeout(warmPollTimer);
+  warmPollTimer = null;
+  clearActivityBusy("bgWarm");
+}
+
+async function pollWarmStatus(myToken) {
+  if (myToken !== warmPollToken || !appConfig || !appConfig.raw_dir) return;
+  try {
+    const resp = await fetch("/api/warm-status");
+    if (!resp.ok || myToken !== warmPollToken) return;
+    const data = await resp.json();
+    if (myToken !== warmPollToken || !appConfig || data.folder !== appConfig.raw_dir) return;
+
+    const cachedSet = new Set(data.cached_names || []);
+    for (const photo of photos) {
+      if (cachedSet.has(photo.name)) {
+        photo.cached = true;
+      }
+    }
+
+    const cur = activePhoto();
+    if (cur && cur.cached && !cur.telemetry && !cur._infoPromise) {
+      void ensurePhotoInfo(cur);
+    }
+
+    if (data.active && data.total > 0) {
+      const done = Math.min(data.total, cachedSet.size);
+      setActivityBusy("bgWarm", `Decoding RAWs ${done}/${data.total}…`);
+      warmPollTimer = setTimeout(() => void pollWarmStatus(myToken), 450);
+    } else {
+      clearActivityBusy("bgWarm");
+    }
+  } catch {
+    if (myToken === warmPollToken) {
+      warmPollTimer = setTimeout(() => void pollWarmStatus(myToken), 900);
+    }
+  }
+}
+
+function startWarmStatusPoller() {
+  stopWarmStatusPoller();
+  if (!photos.length || !appConfig || !appConfig.raw_dir) return;
+  if (photos.every((p) => p.cached)) return;
+  const myToken = warmPollToken;
+  void pollWarmStatus(myToken);
+}
+
+function syncProjectToolbarState() {
+  const hasPhoto = photos.length > 0 && Boolean(activeName);
+  els.copyEditsBtn.disabled = !hasPhoto;
+  els.pasteEditsBtn.disabled = !hasPhoto || !copiedEdits;
+  els.syncAllBtn.disabled = !hasPhoto;
+  els.openExportBtn.disabled = !hasPhoto;
+  els.quickExportBtn.disabled = !hasPhoto;
+  els.resetPhotoBtn.disabled = !hasPhoto;
+  els.resetAllBtn.disabled = !hasPhoto;
+  els.reanalyzeBtn.disabled = !hasPhoto;
+  els.beforeHoldBtn.disabled = !hasPhoto;
+  els.cropToolBtn.disabled = !hasPhoto;
+  els.zoomFitBtn.disabled = !hasPhoto;
+  els.zoomOutBtn.disabled = !hasPhoto;
+  els.zoomInBtn.disabled = !hasPhoto;
+  els.zoom100Btn.disabled = !hasPhoto;
+  if (!hasPhoto) {
+    els.undoBtn.disabled = true;
+    els.redoBtn.disabled = true;
+    els.activeStockPill.textContent = "—";
+  }
 }
 
 function schedulePush(delayMs = 75) {
@@ -1598,11 +1691,16 @@ function applyExifStrip(p) {
 
 async function ensurePhotoInfo(p) {
   if (!p || p.telemetry || p._infoPromise) return p._infoPromise;
-  setActivityBusy("decode", `Decoding ${p.stem}…`);
+  const needsDecode = !p.cached;
+  if (needsDecode) {
+    activeDecodeName = p.name;
+    setActivityBusy("decode", `Decoding ${p.stem}…`);
+  }
   p._infoPromise = fetch(`/api/photos/${encodeURIComponent(p.name)}/info`)
     .then((resp) => (resp.ok ? resp.json() : null))
     .then((data) => {
       if (!data) return;
+      p.cached = true;
       p.telemetry = data.telemetry;
       p.recommended_nr = data.recommended_nr;
       if (p.name === activeName) {
@@ -1612,7 +1710,10 @@ async function ensurePhotoInfo(p) {
     .catch(() => {})
     .finally(() => {
       p._infoPromise = null;
-      clearActivityBusy("decode");
+      if (activeDecodeName === p.name) {
+        activeDecodeName = null;
+        clearActivityBusy("decode");
+      }
     });
   return p._infoPromise;
 }
@@ -1647,6 +1748,13 @@ function selectPhoto(name) {
   els.emptyStage.hidden = true;
   refreshStageSources(p, false);
   applyExifStrip(p);
+  if (p.cached || p.telemetry) {
+    activeDecodeName = null;
+    clearActivityBusy("decode");
+  } else if (p._infoPromise) {
+    activeDecodeName = p.name;
+    setActivityBusy("decode", `Decoding ${p.stem}…`);
+  }
   if (!p.telemetry) {
     void ensurePhotoInfo(p);
   }
@@ -1654,6 +1762,7 @@ function selectPhoto(name) {
 
   syncAllDevelopControls(p);
   els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
+  syncProjectToolbarState();
   syncUndoButtons();
   renderFilmstripCards();
 
@@ -1769,6 +1878,9 @@ function shortHomePath(fullPath) {
 }
 
 function clearEmptyWorkspace() {
+  stopWarmStatusPoller();
+  activeDecodeName = null;
+  clearActivityBusy("decode");
   activeName = null;
   els.stageOrigImg.removeAttribute("src");
   els.stageEditImg.removeAttribute("src");
@@ -1781,8 +1893,8 @@ function clearEmptyWorkspace() {
   els.metaEv.textContent = "—";
   els.metaClip.textContent = "—";
   setActivityIdle(appConfig && appConfig.raw_dir ? "Empty folder" : "No project");
-  els.clipShadowLed.classList.remove("lit");
-  els.clipHighLed.classList.remove("lit");
+  els.clipShadowLed.classList.remove("shadow-active");
+  els.clipHighLed.classList.remove("high-active");
   const hctx = els.histCanvas.getContext("2d");
   if (hctx) hctx.clearRect(0, 0, els.histCanvas.width, els.histCanvas.height);
 
@@ -1794,6 +1906,7 @@ function clearEmptyWorkspace() {
     els.emptyStageTitle.textContent = "Empty Project Folder";
     els.emptyStageSub.textContent = `No supported RAW or image files found inside "${appConfig.project_name || appConfig.raw_dir}".`;
   }
+  syncProjectToolbarState();
 }
 
 async function loadWorkspaceData() {
@@ -1814,6 +1927,7 @@ async function loadWorkspaceData() {
   if (photos.length > 0) {
     const keep = photos.find((x) => x.name === activeName);
     selectPhoto(keep ? keep.name : photos[0].name);
+    startWarmStatusPoller();
   } else {
     clearEmptyWorkspace();
   }
@@ -1837,7 +1951,8 @@ function resetPreviewPane(message = "Click any recent project on the left to ins
   els.projThumbGrid.innerHTML = "";
   els.projThumbEmpty.textContent = message;
   els.projThumbEmpty.hidden = false;
-  els.projPvNote.textContent = "Embedded camera previews · RAWs decode on open";
+  els.projPvNote.textContent = "Embedded previews · background RAW decode";
+  els.projRemoveSelectedBtn.disabled = true;
   els.projOpenSelectedBtn.disabled = true;
   els.projOpenSelectedBtn.textContent = "Open Project";
 }
@@ -1976,6 +2091,7 @@ async function selectProjectForPreview(folderPath) {
   previewAbort = controller;
 
   setProjError("");
+  els.projRemoveSelectedBtn.disabled = !recentProjects.some((r) => r.path === folderPath);
   els.projOpenSelectedBtn.disabled = true;
   els.projOpenSelectedBtn.textContent = "Loading preview…";
 
@@ -1994,14 +2110,16 @@ async function selectProjectForPreview(folderPath) {
     els.projPvTitle.textContent = data.name;
     els.projPvPath.textContent = data.path;
     els.projPvBadge.hidden = false;
+    const isRegistered = recentProjects.some((r) => r.path === folderPath || r.path === data.path);
+    els.projRemoveSelectedBtn.disabled = !isRegistered;
 
     if (!data.exists) {
       els.projPvBadge.className = "tag-pill crimson";
       els.projPvBadge.textContent = "Folder unavailable";
       els.projThumbGrid.innerHTML = "";
-      els.projThumbEmpty.textContent = `Folder not found on disk (${data.path}). Reconnect drive or remove it from Recent Projects.`;
+      els.projThumbEmpty.textContent = `Folder not found on disk (${data.path}). Reconnect drive or click Remove Project to unregister it.`;
       els.projThumbEmpty.hidden = false;
-      els.projPvNote.textContent = "Files missing or external drive disconnected";
+      els.projPvNote.textContent = "Files missing or drive disconnected · files untouched on disk";
       els.projOpenSelectedBtn.disabled = true;
       els.projOpenSelectedBtn.textContent = "Unavailable";
       return;
@@ -2067,9 +2185,9 @@ async function selectProjectForPreview(folderPath) {
       }
 
       if (data.remaining_count > 0) {
-        els.projPvNote.textContent = `Showing ${data.items.length} of ${data.total_count} photos (+${data.remaining_count} more)`;
+        els.projPvNote.textContent = `Showing ${data.items.length} of ${data.total_count} (+${data.remaining_count} more)`;
       } else {
-        els.projPvNote.textContent = `${data.total_count} photo${data.total_count === 1 ? "" : "s"} · embedded previews ready`;
+        els.projPvNote.textContent = `${data.total_count} photo${data.total_count === 1 ? "" : "s"} · previews ready`;
       }
     }
 
@@ -2122,23 +2240,46 @@ async function openProjectByPath(folderPath) {
 }
 
 async function removeRecentProject(folderPath) {
+  const targetPath = String(folderPath || "").trim();
+  if (!targetPath) return;
   try {
     const resp = await fetch("/api/projects/remove", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ folder_path: folderPath }),
+      body: JSON.stringify({ folder_path: targetPath }),
     });
     if (!resp.ok) return;
     const data = await resp.json();
     recentProjects = data.projects || [];
-    if (selectedPreviewPath === folderPath) {
+
+    if (data.cleared_active) {
+      stopWarmStatusPoller();
+      if (appConfig) {
+        appConfig.raw_dir = null;
+        appConfig.project_name = null;
+      }
+      photos = [];
+      undoStacks.clear();
+      els.folderLabel.textContent = "No project";
+      els.folderLabel.title = "No active project";
+      renderFilmstrip();
+      clearEmptyWorkspace();
+    }
+
+    if (selectedPreviewPath === targetPath || !recentProjects.some((p) => p.path === selectedPreviewPath)) {
       selectedPreviewPath = recentProjects[0] ? recentProjects[0].path : null;
     }
     renderProjectList();
     if (selectedPreviewPath) {
-      void selectProjectForPreview(selectedPreviewPath);
+      await selectProjectForPreview(selectedPreviewPath);
     } else {
-      resetPreviewPane();
+      resetPreviewPane("Project removed from BromideLab (photos & folder remain safely on disk).");
+    }
+    if (els.projectDialog.open) {
+      els.projPvNote.textContent = "Removed from BromideLab · photos & folder untouched on disk";
+    }
+    if (data.cleared_active) {
+      setActivityIdle("Project removed");
     }
   } catch {}
 }
@@ -2534,6 +2675,10 @@ function wireEvents() {
     ev.preventDefault();
     const fp = els.projPathInput.value.trim();
     if (fp) void openProjectByPath(fp);
+  });
+  els.projRemoveSelectedBtn.addEventListener("click", () => {
+    if (!selectedPreviewPath) return;
+    void removeRecentProject(selectedPreviewPath);
   });
   els.projOpenSelectedBtn.addEventListener("click", () => {
     if (!selectedPreviewPath) return;

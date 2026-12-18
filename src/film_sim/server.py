@@ -69,17 +69,29 @@ class WorkbenchService:
         *,
         export_dir: Path = Path("out/ui"),
         cache_dir: Path = Path(".cache/ui"),
+        auto_warm: bool = True,
     ) -> None:
         self.cache_root = cache_dir.expanduser().resolve()
         self.cache_root.mkdir(parents=True, exist_ok=True)
         self.cache_dir = self.cache_root
         self._legacy_sample_dir = (Path.cwd() / "sample-raws").resolve()
         self.projects_file = self.cache_root / "projects.json"
+        self._auto_warm = auto_warm
 
         self.raw_dir: Path | None = None
         self.export_dir = export_dir.expanduser().resolve()
 
         self._decode_sem = threading.Semaphore(2)
+        self._bg_lock = threading.Lock()
+        self._bg_cond = threading.Condition(self._bg_lock)
+        self._bg_gen = 0
+        self._bg_thread: threading.Thread | None = None
+        self._bg_active = False
+        self._bg_folder: str | None = None
+        self._bg_total = 0
+        self._bg_current: str | None = None
+        self._fg_decodes = 0
+
         self._photo_locks: dict[str, threading.RLock] = {}
         self._photo_locks_guard = threading.Lock()
         self._projects_lock = threading.Lock()
@@ -153,20 +165,36 @@ class WorkbenchService:
             )
             self._write_projects_locked(filtered)
 
-    def remove_project(self, folder_path: str) -> None:
+    @staticmethod
+    def _resolve_path_str(folder_path: str) -> str:
         raw_str = str(folder_path).strip()
         try:
-            resolved_str = str(Path(raw_str).expanduser().resolve())
+            return str(Path(raw_str).expanduser().resolve())
         except Exception:
-            resolved_str = raw_str
+            return raw_str
+
+    def remove_project(self, folder_path: str) -> bool:
+        """Deregister project from recent list without deleting any photos or folders on disk."""
+        raw_str = str(folder_path).strip()
+        resolved_str = self._resolve_path_str(raw_str)
         with self._projects_lock:
             items = self._load_projects_locked()
             kept = [
                 x
                 for x in items
-                if x.get("path") != raw_str and str(Path(x["path"]).expanduser()) != resolved_str
+                if x.get("path") != raw_str and self._resolve_path_str(x["path"]) != resolved_str
             ]
             self._write_projects_locked(kept)
+
+        if self.raw_dir is not None and self._resolve_path_str(str(self.raw_dir)) == resolved_str:
+            self.stop_background_warm()
+            self.raw_dir = None
+            self.cache_dir = self.cache_root
+            with self._lru_lock:
+                self._proxy_lru.clear()
+                self._oidn_lru.clear()
+            return True
+        return False
 
     def _read_custom_edit_stock(self, state_path: Path) -> tuple[bool, str, bool, float]:
         """Return (has_custom_edit, stock_id, modern_film, mtime) for an existing state.json."""
@@ -336,22 +364,26 @@ class WorkbenchService:
         return data
 
     def switch_folder(self, new_dir: Path) -> None:
-        """Switch active RAW/image folder cleanly with isolated proxy cache."""
+        """Switch active RAW/image folder cleanly with isolated proxy cache and background pre-decode."""
         resolved = new_dir.expanduser().resolve()
         if not resolved.exists() or not resolved.is_dir():
             raise HTTPException(status_code=400, detail=f"Not a valid folder: {new_dir}")
+        self.stop_background_warm()
         self.raw_dir = resolved
         self.cache_dir = self._project_cache_dir(resolved)
         self._record_project(resolved)
         with self._lru_lock:
             self._proxy_lru.clear()
             self._oidn_lru.clear()
+        if self._auto_warm:
+            self._start_background_warm(resolved, self.cache_dir)
 
-    def _lru_key(self, path: Path) -> str:
-        return f"{self.cache_dir}::{path.name}"
+    def _lru_key(self, path: Path, cache_dir: Path | None = None) -> str:
+        target_cache = cache_dir or self.cache_dir
+        return f"{target_cache}::{path.name}"
 
-    def _get_lock(self, path: Path) -> threading.RLock:
-        k = self._lru_key(path)
+    def _get_lock(self, path: Path, cache_dir: Path | None = None) -> threading.RLock:
+        k = self._lru_key(path, cache_dir)
         with self._photo_locks_guard:
             if k not in self._photo_locks:
                 self._photo_locks[k] = threading.RLock()
@@ -368,20 +400,26 @@ class WorkbenchService:
                 return p
         raise HTTPException(status_code=404, detail=f"Photo not found: {name}")
 
-    def _photo_cache_dir(self, path: Path) -> Path:
-        d = self.cache_dir / path.stem
+    def _photo_cache_dir(self, path: Path, cache_dir: Path | None = None) -> Path:
+        target_cache = cache_dir or self.cache_dir
+        d = target_cache / path.stem
         d.mkdir(parents=True, exist_ok=True)
         return d
+
+    def _is_photo_decoded(self, path: Path, cache_dir: Path | None = None) -> bool:
+        target_cache = cache_dir or self.cache_dir
+        cdir = target_cache / path.stem
+        return all(
+            (cdir / fname).exists()
+            for fname in (".cache_v3_dht", "proxy.npy", "telemetry.json", "original.jpg", "thumb.jpg")
+        )
 
     def get_photo_payload(self, path: Path, *, ensure_decoded: bool = False) -> dict:
         """Return photo telemetry & state; avoid heavy RAW decoding on list unless cached."""
         cdir = self.cache_dir / path.stem
-        is_cached = all(
-            (cdir / fname).exists()
-            for fname in (".cache_v3_dht", "proxy.npy", "telemetry.json", "original.jpg", "thumb.jpg")
-        )
+        is_cached = self._is_photo_decoded(path)
         if ensure_decoded or is_cached:
-            _, tel = self._ensure_cached(path)
+            _, tel = self._ensure_cached(path, foreground=ensure_decoded)
             state = self.load_state(path)
             acc_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=False)
             mod_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=True)
@@ -412,18 +450,24 @@ class WorkbenchService:
         }
 
     def _ensure_cached(
-        self, path: Path, *, force_reanalyze: bool = False
+        self,
+        path: Path,
+        *,
+        force_reanalyze: bool = False,
+        cache_dir: Path | None = None,
+        foreground: bool = True,
     ) -> tuple[np.ndarray, SceneTelemetry]:
         """Decode RAW into cached 1024px linear proxy, original preview, thumb, and telemetry."""
-        cdir = self._photo_cache_dir(path)
+        target_cache = cache_dir or self.cache_dir
+        cdir = self._photo_cache_dir(path, target_cache)
         proxy_path = cdir / "proxy.npy"
         tel_path = cdir / "telemetry.json"
         orig_path = cdir / "original.jpg"
         thumb_path = cdir / "thumb.jpg"
         v3_marker = cdir / ".cache_v3_dht"
-        lkey = self._lru_key(path)
+        lkey = self._lru_key(path, target_cache)
 
-        with self._get_lock(path):
+        with self._get_lock(path, target_cache):
             if (
                 not force_reanalyze
                 and v3_marker.exists()
@@ -438,58 +482,72 @@ class WorkbenchService:
                         proxy = self._proxy_lru[lkey]
                     else:
                         proxy = np.load(proxy_path)
-                        self._proxy_lru[lkey] = proxy
-                        if len(self._proxy_lru) > 8:
-                            self._proxy_lru.popitem(last=False)
+                        if target_cache == self.cache_dir:
+                            self._proxy_lru[lkey] = proxy
+                            if len(self._proxy_lru) > 8:
+                                self._proxy_lru.popitem(last=False)
                 tel = SceneTelemetry.model_validate_json(tel_path.read_text(encoding="utf-8"))
                 return proxy, tel
 
-            with self._decode_sem:
-                frame = load_linear_frame(path)
-                tel = extract_telemetry(frame)
-                proxy = downsample_proxy(frame.linear_rec2020, max_edge=1024)
-                neutral_u8 = linear_rec2020_to_srgb_uint8(proxy)
+            if foreground:
+                with self._bg_lock:
+                    self._fg_decodes += 1
+            try:
+                with self._decode_sem:
+                    frame = load_linear_frame(path)
+                    tel = extract_telemetry(frame)
+                    proxy = downsample_proxy(frame.linear_rec2020, max_edge=1024)
+                    neutral_u8 = linear_rec2020_to_srgb_uint8(proxy)
 
-                np.save(proxy_path, proxy)
-                tel_path.write_text(tel.model_dump_json(indent=2), encoding="utf-8")
+                    np.save(proxy_path, proxy)
+                    tel_path.write_text(tel.model_dump_json(indent=2), encoding="utf-8")
 
-                orig_im = Image.fromarray(neutral_u8)
-                orig_im.save(orig_path, format="JPEG", quality=92)
-                thumb_im = orig_im.copy()
-                thumb_im.thumbnail((280, 280), Image.Resampling.LANCZOS)
-                thumb_im.save(thumb_path, format="JPEG", quality=82)
+                    orig_im = Image.fromarray(neutral_u8)
+                    orig_im.save(orig_path, format="JPEG", quality=92)
+                    thumb_im = orig_im.copy()
+                    thumb_im.thumbnail((280, 280), Image.Resampling.LANCZOS)
+                    thumb_im.save(thumb_path, format="JPEG", quality=82)
 
-                # Clear stale artifacts whenever RAW decode cache upgrades or re-decodes
-                for stale in (cdir / "proxy_oidn.npy", cdir / "edited.jpg", cdir / "thumb_edited.jpg"):
-                    if stale.exists():
-                        stale.unlink()
+                    # Clear stale artifacts whenever RAW decode cache upgrades or re-decodes
+                    for stale in (cdir / "proxy_oidn.npy", cdir / "edited.jpg", cdir / "thumb_edited.jpg"):
+                        if stale.exists():
+                            stale.unlink()
+                    with self._lru_lock:
+                        self._oidn_lru.pop(lkey, None)
+
+                    if not v3_marker.exists():
+                        state_path = cdir / "state.json"
+                        if state_path.exists():
+                            st = self.load_state(path, target_cache)
+                            spec = get_stock_spec(st.edits.stock_id)
+                            st.edits.halation = spec.default_halation
+                            st.edits.halation_threshold = spec.default_halation_thresh
+                            st.edits.halation_spread = spec.default_halation_spread
+                            self.save_state(path, st, target_cache)
+                        v3_marker.write_text("3", encoding="utf-8")
+            finally:
+                if foreground:
+                    with self._bg_lock:
+                        self._fg_decodes = max(0, self._fg_decodes - 1)
+                        self._bg_cond.notify_all()
+
+            if target_cache == self.cache_dir:
                 with self._lru_lock:
-                    self._oidn_lru.pop(lkey, None)
-
-                if not v3_marker.exists():
-                    state_path = cdir / "state.json"
-                    if state_path.exists():
-                        st = self.load_state(path)
-                        spec = get_stock_spec(st.edits.stock_id)
-                        st.edits.halation = spec.default_halation
-                        st.edits.halation_threshold = spec.default_halation_thresh
-                        st.edits.halation_spread = spec.default_halation_spread
-                        self.save_state(path, st)
-                    v3_marker.write_text("3", encoding="utf-8")
-
-            with self._lru_lock:
-                self._proxy_lru[lkey] = proxy
-                self._proxy_lru.move_to_end(lkey)
-                if len(self._proxy_lru) > 8:
-                    self._proxy_lru.popitem(last=False)
+                    self._proxy_lru[lkey] = proxy
+                    self._proxy_lru.move_to_end(lkey)
+                    if len(self._proxy_lru) > 8:
+                        self._proxy_lru.popitem(last=False)
             return proxy, tel
 
-    def _ensure_oidn_proxy(self, path: Path, proxy: np.ndarray) -> np.ndarray:
+    def _ensure_oidn_proxy(
+        self, path: Path, proxy: np.ndarray, *, cache_dir: Path | None = None
+    ) -> np.ndarray:
         """Lazily compute and cache the 2x2 subgrid Metal OIDN base proxy once per RAW."""
-        cdir = self._photo_cache_dir(path)
+        target_cache = cache_dir or self.cache_dir
+        cdir = self._photo_cache_dir(path, target_cache)
         oidn_path = cdir / "proxy_oidn.npy"
-        lkey = self._lru_key(path)
-        with self._get_lock(path):
+        lkey = self._lru_key(path, target_cache)
+        with self._get_lock(path, target_cache):
             with self._lru_lock:
                 if lkey in self._oidn_lru:
                     self._oidn_lru.move_to_end(lkey)
@@ -499,16 +557,18 @@ class WorkbenchService:
             else:
                 oidn_proxy = run_oidn_subgrid(proxy, is_proxy=True)
                 np.save(oidn_path, oidn_proxy)
-            with self._lru_lock:
-                self._oidn_lru[lkey] = oidn_proxy
-                self._oidn_lru.move_to_end(lkey)
-                if len(self._oidn_lru) > 8:
-                    self._oidn_lru.popitem(last=False)
+            if target_cache == self.cache_dir:
+                with self._lru_lock:
+                    self._oidn_lru[lkey] = oidn_proxy
+                    self._oidn_lru.move_to_end(lkey)
+                    if len(self._oidn_lru) > 8:
+                        self._oidn_lru.popitem(last=False)
             return oidn_proxy
 
-    def load_state(self, path: Path) -> PhotoState:
+    def load_state(self, path: Path, cache_dir: Path | None = None) -> PhotoState:
         """Load PhotoState cleanly, resetting legacy grain/AI schemas to clean defaults."""
-        cdir = self._photo_cache_dir(path)
+        target_cache = cache_dir or self.cache_dir
+        cdir = self._photo_cache_dir(path, target_cache)
         state_path = cdir / "state.json"
         if state_path.exists():
             try:
@@ -535,18 +595,26 @@ class WorkbenchService:
         state_path.write_text(st.model_dump_json(indent=2), encoding="utf-8")
         return st
 
-    def save_state(self, path: Path, state: PhotoState) -> None:
-        cdir = self._photo_cache_dir(path)
+    def save_state(self, path: Path, state: PhotoState, cache_dir: Path | None = None) -> None:
+        cdir = self._photo_cache_dir(path, cache_dir)
         (cdir / "state.json").write_text(state.model_dump_json(indent=2), encoding="utf-8")
 
     def render_edited_proxy(
-        self, path: Path, state: PhotoState, *, persist: bool = True, apply_crop: bool = True
+        self,
+        path: Path,
+        state: PhotoState,
+        *,
+        persist: bool = True,
+        apply_crop: bool = True,
+        cache_dir: Path | None = None,
+        foreground: bool = True,
     ) -> bytes:
-        with self._get_lock(path):
-            proxy, _ = self._ensure_cached(path)
+        target_cache = cache_dir or self.cache_dir
+        with self._get_lock(path, target_cache):
+            proxy, _ = self._ensure_cached(path, cache_dir=target_cache, foreground=foreground)
             oidn_proxy = None
             if state.edits.chroma_nr > 1e-3 or state.edits.luma_nr > 1e-3:
-                oidn_proxy = self._ensure_oidn_proxy(path, proxy)
+                oidn_proxy = self._ensure_oidn_proxy(path, proxy, cache_dir=target_cache)
             t0 = time.perf_counter()
             edited_u8 = render_photo(
                 proxy,
@@ -563,12 +631,12 @@ class WorkbenchService:
             jpg_bytes = buf.getvalue()
 
             if persist and apply_crop:
-                cdir = self._photo_cache_dir(path)
+                cdir = self._photo_cache_dir(path, target_cache)
                 (cdir / "edited.jpg").write_bytes(jpg_bytes)
                 thumb_im = edited_im.copy()
                 thumb_im.thumbnail((240, 240), Image.Resampling.LANCZOS)
                 thumb_im.save(cdir / "thumb_edited.jpg", format="JPEG", quality=80)
-                self.save_state(path, state)
+                self.save_state(path, state, target_cache)
             return jpg_bytes
 
     def get_edited_bytes(self, path: Path, *, uncropped: bool = False) -> bytes:
@@ -593,7 +661,96 @@ class WorkbenchService:
             self.reset_photo(p)
         return len(files)
 
+    def stop_background_warm(self) -> None:
+        with self._bg_lock:
+            self._bg_gen += 1
+            self._bg_active = False
+            self._bg_folder = None
+            self._bg_total = 0
+            self._bg_current = None
+            self._bg_cond.notify_all()
+
+    def _start_background_warm(self, resolved_dir: Path, target_cache: Path) -> None:
+        files = list_supported_images(resolved_dir)
+        all_ready = all(
+            self._is_photo_decoded(p, target_cache) and (target_cache / p.stem / "edited.jpg").exists()
+            for p in files
+        )
+        with self._bg_lock:
+            self._bg_gen += 1
+            gen = self._bg_gen
+            self._bg_folder = str(resolved_dir)
+            self._bg_total = len(files)
+            self._bg_current = None
+            self._bg_active = bool(files) and not all_ready
+            self._bg_cond.notify_all()
+            if not self._bg_active:
+                return
+            t = threading.Thread(
+                target=self._background_warm_worker,
+                args=(gen, resolved_dir, target_cache, files),
+                name=f"bromide-bg-warm-{gen}",
+                daemon=True,
+            )
+            self._bg_thread = t
+        t.start()
+
+    def _background_warm_worker(
+        self, gen: int, folder: Path, cache_dir: Path, files: list[Path]
+    ) -> None:
+        try:
+            for path in files:
+                with self._bg_lock:
+                    while self._fg_decodes > 0 and self._bg_gen == gen:
+                        self._bg_cond.wait(timeout=0.25)
+                    if self._bg_gen != gen:
+                        return
+                    self._bg_current = path.name
+
+                try:
+                    if not self._is_photo_decoded(path, cache_dir):
+                        self._ensure_cached(path, cache_dir=cache_dir, foreground=False)
+
+                    with self._bg_lock:
+                        while self._fg_decodes > 0 and self._bg_gen == gen:
+                            self._bg_cond.wait(timeout=0.25)
+                        if self._bg_gen != gen:
+                            return
+
+                    edited_path = self._photo_cache_dir(path, cache_dir) / "edited.jpg"
+                    if not edited_path.exists():
+                        state = self.load_state(path, cache_dir)
+                        self.render_edited_proxy(path, state, cache_dir=cache_dir, foreground=False)
+                except Exception:
+                    # Keep background warm moving across remaining files if one RAW fails
+                    pass
+        finally:
+            with self._bg_lock:
+                if self._bg_gen == gen:
+                    self._bg_active = False
+                    self._bg_current = None
+
+    def get_warm_status(self) -> dict:
+        with self._bg_lock:
+            gen = self._bg_gen
+            active = self._bg_active
+            folder = self._bg_folder
+            total = self._bg_total
+            current = self._bg_current
+        files = self.list_raw_files()
+        decoded_names = [p.name for p in files if self._is_photo_decoded(p)]
+        return {
+            "active": active,
+            "folder": folder,
+            "total": len(files) if folder and self.raw_dir and folder == str(self.raw_dir) else total,
+            "done": len(decoded_names),
+            "current": current,
+            "cached_names": decoded_names,
+            "gen": gen,
+        }
+
     def warm_all(self) -> None:
+        self.stop_background_warm()
         for path in self.list_raw_files():
             self._ensure_cached(path)
             state = self.load_state(path)
@@ -694,8 +851,20 @@ def create_app(
 
     @app.post("/api/projects/remove")
     def remove_recent_project(req: OpenFolderRequest) -> dict:
-        svc.remove_project(req.folder_path)
-        return {"removed": True, "projects": svc.list_projects()}
+        cleared_active = svc.remove_project(req.folder_path)
+        return {
+            "removed": True,
+            "cleared_active": cleared_active,
+            "projects": svc.list_projects(),
+        }
+
+    @app.get("/api/warm-status")
+    def get_warm_status() -> Response:
+        return Response(
+            content=json.dumps(svc.get_warm_status()),
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/api/photos")
     def list_photos() -> list[dict]:
