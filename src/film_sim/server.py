@@ -56,6 +56,15 @@ class ExportRequest(BaseModel):
     out_dir: str | None = None
 
 
+class ExportMarkRequest(BaseModel):
+    marked_for_export: bool
+
+
+class BatchExportMarkRequest(BaseModel):
+    marked_for_export: bool
+    target_names: list[str] = Field(default_factory=list)
+
+
 class OpenFolderRequest(BaseModel):
     folder_path: str
 
@@ -649,16 +658,20 @@ class WorkbenchService:
         state = self.load_state(path)
         return self.render_edited_proxy(path, state)
 
-    def reset_photo(self, path: Path) -> PhotoState:
+    def reset_photo(self, path: Path, *, preserve_mark: bool = True) -> PhotoState:
         with self._get_lock(path):
-            state = PhotoState(edits=EditParams())
+            prev = self.load_state(path) if preserve_mark else None
+            state = PhotoState(
+                edits=EditParams(),
+                marked_for_export=bool(prev.marked_for_export) if prev else False,
+            )
             self.render_edited_proxy(path, state)
             return state
 
     def reset_all(self) -> int:
         files = self.list_raw_files()
         for p in files:
-            self.reset_photo(p)
+            self.reset_photo(p, preserve_mark=False)
         return len(files)
 
     def stop_background_warm(self) -> None:
@@ -984,9 +997,31 @@ def create_app(
             state = PhotoState(
                 edits=clean_edits,
                 exported_file=prev.exported_file,
+                marked_for_export=prev.marked_for_export,
             )
             svc.render_edited_proxy(p, state)
         return {"state": state.model_dump()}
+
+    @app.post("/api/photos/{name}/export-mark")
+    def set_photo_export_mark(name: str, req: ExportMarkRequest) -> dict:
+        p = svc.resolve_photo(name)
+        with svc._get_lock(p):
+            state = svc.load_state(p)
+            state.marked_for_export = bool(req.marked_for_export)
+            svc.save_state(p, state)
+        return {"state": state.model_dump()}
+
+    @app.post("/api/batch/export-mark")
+    def batch_set_export_marks(req: BatchExportMarkRequest) -> dict:
+        targets = [svc.resolve_photo(n) for n in req.target_names] if req.target_names else svc.list_raw_files()
+        updated = []
+        for p in targets:
+            with svc._get_lock(p):
+                state = svc.load_state(p)
+                state.marked_for_export = bool(req.marked_for_export)
+                svc.save_state(p, state)
+                updated.append({"name": p.name, "state": state.model_dump()})
+        return {"count": len(updated), "updated": updated}
 
     @app.post("/api/batch/apply")
     def batch_apply_edits(req: BatchApplyRequest) -> dict:
@@ -1012,6 +1047,7 @@ def create_app(
                 state = PhotoState(
                     edits=per_photo,
                     exported_file=prev.exported_file,
+                    marked_for_export=prev.marked_for_export,
                 )
                 svc.render_edited_proxy(p, state)
                 updated.append({"name": p.name, "state": state.model_dump()})

@@ -148,6 +148,10 @@
         </div>
 
         <div class="bar-group">
+          <button type="button" class="btn btn-xs mark-export-btn" id="markExportBtn" aria-pressed="false" title="Mark or unmark current photo for export (M)">
+            <span class="mark-check-box" aria-hidden="true">✓</span>
+            <span id="markExportLabel">Mark for Export</span>
+          </button>
           <button type="button" class="btn btn-xs" id="toggleStripBtn" aria-pressed="true" title="Toggle Filmstrip (F)">Filmstrip</button>
           <button type="button" class="btn btn-xs btn-export" id="quickExportBtn">Quick Export</button>
         </div>
@@ -347,6 +351,7 @@
       <label class="dlg-field">
         <span>Scope</span>
         <select id="expScope">
+          <option value="marked" selected>Marked for Export (0)</option>
           <option value="selected">Selected Photo Only</option>
           <option value="all">All Photos in Folder</option>
         </select>
@@ -378,6 +383,13 @@
         <input type="text" id="expOutDir" class="text-input" placeholder="out/ui" />
       </label>
     </div>
+    <div class="exp-mark-summary">
+      <span class="mono-status" id="expMarkedSummary">0 photos marked for export</span>
+      <div class="exp-mark-tools">
+        <button type="button" class="btn btn-xs" id="expMarkAllBtn">Mark All</button>
+        <button type="button" class="btn btn-xs" id="expClearMarksBtn">Clear Marks</button>
+      </div>
+    </div>
     <div class="exp-progress-wrap" id="expProgressWrap" hidden>
       <progress class="batch-progress" id="expProgress" max="1" value="0"></progress>
       <span class="mono-status" id="expStatusText"></span>
@@ -398,6 +410,7 @@
       <span>Pinch / + −</span><span>Zoom Toward Cursor / Center</span>
       <span>Drag / 2-Finger</span><span>Pan Zoomed Frame</span>
       <span>← / →</span><span>Previous / Next Photo</span>
+      <span>M</span><span>Toggle Mark for Export</span>
       <span>\ (Hold)</span><span>Before Original RAW</span>
       <span>C</span><span>Toggle Crop &amp; Straighten</span>
       <span>F</span><span>Toggle Bottom Filmstrip</span>

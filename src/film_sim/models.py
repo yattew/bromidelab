@@ -1251,3 +1251,4 @@ class PhotoState(BaseModel):
     edits: EditParams = Field(default_factory=EditParams)
     last_render_ms: float | None = None
     exported_file: str | None = None
+    marked_for_export: bool = False

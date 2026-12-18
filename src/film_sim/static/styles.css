@@ -1372,7 +1372,110 @@ input[type="range"].film-slider::-moz-range-thumb {
   flex-direction: column;
   gap: 3px;
   text-align: left;
+  user-select: none;
   transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.strip-card.marked {
+  border-color: rgba(138, 184, 122, 0.52);
+}
+.strip-card.active.marked {
+  border-color: var(--amber);
+}
+.strip-mark-btn {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  z-index: 2;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(14, 13, 12, 0.74);
+  color: rgba(236, 230, 220, 0.65);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.72;
+  transition: opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .strip-mark-btn {
+    transition: opacity 0.16s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, transform 0.2s var(--ease-spring);
+  }
+  .strip-mark-btn:active {
+    transform: scale(0.9);
+  }
+}
+.strip-card:hover .strip-mark-btn,
+.strip-card:focus-within .strip-mark-btn,
+.strip-card.active .strip-mark-btn,
+.strip-mark-btn[aria-pressed="true"] {
+  opacity: 1;
+}
+.strip-mark-btn:hover {
+  border-color: rgba(138, 184, 122, 0.78);
+  color: var(--text);
+  background: rgba(18, 22, 17, 0.88);
+}
+.strip-mark-btn[aria-pressed="true"] {
+  background: var(--sage);
+  border-color: #a6d196;
+  color: #10160f;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
+}
+.strip-mark-btn:focus-visible {
+  outline: 2px solid var(--sage);
+  outline-offset: 1px;
+}
+
+.mark-export-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.mark-check-box {
+  inline-size: 13px;
+  block-size: 13px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: transparent;
+  display: inline-grid;
+  place-items: center;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.mark-export-btn[aria-pressed="true"] {
+  border-color: rgba(138, 184, 122, 0.55);
+  background: var(--sage-dim);
+  color: var(--sage);
+}
+.mark-export-btn[aria-pressed="true"] .mark-check-box {
+  border-color: var(--sage);
+  background: var(--sage);
+  color: #10160f;
+}
+
+.exp-mark-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+}
+.exp-mark-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .strip-card {

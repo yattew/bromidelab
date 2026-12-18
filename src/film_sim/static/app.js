@@ -126,6 +126,8 @@ const els = {
   prevPhotoBtn: $("prevPhotoBtn"),
   photoIndexLabel: $("photoIndexLabel"),
   nextPhotoBtn: $("nextPhotoBtn"),
+  markExportBtn: $("markExportBtn"),
+  markExportLabel: $("markExportLabel"),
   quickExportBtn: $("quickExportBtn"),
   histCanvas: $("histCanvas"),
   clipShadowLed: $("clipShadowLed"),
@@ -159,6 +161,9 @@ const els = {
   expQualityVal: $("expQualityVal"),
   expMaxEdge: $("expMaxEdge"),
   expOutDir: $("expOutDir"),
+  expMarkedSummary: $("expMarkedSummary"),
+  expMarkAllBtn: $("expMarkAllBtn"),
+  expClearMarksBtn: $("expClearMarksBtn"),
   expProgressWrap: $("expProgressWrap"),
   expProgress: $("expProgress"),
   expStatusText: $("expStatusText"),
@@ -1508,6 +1513,7 @@ function syncProjectToolbarState() {
   els.pasteEditsBtn.disabled = !hasPhoto || !copiedEdits;
   els.syncAllBtn.disabled = !hasPhoto;
   els.openExportBtn.disabled = !hasPhoto;
+  els.markExportBtn.disabled = !hasPhoto;
   els.quickExportBtn.disabled = !hasPhoto;
   els.resetPhotoBtn.disabled = !hasPhoto;
   els.resetAllBtn.disabled = !hasPhoto;
@@ -1522,6 +1528,7 @@ function syncProjectToolbarState() {
     els.undoBtn.disabled = true;
     els.redoBtn.disabled = true;
     els.activeStockPill.textContent = "—";
+    syncExportMarksUI();
   }
 }
 
@@ -1572,8 +1579,10 @@ async function pushStateToServer(targetPhoto = null) {
     }
     const data = await resp.json();
     const sameActive = photo.name === activeName;
+    const optimisticMarked = photo._markInFlight ? Boolean(photo.state && photo.state.marked_for_export) : Boolean(data.state.marked_for_export);
     if (!sameActive || editGen === sentGen) {
       photo.state = data.state;
+      photo.state.marked_for_export = optimisticMarked;
     } else {
       photo.state.last_render_ms = data.state.last_render_ms;
       pendingPushNames.add(photo.name);
@@ -1608,25 +1617,157 @@ async function pushStateToServer(targetPhoto = null) {
   }
 }
 
+// ---- Export Mark Selection ----
+function getMarkedPhotos() {
+  return photos.filter((x) => x.state && x.state.marked_for_export);
+}
+
+function syncExportMarksUI() {
+  const total = photos.length;
+  const markedCount = getMarkedPhotos().length;
+  const cur = activePhoto();
+  const curMarked = Boolean(cur && cur.state && cur.state.marked_for_export);
+
+  if (els.markExportBtn && els.markExportLabel) {
+    els.markExportBtn.disabled = !cur;
+    els.markExportBtn.setAttribute("aria-pressed", curMarked ? "true" : "false");
+    els.markExportLabel.textContent = curMarked ? "Marked for Export" : "Mark for Export";
+  }
+  if (els.openExportBtn) {
+    els.openExportBtn.textContent = markedCount > 0 ? `Export (${markedCount})…` : "Export…";
+  }
+  if (els.expScope) {
+    const markedOpt = els.expScope.querySelector('option[value="marked"]');
+    if (markedOpt) markedOpt.textContent = `Marked for Export (${markedCount})`;
+  }
+  if (els.expMarkedSummary) {
+    els.expMarkedSummary.textContent = markedCount === 0
+      ? "0 photos marked · check filmstrip thumbnails or press M"
+      : `${markedCount} of ${total} photo${total === 1 ? "" : "s"} marked for export`;
+  }
+  if (els.expMarkAllBtn) els.expMarkAllBtn.disabled = total === 0 || markedCount === total;
+  if (els.expClearMarksBtn) els.expClearMarksBtn.disabled = markedCount === 0;
+}
+
+async function toggleExportMark(photo, nextState = null) {
+  if (!photo || !photo.state) return;
+  const prev = Boolean(photo.state.marked_for_export);
+  const target = nextState === null ? !prev : Boolean(nextState);
+  if (target === prev) return;
+
+  const gen = (photo._markGen || 0) + 1;
+  photo._markGen = gen;
+  photo._markInFlight = (photo._markInFlight || 0) + 1;
+  photo.state.marked_for_export = target;
+  renderFilmstripCards();
+
+  try {
+    const resp = await fetch(`/api/photos/${encodeURIComponent(photo.name)}/export-mark`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ marked_for_export: target }),
+    });
+    if (!resp.ok) throw new Error("Failed to save export mark");
+    const data = await resp.json();
+    if (photo._markGen === gen && data && data.state) {
+      photo.state.marked_for_export = Boolean(data.state.marked_for_export);
+      renderFilmstripCards();
+    }
+  } catch {
+    if (photo._markGen === gen) {
+      photo.state.marked_for_export = prev;
+      renderFilmstripCards();
+    }
+  } finally {
+    photo._markInFlight = Math.max(0, (photo._markInFlight || 1) - 1);
+  }
+}
+
+async function batchSetExportMarks(marked) {
+  if (!photos.length) return;
+  const target = Boolean(marked);
+  const prevByName = new Map(photos.map((p) => [p.name, Boolean(p.state && p.state.marked_for_export)]));
+  for (const p of photos) {
+    p._markGen = (p._markGen || 0) + 1;
+    if (p.state) p.state.marked_for_export = target;
+  }
+  renderFilmstripCards();
+
+  try {
+    const resp = await fetch("/api/batch/export-mark", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ marked_for_export: target, target_names: photos.map((p) => p.name) }),
+    });
+    if (!resp.ok) throw new Error("Failed to update export marks");
+    const data = await resp.json();
+    for (const item of data.updated || []) {
+      const p = photos.find((x) => x.name === item.name);
+      if (p && p.state) p.state.marked_for_export = Boolean(item.state.marked_for_export);
+    }
+    renderFilmstripCards();
+  } catch {
+    for (const p of photos) {
+      if (p.state && prevByName.has(p.name)) p.state.marked_for_export = prevByName.get(p.name);
+    }
+    renderFilmstripCards();
+  }
+}
+
 // ---- Photo Selection & Metadata Display ----
 function renderFilmstrip() {
   els.filmstrip.innerHTML = "";
+  const bust = Date.now();
   for (const p of photos) {
-    const card = document.createElement("button");
-    card.type = "button";
+    const card = document.createElement("div");
     card.className = "strip-card";
     card.dataset.name = p.name;
+    card.tabIndex = 0;
     card.setAttribute("role", "option");
-    card.innerHTML = `
-      <div class="strip-thumb">
-        <img src="/api/photos/${encodeURIComponent(p.name)}/thumb?t=${Date.now()}" alt="${p.stem}" loading="lazy" />
-      </div>
-      <div class="strip-meta">
-        <span class="strip-name">${p.stem}</span>
-        <span class="strip-badges"></span>
-      </div>
-    `;
+
+    const thumb = document.createElement("div");
+    thumb.className = "strip-thumb";
+    const img = document.createElement("img");
+    img.src = `/api/photos/${encodeURIComponent(p.name)}/thumb?t=${bust}`;
+    img.alt = p.stem;
+    img.loading = "lazy";
+    thumb.appendChild(img);
+
+    const markBtn = document.createElement("button");
+    markBtn.type = "button";
+    markBtn.className = "strip-mark-btn";
+    markBtn.textContent = "✓";
+    markBtn.title = "Mark for export (M)";
+    markBtn.setAttribute("aria-label", `Mark ${p.stem} for export`);
+    markBtn.setAttribute("aria-pressed", "false");
+    markBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      void toggleExportMark(p);
+    });
+    markBtn.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.stopPropagation();
+      }
+    });
+    thumb.appendChild(markBtn);
+
+    const meta = document.createElement("div");
+    meta.className = "strip-meta";
+    const nameEl = document.createElement("span");
+    nameEl.className = "strip-name";
+    nameEl.textContent = p.stem;
+    const badgesEl = document.createElement("span");
+    badgesEl.className = "strip-badges";
+    meta.append(nameEl, badgesEl);
+
+    card.append(thumb, meta);
     card.addEventListener("click", () => selectPhoto(p.name));
+    card.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        selectPhoto(p.name);
+      }
+    });
     els.filmstrip.appendChild(card);
   }
   renderFilmstripCards();
@@ -1643,12 +1784,21 @@ function renderFilmstripCards() {
     const p = photos.find((x) => x.name === name);
     if (!p) continue;
     const isAct = name === activeName;
+    const isMarked = Boolean(p.state && p.state.marked_for_export);
     card.classList.toggle("active", isAct);
+    card.classList.toggle("marked", isMarked);
     card.setAttribute("aria-selected", isAct ? "true" : "false");
+
+    const markBtn = card.querySelector(".strip-mark-btn");
+    if (markBtn) {
+      markBtn.setAttribute("aria-pressed", isMarked ? "true" : "false");
+      markBtn.title = isMarked ? "Marked for export (click or M to unmark)" : "Mark for export (M)";
+    }
 
     const badges = card.querySelector(".strip-badges");
     badges.innerHTML = p.state.exported_file ? `<span class="sb-exp">JPG</span>` : "";
   }
+  syncExportMarksUI();
 }
 
 function applyExifStrip(p) {
@@ -2447,7 +2597,13 @@ function wireEvents() {
         const res = await resp.json();
         for (const u of res.updated) {
           const item = photos.find((x) => x.name === u.name);
-          if (item) item.state = u.state;
+          if (item) {
+            const optimisticMarked = item._markInFlight
+              ? Boolean(item.state && item.state.marked_for_export)
+              : Boolean(u.state.marked_for_export);
+            item.state = u.state;
+            item.state.marked_for_export = optimisticMarked;
+          }
         }
         renderFilmstrip();
         clearActivityBusy("syncAll", `Synced ${res.count} photos`);
@@ -2582,7 +2738,18 @@ function wireEvents() {
     }
   });
 
-  // Quick Export & Export Dialog
+  // Mark for Export, Quick Export & Export Dialog
+  els.markExportBtn.addEventListener("click", () => {
+    const p = activePhoto();
+    if (p) void toggleExportMark(p);
+  });
+  els.expMarkAllBtn.addEventListener("click", () => {
+    void batchSetExportMarks(true);
+  });
+  els.expClearMarksBtn.addEventListener("click", () => {
+    void batchSetExportMarks(false);
+  });
+
   els.quickExportBtn.addEventListener("click", async () => {
     const p = activePhoto();
     if (!p) return;
@@ -2617,12 +2784,22 @@ function wireEvents() {
   els.openExportBtn.addEventListener("click", () => {
     els.expProgressWrap.hidden = true;
     els.expStatusText.textContent = "";
+    els.expScope.value = "marked";
+    syncExportMarksUI();
     els.exportDialog.showModal();
   });
   els.runExportBtn.addEventListener("click", async () => {
     const scope = els.expScope.value;
     let list = [];
-    if (scope === "selected") {
+    if (scope === "marked") {
+      list = getMarkedPhotos();
+      if (list.length === 0) {
+        els.expProgressWrap.hidden = false;
+        els.expProgress.value = 0;
+        els.expStatusText.textContent = "No photos marked for export. Check filmstrip cards or press M.";
+        return;
+      }
+    } else if (scope === "selected") {
       const cur = activePhoto();
       if (cur) list = [cur];
     } else {
@@ -2634,6 +2811,10 @@ function wireEvents() {
       return;
     }
     const maxEdgeVal = els.expMaxEdge.value ? parseInt(els.expMaxEdge.value, 10) : null;
+    const active = activePhoto();
+    if (active && list.includes(active) && ((pushTimer !== null && pushTimerPhotoName === active.name) || pendingPushNames.has(active.name))) {
+      await pushStateToServer(active);
+    }
     await runExportBatch(list, {
       format: els.expFormat.value,
       quality: parseInt(els.expQuality.value, 10) || 96,
@@ -2799,10 +2980,12 @@ function wireEvents() {
     } else if (ev.key === "?") {
       ev.preventDefault();
       els.shortcutsDialog.showModal();
-    } else if (ev.key.toLowerCase() === "f") {
+    } else if (ev.key.toLowerCase() === "f" && !meta && !ev.altKey) {
       els.toggleStripBtn.click();
-    } else if (ev.key.toLowerCase() === "c") {
+    } else if (ev.key.toLowerCase() === "c" && !meta && !ev.altKey) {
       els.cropToolBtn.click();
+    } else if (ev.key.toLowerCase() === "m" && !meta && !ev.altKey) {
+      if (!els.markExportBtn.disabled) els.markExportBtn.click();
     } else if (ev.key === "Enter" && cropMode) {
       exitCropMode(true);
     } else if (ev.key === "Escape" && cropMode) {
