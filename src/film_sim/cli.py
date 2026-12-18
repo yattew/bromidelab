@@ -1,4 +1,4 @@
-"""CLI entrypoint for the film-sim Lightroom-style RAW editor and batch renderer."""
+"""CLI entrypoint for BromideLab darkroom RAW editor and batch renderer."""
 
 from pathlib import Path
 import typer
@@ -10,15 +10,15 @@ from film_sim.raw_io import RAW_EXTENSIONS
 from film_sim.server import create_app
 
 app = typer.Typer(
-    name="film-sim",
-    help="Darkroom RAW photo editor with calibrated film simulations at its core.",
+    name="bromidelab",
+    help="BromideLab · Photochemical darkroom RAW photo editor with calibrated film simulations at its core.",
     no_args_is_help=True,
 )
 
 
 @app.callback()
 def main() -> None:
-    """Darkroom RAW photo editor with calibrated film simulations at its core."""
+    """BromideLab · Photochemical darkroom RAW photo editor with calibrated film simulations at its core."""
 
 
 @app.command()
@@ -46,7 +46,7 @@ def render(
         typer.echo(f"Error: {source} not found.", err=True)
         raise typer.Exit(code=1)
     if stock not in STOCK_SPECS:
-        typer.echo(f"Unknown stock '{stock}'. Run `film-sim stocks` to see options.", err=True)
+        typer.echo(f"Unknown stock '{stock}'. Run `bromidelab stocks` to see options.", err=True)
         raise typer.Exit(code=1)
 
     allowed = RAW_EXTENSIONS | {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
@@ -85,7 +85,7 @@ def ui(
     port: int = typer.Option(8765, "--port"),
     warm: bool = typer.Option(True, "--warm/--no-warm", help="Pre-warm thumbnails/proxies before serving."),
 ) -> None:
-    """Start the Darkroom RAW photo studio UI."""
+    """Start the BromideLab Darkroom RAW photo studio UI."""
     app_asgi = create_app(raw_dir=source, export_dir=export_dir)
     if warm:
         typer.echo(f"Warming preview cache for {source}...")

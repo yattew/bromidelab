@@ -1,7 +1,7 @@
 [project]
-name = "film-sim"
+name = "bromidelab"
 version = "0.1.0"
-description = "Local Lightroom-grade RAW photo editor with photochemical film simulations at its core"
+description = "BromideLab — Photochemical darkroom RAW photo editor with film simulations at its core"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
+bromidelab = "film_sim.cli:app"
 film-sim = "film_sim.cli:app"
 
 [build-system]

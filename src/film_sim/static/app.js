@@ -1,4 +1,4 @@
-/* Lumen Darkroom · Lightroom-grade RAW + Film Simulation Studio (Zero Grain / Zero AI) */
+/* BromideLab · Photochemical RAW + Film Simulation Darkroom */
 
 const SLIDER_GROUPS = {
   light: [

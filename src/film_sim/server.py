@@ -1,4 +1,4 @@
-"""FastAPI Darkroom server for Lightroom-style RAW editing with Film Simulations."""
+"""FastAPI Darkroom server for BromideLab RAW editing with Film Simulations."""
 
 from collections import OrderedDict
 import hashlib
@@ -317,13 +317,13 @@ def create_app(
     export_dir: Path = Path("out/ui"),
     cache_dir: Path = Path(".cache/ui"),
 ) -> FastAPI:
-    """Create the FastAPI Lightroom + Film Simulation Studio app."""
+    """Create the BromideLab RAW + Film Simulation Darkroom app."""
     svc = WorkbenchService(
         raw_dir=raw_dir,
         export_dir=export_dir,
         cache_dir=cache_dir,
     )
-    app = FastAPI(title="Lumen Darkroom · Film Simulation Studio")
+    app = FastAPI(title="BromideLab · Film Simulation Darkroom")
     app.state.svc = svc
 
     @app.get("/", response_class=HTMLResponse)
