@@ -19,7 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
-bromidelab = "film_sim.cli:app"
+bromidelab = "bromidelab.cli:app"
 film-sim = "film_sim.cli:app"
 
 [build-system]

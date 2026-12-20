@@ -6,12 +6,14 @@ import io
 import json
 import logging
 from logging.handlers import RotatingFileHandler
+import math
 import subprocess
 import threading
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
+import cv2
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 import numpy as np
@@ -23,9 +25,11 @@ from film_sim.engine import apply_geometry, render_photo
 from film_sim.models import (
     HSL_BANDS,
     STOCK_SPECS,
+    AppSettings,
     EditParams,
     PhotoState,
     SceneTelemetry,
+    ThemeSpec,
     get_stock_spec,
 )
 from film_sim.pipeline import process_image
@@ -41,10 +45,68 @@ from film_sim.raw_io import (
 )
 
 STATIC_DIR = Path(__file__).parent / "static"
+BUILTIN_THEMES_FILE = Path(__file__).parent / "themes.json"
+USER_CONFIG_THEMES_DIR = Path.home() / ".config" / "bromidelab" / "themes"
 MAX_RECENT_PROJECTS = 25
 PREVIEW_THUMB_LRU_LIMIT = 256
+PREVIEW_MAX_EDGE = 1280
+PREVIEW_QUALITY_EDGES: dict[str, int] = {
+    "low": 960,
+    "medium": 1280,
+    "high": 1920,
+}
+PROXY_LRU_LIMIT = 8
+ROI_HALO_PX = 160
+ROI_MAX_OUT_EDGE = 2048
+CACHE_VERSION_MARKER = ".cache_v5_1280"
 _DEFAULT_EDITS = EditParams()
 logger = logging.getLogger("bromidelab")
+
+
+def _fallback_obsidian_theme() -> ThemeSpec:
+    return ThemeSpec.model_validate(
+        {
+            "id": "obsidian",
+            "name": "BromideLab Obsidian",
+            "description": "Warm darkroom obsidian with calibrated amber highlights",
+            "color_scheme": "dark",
+            "colors": {
+                "bg": "#111110",
+                "text": "#ede8df",
+                "accent": "#e5a445",
+            },
+        }
+    )
+
+
+def _load_themes_from_json_file(path: Path) -> list[ThemeSpec]:
+    """Load one or many ThemeSpec entries from a JSON file, skipping invalid items with warnings."""
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Skipping unreadable theme file %s: %s", path, exc)
+        return []
+
+    if isinstance(parsed, list):
+        entries = parsed
+    elif isinstance(parsed, dict) and isinstance(parsed.get("themes"), list):
+        entries = parsed["themes"]
+    elif isinstance(parsed, dict):
+        entries = [parsed]
+    else:
+        logger.warning("Skipping theme file %s: expected JSON object or array", path)
+        return []
+
+    specs: list[ThemeSpec] = []
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            logger.warning("Skipping non-object theme entry #%d in %s", idx, path)
+            continue
+        try:
+            specs.append(ThemeSpec.model_validate(entry))
+        except Exception as exc:
+            logger.warning("Skipping invalid theme entry #%d in %s: %s", idx, path, exc)
+    return specs
 
 
 def _configure_file_logger(cache_root: Path) -> None:
@@ -100,6 +162,9 @@ class WorkbenchService:
         self.cache_dir = self.cache_root
         self._legacy_sample_dir = (Path.cwd() / "sample-raws").resolve()
         self.projects_file = self.cache_root / "projects.json"
+        self.settings_file = self.cache_root / "settings.json"
+        self.custom_themes_dir = self.cache_root / "themes"
+        self.custom_themes_dir.mkdir(parents=True, exist_ok=True)
         self._auto_warm = auto_warm
 
         self.raw_dir: Path | None = None
@@ -120,11 +185,20 @@ class WorkbenchService:
         self._photo_locks: dict[str, threading.RLock] = {}
         self._photo_locks_guard = threading.Lock()
         self._projects_lock = threading.Lock()
+        self._settings_lock = threading.Lock()
+        self._themes_lock = threading.Lock()
+        self._themes: dict[str, ThemeSpec] = {}
         self._proxy_lru: OrderedDict[str, np.ndarray] = OrderedDict()
         self._oidn_lru: OrderedDict[str, np.ndarray] = OrderedDict()
         self._preview_thumb_lru: OrderedDict[str, bytes] = OrderedDict()
         self._lru_lock = threading.Lock()
+        self._full_lock = threading.Lock()
+        self._active_full_key: str | None = None
+        self._active_full_lin: np.ndarray | None = None
+        self._active_full_prep_key: str | None = None
+        self._roi_oidn_lru: OrderedDict[tuple[str, int, int, int, int], np.ndarray] = OrderedDict()
 
+        self.reload_themes()
         self._seed_projects_if_needed()
         if raw_dir is not None:
             self.switch_folder(raw_dir)
@@ -159,6 +233,81 @@ class WorkbenchService:
         tmp = self.projects_file.with_suffix(".tmp")
         tmp.write_text(json.dumps(items[:MAX_RECENT_PROJECTS], indent=2), encoding="utf-8")
         tmp.replace(self.projects_file)
+
+    def reload_themes(self) -> list[dict]:
+        """Scan built-in themes.json and custom theme directories, merging by theme ID."""
+        loaded: dict[str, ThemeSpec] = {}
+        sources: list[Path] = []
+        if BUILTIN_THEMES_FILE.is_file():
+            sources.append(BUILTIN_THEMES_FILE)
+        for theme_dir in (USER_CONFIG_THEMES_DIR, self.custom_themes_dir):
+            if theme_dir.is_dir():
+                for candidate in sorted(theme_dir.glob("*.json")):
+                    if candidate.is_file() and not candidate.name.startswith("."):
+                        sources.append(candidate)
+
+        for src_path in sources:
+            for spec in _load_themes_from_json_file(src_path):
+                loaded[spec.id] = spec
+
+        if "obsidian" not in loaded:
+            fallback = _fallback_obsidian_theme()
+            loaded = {fallback.id: fallback, **loaded}
+
+        with self._themes_lock:
+            self._themes = loaded
+            return [spec.model_dump() for spec in self._themes.values()]
+
+    def list_themes(self) -> list[dict]:
+        """Return currently loaded UI theme specifications."""
+        with self._themes_lock:
+            return [spec.model_dump() for spec in self._themes.values()]
+
+    def _valid_theme_ids(self) -> set[str]:
+        with self._themes_lock:
+            return set(self._themes.keys())
+
+    def _load_settings_locked(self, valid_themes: set[str]) -> AppSettings:
+        if not self.settings_file.exists():
+            return AppSettings.sanitize({}, valid_themes=valid_themes)
+        try:
+            raw = json.loads(self.settings_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return AppSettings.sanitize(raw, valid_themes=valid_themes)
+        except Exception as exc:
+            logger.warning("Failed to parse %s, using defaults: %s", self.settings_file, exc)
+        return AppSettings.sanitize({}, valid_themes=valid_themes)
+
+    def _write_settings_locked(self, settings: AppSettings) -> None:
+        self.settings_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.settings_file.with_suffix(".tmp")
+        tmp.write_text(settings.model_dump_json(indent=2), encoding="utf-8")
+        tmp.replace(self.settings_file)
+
+    def get_settings(self) -> AppSettings:
+        """Load persisted workbench settings with safe sanitization fallback."""
+        valid_themes = self._valid_theme_ids()
+        with self._settings_lock:
+            return self._load_settings_locked(valid_themes)
+
+    def update_settings(self, patch: dict) -> AppSettings:
+        """Merge partial settings patch onto persisted state, sanitize, and persist atomically."""
+        valid_themes = self._valid_theme_ids()
+        with self._settings_lock:
+            merged = self._load_settings_locked(valid_themes).model_dump()
+            if isinstance(patch, dict):
+                merged.update(patch)
+            updated = AppSettings.sanitize(merged, valid_themes=valid_themes)
+            self._write_settings_locked(updated)
+            return updated
+
+    def reset_settings(self) -> AppSettings:
+        """Reset workbench settings to defaults and persist atomically."""
+        valid_themes = self._valid_theme_ids()
+        with self._settings_lock:
+            defaults = AppSettings.sanitize({}, valid_themes=valid_themes)
+            self._write_settings_locked(defaults)
+            return defaults
 
     def _seed_projects_if_needed(self) -> None:
         with self._projects_lock:
@@ -400,6 +549,7 @@ class WorkbenchService:
         with self._lru_lock:
             self._proxy_lru.clear()
             self._oidn_lru.clear()
+        self._clear_active_full()
         if self._auto_warm:
             self._start_background_warm(resolved, self.cache_dir)
 
@@ -431,12 +581,303 @@ class WorkbenchService:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
+    def _clear_active_full(self) -> None:
+        with self._full_lock:
+            self._active_full_key = None
+            self._active_full_lin = None
+            self._active_full_prep_key = None
+            self._roi_oidn_lru.clear()
+
+    def _store_active_full(self, lkey: str, linear: np.ndarray) -> None:
+        with self._full_lock:
+            if self._active_full_key != lkey:
+                self._roi_oidn_lru.clear()
+            self._active_full_key = lkey
+            self._active_full_lin = linear
+
+    def _ensure_full_linear(
+        self, path: Path, *, cache_dir: Path | None = None, foreground: bool = True
+    ) -> np.ndarray:
+        """Hold exactly one active photo's full-res float32 linear buffer in RAM."""
+        target_cache = cache_dir or self.cache_dir
+        lkey = self._lru_key(path, target_cache)
+        with self._full_lock:
+            if self._active_full_key == lkey and self._active_full_lin is not None:
+                return self._active_full_lin
+        with self._get_lock(path, target_cache):
+            with self._full_lock:
+                if self._active_full_key == lkey and self._active_full_lin is not None:
+                    return self._active_full_lin
+            if foreground:
+                with self._bg_lock:
+                    self._fg_decodes += 1
+            try:
+                with self._decode_sem:
+                    frame = load_linear_frame(path)
+                    linear = np.ascontiguousarray(frame.linear_rec2020, dtype=np.float32)
+            finally:
+                if foreground:
+                    with self._bg_lock:
+                        self._fg_decodes = max(0, self._fg_decodes - 1)
+                        self._bg_cond.notify_all()
+            if target_cache == self.cache_dir:
+                self._store_active_full(lkey, linear)
+            return linear
+
+    def _warm_active_full_async(self, path: Path) -> None:
+        """Pre-decode active photo's full-res buffer once in background for instant zoom/crop."""
+        target_cache = self.cache_dir
+        lkey = self._lru_key(path, target_cache)
+        with self._full_lock:
+            if (
+                (self._active_full_key == lkey and self._active_full_lin is not None)
+                or self._active_full_prep_key == lkey
+            ):
+                return
+            self._active_full_prep_key = lkey
+
+        def _worker() -> None:
+            try:
+                self._ensure_full_linear(path, cache_dir=target_cache, foreground=False)
+            except Exception as exc:
+                logger.debug("Background full-res warm failed for %s: %s", path.name, exc)
+            finally:
+                with self._full_lock:
+                    if self._active_full_prep_key == lkey:
+                        self._active_full_prep_key = None
+
+        threading.Thread(
+            target=_worker, name=f"bromide-full-warm-{path.stem}", daemon=True
+        ).start()
+
+    def _ensure_roi_oidn(
+        self,
+        lkey: str,
+        padded_lin: np.ndarray,
+        box: tuple[int, int, int, int],
+    ) -> np.ndarray:
+        """Cache last 2 padded ROI OIDN results so zoomed slider tweaks skip repeat Metal OIDN."""
+        key = (lkey, box[0], box[1], box[2], box[3])
+        with self._full_lock:
+            if key in self._roi_oidn_lru:
+                self._roi_oidn_lru.move_to_end(key)
+                return self._roi_oidn_lru[key]
+        oidn_patch = run_oidn_subgrid(padded_lin, is_proxy=False)
+        with self._full_lock:
+            if self._active_full_key == lkey:
+                self._roi_oidn_lru[key] = oidn_patch
+                self._roi_oidn_lru.move_to_end(key)
+                while len(self._roi_oidn_lru) > 2:
+                    self._roi_oidn_lru.popitem(last=False)
+        return oidn_patch
+
+    @staticmethod
+    def _has_crop_box(edits: EditParams) -> bool:
+        return (
+            edits.crop_x > 1e-4
+            or edits.crop_y > 1e-4
+            or edits.crop_w < 1.0 - 1e-4
+            or edits.crop_h < 1.0 - 1e-4
+        )
+
+    @staticmethod
+    def _orient_linear(arr: np.ndarray, edits: EditParams) -> np.ndarray:
+        img = np.fliplr(arr) if edits.flip_h else arr
+        steps90 = (edits.rotate_90 // 90) % 4
+        if steps90:
+            img = np.rot90(img, k=-steps90)
+        return img
+
+    @staticmethod
+    def _inscribed_rect_dims(W: int, H: int, rotate_deg: float) -> tuple[int, int, int, int]:
+        if abs(rotate_deg) <= 0.05:
+            return 0, 0, W, H
+        theta = abs(math.radians(rotate_deg))
+        cos_t, sin_t = math.cos(theta), math.sin(theta)
+        k = min(W / (W * cos_t + H * sin_t), H / (W * sin_t + H * cos_t))
+        in_w = max(8, int(round(W * k)))
+        in_h = max(8, int(round(H * k)))
+        left_in = (W - in_w) // 2
+        top_in = (H - in_h) // 2
+        return left_in, top_in, in_w, in_h
+
+    @staticmethod
+    def _downsample_u8_max_edge(arr_u8: np.ndarray, max_edge: int) -> np.ndarray:
+        h, w, _ = arr_u8.shape
+        longest = max(h, w)
+        if longest <= max_edge:
+            return arr_u8
+        scale = max_edge / float(longest)
+        new_w = max(1, int(round(w * scale)))
+        new_h = max(1, int(round(h * scale)))
+        return np.ascontiguousarray(
+            cv2.resize(arr_u8, (new_w, new_h), interpolation=cv2.INTER_AREA),
+            dtype=np.uint8,
+        )
+
+    def _render_native_region(
+        self,
+        lkey: str,
+        full_lin: np.ndarray,
+        edits: EditParams,
+        noise_sigma: float | None,
+        nx0: float,
+        ny0: float,
+        nx1: float,
+        ny1: float,
+        *,
+        apply_crop_bounds: bool = True,
+    ) -> tuple[np.ndarray, tuple[float, float, float, float], tuple[int, int]]:
+        """Render exact native-resolution region from oriented full_lin with halo padding."""
+        oriented = self._orient_linear(full_lin, edits)
+        H_o, W_o, _ = oriented.shape
+        has_angle = abs(edits.rotate_deg) > 0.05
+        left_in, top_in, in_w, in_h = self._inscribed_rect_dims(W_o, H_o, edits.rotate_deg)
+
+        if apply_crop_bounds and self._has_crop_box(edits):
+            cx0 = max(0, min(in_w - 8, int(round(edits.crop_x * in_w))))
+            cy0 = max(0, min(in_h - 8, int(round(edits.crop_y * in_h))))
+            cx1 = max(cx0 + 8, min(in_w, int(round((edits.crop_x + edits.crop_w) * in_w))))
+            cy1 = max(cy0 + 8, min(in_h, int(round((edits.crop_y + edits.crop_h) * in_h))))
+        else:
+            cx0, cy0, cx1, cy1 = 0, 0, in_w, in_h
+
+        crop_w = max(8, cx1 - cx0)
+        crop_h = max(8, cy1 - cy0)
+        # Pixel coordinates in final cropped (post-rotation) space
+        fx0 = max(0, min(crop_w - 1, int(math.floor(nx0 * crop_w))))
+        fy0 = max(0, min(crop_h - 1, int(math.floor(ny0 * crop_h))))
+        fx1 = max(fx0 + 1, min(crop_w, int(math.ceil(nx1 * crop_w))))
+        fy1 = max(fy0 + 1, min(crop_h, int(math.ceil(ny1 * crop_h))))
+
+        # Pixel coordinates in uncropped inscribed space
+        ix0, iy0 = cx0 + fx0, cy0 + fy0
+        ix1, iy1 = cx0 + fx1, cy0 + fy1
+        needs_wide_halo = (
+            edits.bloom > 1e-3
+            or edits.halation > 1e-3
+            or abs(edits.clarity) > 1e-3
+            or edits.chroma_nr > 1e-3
+            or edits.luma_nr > 1e-3
+        )
+        halo_px = ROI_HALO_PX if needs_wide_halo else 24
+
+        if not has_angle:
+            rx0, ry0, rx1, ry1 = ix0, iy0, ix1, iy1
+            px0 = max(0, rx0 - halo_px)
+            py0 = max(0, ry0 - halo_px)
+            px1 = min(W_o, rx1 + halo_px)
+            py1 = min(H_o, ry1 + halo_px)
+            padded_lin = np.ascontiguousarray(oriented[py0:py1, px0:px1], dtype=np.float32)
+            oidn_patch = (
+                self._ensure_roi_oidn(lkey, padded_lin, (px0, py0, px1, py1))
+                if (edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3)
+                else None
+            )
+            uv_box = (px0 / float(W_o), py0 / float(H_o), px1 / float(W_o), py1 / float(H_o))
+            no_geo_edits = edits.model_copy(
+                update={
+                    "rotate_90": 0,
+                    "flip_h": False,
+                    "rotate_deg": 0.0,
+                    "crop_x": 0.0,
+                    "crop_y": 0.0,
+                    "crop_w": 1.0,
+                    "crop_h": 1.0,
+                }
+            )
+            rendered_pad = render_photo(
+                padded_lin,
+                edits=no_geo_edits,
+                is_proxy=False,
+                apply_crop=False,
+                oidn_linear=oidn_patch,
+                ref_width=W_o,
+                uv_box=uv_box,
+                noise_sigma=noise_sigma,
+            )
+            tile = np.ascontiguousarray(
+                rendered_pad[ry0 - py0 : ry1 - py0, rx0 - px0 : rx1 - px0],
+                dtype=np.uint8,
+            )
+        else:
+            # Map rotated ROI corners back into unrotated oriented space
+            ang = math.radians(-edits.rotate_deg)
+            cos_a, sin_a = math.cos(ang), math.sin(ang)
+            ocx, ocy = W_o * 0.5, H_o * 0.5
+            pts_x: list[float] = []
+            pts_y: list[float] = []
+            for sx in (left_in + ix0, left_in + ix1):
+                for sy in (top_in + iy0, top_in + iy1):
+                    dx, dy = sx - ocx, sy - ocy
+                    # Inverse of PIL rotate(-rotate_deg) (CCW by -rotate_deg => inverse is CW by -rotate_deg => -ang)
+                    ux = ocx + dx * cos_a - dy * sin_a
+                    uy = ocy + dx * sin_a + dy * cos_a
+                    pts_x.append(ux)
+                    pts_y.append(uy)
+            px0 = max(0, int(math.floor(min(pts_x))) - halo_px)
+            py0 = max(0, int(math.floor(min(pts_y))) - halo_px)
+            px1 = min(W_o, int(math.ceil(max(pts_x))) + halo_px)
+            py1 = min(H_o, int(math.ceil(max(pts_y))) + halo_px)
+            padded_lin = np.ascontiguousarray(oriented[py0:py1, px0:px1], dtype=np.float32)
+            oidn_patch = (
+                self._ensure_roi_oidn(lkey, padded_lin, (px0, py0, px1, py1))
+                if (edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3)
+                else None
+            )
+            uv_box = (px0 / float(W_o), py0 / float(H_o), px1 / float(W_o), py1 / float(H_o))
+            no_geo_edits = edits.model_copy(
+                update={
+                    "rotate_90": 0,
+                    "flip_h": False,
+                    "rotate_deg": 0.0,
+                    "crop_x": 0.0,
+                    "crop_y": 0.0,
+                    "crop_w": 1.0,
+                    "crop_h": 1.0,
+                }
+            )
+            rendered_pad = render_photo(
+                padded_lin,
+                edits=no_geo_edits,
+                is_proxy=False,
+                apply_crop=False,
+                oidn_linear=oidn_patch,
+                ref_width=W_o,
+                uv_box=uv_box,
+                noise_sigma=noise_sigma,
+            )
+            # Warp padded patch into destination ROI coords cleanly with bicubic interpolation
+            # M maps patch coord (u, v) -> destination (dx, dy) matching PIL rotate(-rotate_deg) around (ocx, ocy)
+            rot_m = cv2.getRotationMatrix2D((ocx - px0, ocy - py0), -edits.rotate_deg, 1.0)
+            rot_m[0, 2] -= (left_in + ix0 - px0)
+            rot_m[1, 2] -= (top_in + iy0 - py0)
+            tw, th = max(1, ix1 - ix0), max(1, iy1 - iy0)
+            tile = np.ascontiguousarray(
+                cv2.warpAffine(
+                    rendered_pad,
+                    rot_m,
+                    (tw, th),
+                    flags=cv2.INTER_CUBIC,
+                    borderMode=cv2.BORDER_REPLICATE,
+                ),
+                dtype=np.uint8,
+            )
+
+        actual_box = (
+            fx0 / float(crop_w),
+            fy0 / float(crop_h),
+            fx1 / float(crop_w),
+            fy1 / float(crop_h),
+        )
+        return tile, actual_box, (int(tile.shape[1]), int(tile.shape[0]))
+
     def _is_photo_decoded(self, path: Path, cache_dir: Path | None = None) -> bool:
         target_cache = cache_dir or self.cache_dir
         cdir = target_cache / path.stem
         return all(
             (cdir / fname).exists()
-            for fname in (".cache_v3_dht", "proxy.npy", "telemetry.json", "original.jpg", "thumb.jpg")
+            for fname in (CACHE_VERSION_MARKER, "proxy.npy", "telemetry.json", "original.jpg", "thumb.jpg")
         )
 
     def get_photo_payload(self, path: Path, *, ensure_decoded: bool = False) -> dict:
@@ -445,6 +886,8 @@ class WorkbenchService:
         is_cached = self._is_photo_decoded(path)
         if ensure_decoded or is_cached:
             _, tel = self._ensure_cached(path, foreground=ensure_decoded)
+            if ensure_decoded:
+                self._warm_active_full_async(path)
             state = self.load_state(path)
             acc_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=False)
             mod_nr = recommend_nr_for_sigma(tel.noise_sigma, modern_film=True)
@@ -482,7 +925,7 @@ class WorkbenchService:
         cache_dir: Path | None = None,
         foreground: bool = True,
     ) -> tuple[np.ndarray, SceneTelemetry]:
-        """Decode RAW into cached 1024px linear proxy, original preview, thumb, and telemetry."""
+        """Decode RAW into cached 1280px linear proxy, original preview, thumb, and telemetry."""
         target_cache = cache_dir or self.cache_dir
         cdir = self._photo_cache_dir(path, target_cache)
         proxy_path = cdir / "proxy.npy"
@@ -490,38 +933,41 @@ class WorkbenchService:
         orig_path = cdir / "original.jpg"
         thumb_path = cdir / "thumb.jpg"
         v3_marker = cdir / ".cache_v3_dht"
+        v4_marker = cdir / CACHE_VERSION_MARKER
         lkey = self._lru_key(path, target_cache)
 
-        with self._get_lock(path, target_cache):
-            if (
-                not force_reanalyze
-                and v3_marker.exists()
-                and proxy_path.exists()
-                and tel_path.exists()
-                and orig_path.exists()
-                and thumb_path.exists()
-            ):
-                with self._lru_lock:
-                    if lkey in self._proxy_lru:
-                        self._proxy_lru.move_to_end(lkey)
-                        proxy = self._proxy_lru[lkey]
-                    else:
-                        proxy = np.load(proxy_path)
-                        if target_cache == self.cache_dir:
-                            self._proxy_lru[lkey] = proxy
-                            if len(self._proxy_lru) > 8:
-                                self._proxy_lru.popitem(last=False)
-                tel = SceneTelemetry.model_validate_json(tel_path.read_text(encoding="utf-8"))
-                return proxy, tel
+        # Promote undecoded foreground requests ahead of background warming immediately
+        promoted = foreground and (force_reanalyze or not self._is_photo_decoded(path, target_cache))
+        if promoted:
+            with self._bg_lock:
+                self._fg_decodes += 1
+        try:
+            with self._get_lock(path, target_cache):
+                if (
+                    not force_reanalyze
+                    and v4_marker.exists()
+                    and proxy_path.exists()
+                    and tel_path.exists()
+                    and orig_path.exists()
+                    and thumb_path.exists()
+                ):
+                    with self._lru_lock:
+                        if lkey in self._proxy_lru:
+                            self._proxy_lru.move_to_end(lkey)
+                            proxy = self._proxy_lru[lkey]
+                        else:
+                            proxy = np.load(proxy_path)
+                            if target_cache == self.cache_dir:
+                                self._proxy_lru[lkey] = proxy
+                                if len(self._proxy_lru) > PROXY_LRU_LIMIT:
+                                    self._proxy_lru.popitem(last=False)
+                    tel = SceneTelemetry.model_validate_json(tel_path.read_text(encoding="utf-8"))
+                    return proxy, tel
 
-            if foreground:
-                with self._bg_lock:
-                    self._fg_decodes += 1
-            try:
                 with self._decode_sem:
                     frame = load_linear_frame(path)
                     tel = extract_telemetry(frame)
-                    proxy = downsample_proxy(frame.linear_rec2020, max_edge=1024)
+                    proxy = downsample_proxy(frame.linear_rec2020, max_edge=PREVIEW_MAX_EDGE)
                     neutral_u8 = linear_rec2020_to_srgb_uint8(proxy)
 
                     np.save(proxy_path, proxy)
@@ -533,6 +979,12 @@ class WorkbenchService:
                     thumb_im.thumbnail((280, 280), Image.Resampling.LANCZOS)
                     thumb_im.save(thumb_path, format="JPEG", quality=82)
 
+                    # Keep freshly decoded full-res linear buffer hot for active foreground photo
+                    if foreground and target_cache == self.cache_dir:
+                        self._store_active_full(
+                            lkey, np.ascontiguousarray(frame.linear_rec2020, dtype=np.float32)
+                        )
+
                     # Clear stale artifacts whenever RAW decode cache upgrades or re-decodes
                     for stale in (cdir / "proxy_oidn.npy", cdir / "edited.jpg", cdir / "thumb_edited.jpg"):
                         if stale.exists():
@@ -540,7 +992,7 @@ class WorkbenchService:
                     with self._lru_lock:
                         self._oidn_lru.pop(lkey, None)
 
-                    if not v3_marker.exists():
+                    if not v3_marker.exists() and not v4_marker.exists():
                         state_path = cdir / "state.json"
                         if state_path.exists():
                             st = self.load_state(path, target_cache)
@@ -550,36 +1002,51 @@ class WorkbenchService:
                             st.edits.halation_spread = spec.default_halation_spread
                             self.save_state(path, st, target_cache)
                         v3_marker.write_text("3", encoding="utf-8")
-            finally:
-                if foreground:
-                    with self._bg_lock:
-                        self._fg_decodes = max(0, self._fg_decodes - 1)
-                        self._bg_cond.notify_all()
+                    v4_marker.write_text("4", encoding="utf-8")
+        finally:
+            if promoted:
+                with self._bg_lock:
+                    self._fg_decodes = max(0, self._fg_decodes - 1)
+                    self._bg_cond.notify_all()
 
-            if target_cache == self.cache_dir:
-                with self._lru_lock:
-                    self._proxy_lru[lkey] = proxy
-                    self._proxy_lru.move_to_end(lkey)
-                    if len(self._proxy_lru) > 8:
-                        self._proxy_lru.popitem(last=False)
-            return proxy, tel
+        if target_cache == self.cache_dir:
+            with self._lru_lock:
+                self._proxy_lru[lkey] = proxy
+                self._proxy_lru.move_to_end(lkey)
+                if len(self._proxy_lru) > PROXY_LRU_LIMIT:
+                    self._proxy_lru.popitem(last=False)
+        return proxy, tel
+
+    def _preview_max_edge(self) -> int:
+        quality = self.get_settings().preview_quality
+        return PREVIEW_QUALITY_EDGES.get(quality, PREVIEW_MAX_EDGE)
 
     def _ensure_oidn_proxy(
-        self, path: Path, proxy: np.ndarray, *, cache_dir: Path | None = None
+        self,
+        path: Path,
+        proxy: np.ndarray,
+        *,
+        cache_dir: Path | None = None,
+        target_hw: tuple[int, int] | None = None,
     ) -> np.ndarray:
         """Lazily compute and cache the 2x2 subgrid Metal OIDN base proxy once per RAW."""
         target_cache = cache_dir or self.cache_dir
         cdir = self._photo_cache_dir(path, target_cache)
         oidn_path = cdir / "proxy_oidn.npy"
         lkey = self._lru_key(path, target_cache)
+        proxy_hw = (int(proxy.shape[0]), int(proxy.shape[1]))
+        oidn_proxy: np.ndarray | None = None
         with self._get_lock(path, target_cache):
             with self._lru_lock:
-                if lkey in self._oidn_lru:
+                cached = self._oidn_lru.get(lkey)
+                if cached is not None and (int(cached.shape[0]), int(cached.shape[1])) == proxy_hw:
                     self._oidn_lru.move_to_end(lkey)
-                    return self._oidn_lru[lkey]
-            if oidn_path.exists():
-                oidn_proxy = np.load(oidn_path)
-            else:
+                    oidn_proxy = cached
+            if oidn_proxy is None and oidn_path.exists():
+                loaded = np.load(oidn_path)
+                if (int(loaded.shape[0]), int(loaded.shape[1])) == proxy_hw:
+                    oidn_proxy = loaded
+            if oidn_proxy is None:
                 oidn_proxy = run_oidn_subgrid(proxy, is_proxy=True)
                 np.save(oidn_path, oidn_proxy)
             if target_cache == self.cache_dir:
@@ -588,7 +1055,13 @@ class WorkbenchService:
                     self._oidn_lru.move_to_end(lkey)
                     if len(self._oidn_lru) > 8:
                         self._oidn_lru.popitem(last=False)
-            return oidn_proxy
+        if target_hw is not None and (int(oidn_proxy.shape[0]), int(oidn_proxy.shape[1])) != target_hw:
+            th, tw = target_hw
+            return np.ascontiguousarray(
+                cv2.resize(oidn_proxy, (tw, th), interpolation=cv2.INTER_AREA),
+                dtype=np.float32,
+            )
+        return oidn_proxy
 
     def load_state(self, path: Path, cache_dir: Path | None = None) -> PhotoState:
         """Load PhotoState cleanly, resetting legacy grain/AI schemas to clean defaults."""
@@ -635,19 +1108,66 @@ class WorkbenchService:
         foreground: bool = True,
     ) -> bytes:
         target_cache = cache_dir or self.cache_dir
+        lkey = self._lru_key(path, target_cache)
         with self._get_lock(path, target_cache):
-            proxy, _ = self._ensure_cached(path, cache_dir=target_cache, foreground=foreground)
-            oidn_proxy = None
-            if state.edits.chroma_nr > 1e-3 or state.edits.luma_nr > 1e-3:
-                oidn_proxy = self._ensure_oidn_proxy(path, proxy, cache_dir=target_cache)
+            proxy, tel = self._ensure_cached(path, cache_dir=target_cache, foreground=foreground)
+            target_edge = self._preview_max_edge()
+            use_full_crop = apply_crop and self._has_crop_box(state.edits)
             t0 = time.perf_counter()
-            edited_u8 = render_photo(
-                proxy,
-                edits=state.edits,
-                is_proxy=True,
-                apply_crop=apply_crop,
-                oidn_linear=oidn_proxy,
-            )
+            if use_full_crop:
+                full_lin = self._ensure_full_linear(path, cache_dir=target_cache, foreground=foreground)
+                cropped_u8, _, _ = self._render_native_region(
+                    lkey,
+                    full_lin,
+                    state.edits,
+                    tel.noise_sigma,
+                    0.0,
+                    0.0,
+                    1.0,
+                    1.0,
+                    apply_crop_bounds=True,
+                )
+                edited_u8 = self._downsample_u8_max_edge(cropped_u8, target_edge)
+            else:
+                cur_edge = max(int(proxy.shape[0]), int(proxy.shape[1]))
+                if target_edge > cur_edge and max(tel.width, tel.height) > cur_edge:
+                    # Lazily upgrade this single cached proxy without invalidating the folder cache.
+                    full_lin = self._ensure_full_linear(path, cache_dir=target_cache, foreground=foreground)
+                    proxy = downsample_proxy(full_lin, max_edge=target_edge)
+                    cdir = self._photo_cache_dir(path, target_cache)
+                    np.save(cdir / "proxy.npy", proxy)
+                    Image.fromarray(linear_rec2020_to_srgb_uint8(proxy)).save(
+                        cdir / "original.jpg", format="JPEG", quality=92
+                    )
+                    stale_oidn = cdir / "proxy_oidn.npy"
+                    if stale_oidn.exists():
+                        stale_oidn.unlink()
+                    with self._lru_lock:
+                        self._oidn_lru.pop(lkey, None)
+                        if target_cache == self.cache_dir:
+                            self._proxy_lru[lkey] = proxy
+                            self._proxy_lru.move_to_end(lkey)
+                            if len(self._proxy_lru) > PROXY_LRU_LIMIT:
+                                self._proxy_lru.popitem(last=False)
+                    cur_edge = max(int(proxy.shape[0]), int(proxy.shape[1]))
+                render_proxy = (
+                    downsample_proxy(proxy, max_edge=target_edge)
+                    if cur_edge > target_edge
+                    else proxy
+                )
+                oidn_proxy = None
+                if state.edits.chroma_nr > 1e-3 or state.edits.luma_nr > 1e-3:
+                    target_hw = (int(render_proxy.shape[0]), int(render_proxy.shape[1]))
+                    oidn_proxy = self._ensure_oidn_proxy(
+                        path, proxy, cache_dir=target_cache, target_hw=target_hw
+                    )
+                edited_u8 = render_photo(
+                    render_proxy,
+                    edits=state.edits,
+                    is_proxy=True,
+                    apply_crop=apply_crop,
+                    oidn_linear=oidn_proxy,
+                )
             state.last_render_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
             buf = io.BytesIO()
@@ -663,6 +1183,51 @@ class WorkbenchService:
                 thumb_im.save(cdir / "thumb_edited.jpg", format="JPEG", quality=80)
                 self.save_state(path, state, target_cache)
             return jpg_bytes
+
+    def render_roi_jpeg(
+        self,
+        path: Path,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        *,
+        max_edge: int = ROI_MAX_OUT_EDGE,
+    ) -> tuple[bytes, tuple[float, float, float, float], tuple[int, int], float]:
+        """Render a native 1:1 viewport Region-of-Interest tile matching full-res export math."""
+        lkey = self._lru_key(path, self.cache_dir)
+        nx0 = max(0.0, min(0.999, float(x0)))
+        ny0 = max(0.0, min(0.999, float(y0)))
+        nx1 = max(nx0 + 0.001, min(1.0, float(x1)))
+        ny1 = max(ny0 + 0.001, min(1.0, float(y1)))
+        with self._bg_lock:
+            self._fg_decodes += 1
+        try:
+            with self._get_lock(path, self.cache_dir):
+                _, tel = self._ensure_cached(path, foreground=True)
+                full_lin = self._ensure_full_linear(path, foreground=True)
+                state = self.load_state(path)
+                t0 = time.perf_counter()
+                tile_u8, actual_box, native_dims = self._render_native_region(
+                    lkey,
+                    full_lin,
+                    state.edits,
+                    tel.noise_sigma,
+                    nx0,
+                    ny0,
+                    nx1,
+                    ny1,
+                    apply_crop_bounds=True,
+                )
+                out_u8 = self._downsample_u8_max_edge(tile_u8, min(max_edge, ROI_MAX_OUT_EDGE))
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                buf = io.BytesIO()
+                Image.fromarray(out_u8).save(buf, format="JPEG", quality=94)
+                return buf.getvalue(), actual_box, native_dims, elapsed_ms
+        finally:
+            with self._bg_lock:
+                self._fg_decodes = max(0, self._fg_decodes - 1)
+                self._bg_cond.notify_all()
 
     def get_edited_bytes(self, path: Path, *, uncropped: bool = False) -> bytes:
         if uncropped:
@@ -837,12 +1402,53 @@ def create_app(
             "hsl_bands": list(HSL_BANDS),
             "default_edits": EditParams().model_dump(),
             "stocks": [s.model_dump() for s in STOCK_SPECS.values()],
+            "settings": svc.get_settings().model_dump(),
+            "themes": svc.list_themes(),
+            "custom_themes_dir": str(svc.custom_themes_dir),
         }
         return Response(
             content=json.dumps(payload),
             media_type="application/json",
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.get("/api/settings")
+    def get_settings() -> Response:
+        payload = {"settings": svc.get_settings().model_dump()}
+        return Response(
+            content=json.dumps(payload),
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/settings")
+    def update_settings(patch: dict[str, Any]) -> dict:
+        updated = svc.update_settings(patch)
+        return {"settings": updated.model_dump()}
+
+    @app.post("/api/settings/reset")
+    def reset_settings() -> dict:
+        defaults = svc.reset_settings()
+        return {"settings": defaults.model_dump()}
+
+    @app.get("/api/themes")
+    def list_themes() -> Response:
+        payload = {
+            "themes": svc.list_themes(),
+            "custom_themes_dir": str(svc.custom_themes_dir),
+        }
+        return Response(
+            content=json.dumps(payload),
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/themes/reload")
+    def reload_themes() -> dict:
+        return {
+            "themes": svc.reload_themes(),
+            "custom_themes_dir": str(svc.custom_themes_dir),
+        }
 
     @app.get("/api/projects")
     def list_projects() -> Response:
@@ -988,6 +1594,30 @@ def create_app(
             content=data,
             media_type="image/jpeg",
             headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/photos/{name}/roi")
+    def get_roi(
+        name: str,
+        x0: float = Query(..., ge=0.0, le=1.0),
+        y0: float = Query(..., ge=0.0, le=1.0),
+        x1: float = Query(..., ge=0.0, le=1.0),
+        y1: float = Query(..., ge=0.0, le=1.0),
+        max_edge: int = Query(default=ROI_MAX_OUT_EDGE, ge=256, le=2560),
+    ) -> Response:
+        p = svc.resolve_photo(name)
+        jpg_bytes, (ax0, ay0, ax1, ay1), (nw, nh), elapsed_ms = svc.render_roi_jpeg(
+            p, x0, y0, x1, y1, max_edge=max_edge
+        )
+        return Response(
+            content=jpg_bytes,
+            media_type="image/jpeg",
+            headers={
+                "Cache-Control": "no-store",
+                "X-ROI-Box": f"{ax0:.6f},{ay0:.6f},{ax1:.6f},{ay1:.6f}",
+                "X-ROI-Native-Dims": f"{nw}x{nh}",
+                "X-ROI-Render-Ms": f"{elapsed_ms:.1f}",
+            },
         )
 
     @app.post("/api/photos/{name}/reanalyze")

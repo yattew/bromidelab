@@ -1,0 +1,966 @@
+<mxfile host="drawio-mcp-server">
+  <diagram name="Page-1" id="IPNyN8eu73NlgEYxEW7_">
+    <mxGraphModel dx="3467" dy="1253" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-4" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="User Event" vertex="1">
+          <mxGeometry height="20" width="80" x="-850" y="390" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-10" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-5" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;entryX=0;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-5" parent="1" style="sketch=0;aspect=fixed;pointerEvents=1;shadow=0;dashed=0;html=1;strokeColor=none;labelPosition=center;verticalLabelPosition=bottom;verticalAlign=top;align=center;fillColor=#00188D;shape=mxgraph.azure.queue_generic;labelPerimeter=1;" value="User Event Queue" vertex="1">
+          <mxGeometry height="30" width="100" x="-490" y="385" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-7" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-4" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-21" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-8" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-70" y="400" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-23" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-8" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-12">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-8" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="FE Queue Consumer" vertex="1">
+          <mxGeometry height="60" width="120" x="-260" y="370" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-15" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-12" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-14">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-12" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="User Update Provider" vertex="1">
+          <mxGeometry height="60" width="120" x="-260" y="570" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-14" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Spinner/Loader" vertex="1">
+          <mxGeometry height="60" width="120" x="-470" y="570" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-16" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Queue Watcher to check for Queue Fill UP or Queue Backing" vertex="1">
+          <mxGeometry height="60" width="120" x="-500" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-17" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-16" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-19" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="&lt;div&gt;Queue Fill Popup.&lt;/div&gt;&lt;div&gt;Will prevent user from doing more events till event queue has at least 1/3 empty space available&amp;nbsp;&lt;/div&gt;" vertex="1">
+          <mxGeometry height="110" width="150" x="-740" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-20" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-16" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.456;entryDx=0;entryDy=0;entryPerimeter=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-19">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-24" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontSize=16;fontColor=#1B1F24;" value="&lt;font style=&quot;font-size: 11px;&quot;&gt;Consumed&amp;nbsp; Event&lt;/font&gt;" vertex="1">
+          <mxGeometry height="30" width="60" x="-200" y="480" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-25" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontSize=16;fontColor=#1B1F24;" value="&lt;font style=&quot;font-size: 11px;&quot;&gt;Consumed&amp;nbsp; Event&lt;/font&gt;" vertex="1">
+          <mxGeometry height="30" width="60" x="-130" y="360" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-26" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Event Distributer" vertex="1">
+          <mxGeometry height="60" width="120" x="-70" y="370" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-29" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-27" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-28">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-27" parent="1" style="strokeWidth=1;html=1;shape=mxgraph.flowchart.annotation_2;align=left;labelPosition=right;pointerEvents=1;labelPerimeter=1;strokeColor=#9DB8F2;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;rotation=90;" value="" vertex="1">
+          <mxGeometry height="120" width="50" x="-35" y="255" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-28" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontSize=16;fontColor=#1B1F24;" value="&lt;font style=&quot;font-size: 12px;&quot;&gt;This will distribute the incoming event into the correct consumer&lt;/font&gt;" vertex="1">
+          <mxGeometry height="50" width="190" x="-105" y="230" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-35" parent="1" style="shape=cylinder3;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;strokeColor=#B9A6F0;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#F3EEFF;" value="&lt;div&gt;FE State Box.&lt;/div&gt;&lt;div&gt;(&lt;font style=&quot;font-size: 9px;&quot;&gt;Contains multiple previews of the currently opened project along with other state management info like currently subscribed image, etc&lt;/font&gt;)&lt;/div&gt;" vertex="1">
+          <mxGeometry height="160" width="130" x="820" y="310" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-37" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontSize=16;fontColor=#1B1F24;" value="&lt;font style=&quot;font-size: 12px;&quot;&gt;Update FE State&lt;/font&gt;" vertex="1">
+          <mxGeometry height="30" width="100" x="710" y="395" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-41" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-38" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="950" y="420" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-38" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Backend Manager.(Async Manager for communicating with the backend and providing an interface with the Backend)" vertex="1">
+          <mxGeometry height="520" width="120" x="1180" y="160" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-49" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontSize=16;fontColor=#1B1F24;" value="&lt;font style=&quot;font-size: 9px;&quot;&gt;Manage how much of FE state is in sync with backend and how much is committed to the backend&lt;/font&gt;" vertex="1">
+          <mxGeometry height="30" width="130" x="990" y="405" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-62" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-60" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-35">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-64" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-60" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-67">
+          <mxGeometry relative="1" x="-0.0488" as="geometry">
+            <Array as="points">
+              <mxPoint x="440" y="930" />
+            </Array>
+            <mxPoint x="-20" y="930" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-60" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="&lt;div&gt;Change Manager.&lt;/div&gt;&lt;div&gt;(Handle event and update event in db in unfulfilled state and also send it to the backend manager for this change to get processed. Change can be anything like changing the currently &quot;Subscribed&quot; image which would in turn update the currently previewed image. Increasing/decreasing exposure, etc etc. Any event should be handled by this and processed. This FE-Change Manager manages the user side state of the project. Some events might be prefulfilled and might not need to even contact backend manager, Some events like Image switch can be showed to the user instantly while they are also sent to the backend manager where&amp;nbsp; the backend manager in the background tells the backend to change its state to the currently selected image so that we get ready for the next image and then the newly selected image, Some might not be instant and might require some more blocking like where we want to change the select film, We update it in the&amp;nbsp; FE State Box but marked as unfulfilled and send it to the backend manager which in turns tries to fulfill this request, Once it fulfills this request we mark this change in the FE state box and also notify the Change Manager Then the change manager will go and send this to the FE Renderer which will display the changes to the user. Along with this there should be the ability to &quot;Cancel&quot; changes if a user changes the exposure and then changes it again. The intermediate request doesnt need to be processed so it gets discarded and so on.&lt;/div&gt;" vertex="1">
+          <mxGeometry height="440" width="360" x="260" y="170" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-61" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-26" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;entryX=-0.007;entryY=0.527;entryDx=0;entryDy=0;entryPerimeter=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-60">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-63" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-60" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=-0.015;entryY=0.72;entryDx=0;entryDy=0;entryPerimeter=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-38">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-65" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-38" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.75;exitDx=0;exitDy=0;entryX=1;entryY=0.909;entryDx=0;entryDy=0;entryPerimeter=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-60">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-66" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;fontSize=16;fontColor=#1B1F24;" value="&lt;font style=&quot;font-size: 9px;&quot;&gt;Trigger Renderer to update with the current thing&lt;/font&gt;" vertex="1">
+          <mxGeometry height="30" width="220" x="85" y="900" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-69" edge="1" parent="1" source="aa_jDcMOOi3qhKA7h86Q-67" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;strokeColor=#8A94A6;strokeWidth=1.25;fontSize=11;fontColor=#5A626E;defaultLabelBackgroundColor=page;labelPadding=0 4;startSize=8;endArrow=blockThin;endFill=1;endSize=7;" target="aa_jDcMOOi3qhKA7h86Q-68">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-67" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="FE Renderer" vertex="1">
+          <mxGeometry height="60" width="120" x="-180" y="900" as="geometry" />
+        </mxCell>
+        <mxCell id="aa_jDcMOOi3qhKA7h86Q-68" parent="1" style="rounded=0;whiteSpace=wrap;html=1;strokeColor=#9DB8F2;strokeWidth=1;fontSize=13;fontColor=#1B1F24;fillColor=#EEF4FF;" value="Update UI" vertex="1">
+          <mxGeometry height="60" width="120" x="-545" y="900" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram name="System Architecture (v5)" id="94Wfj2Z7zNUrd98NLAmn">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="3920" pageHeight="1940" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="v_1" value="&lt;b&gt;BromideLab v5 — Orchestrator + Isolated Per-User/Project Workers&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.5px;color:#CBD5E1;&#x27;&gt;Single Control Brain · Per-Lane Clean Dispatch &amp;amp; kill-job · Async Multi-Threaded Live Worker · On-Demand Export Worker · 15/15 Review Fixes Applied&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0F172A;strokeColor=#0F172A;fontColor=#F8FAFC;align=left;verticalAlign=middle;spacingLeft=26;fontSize=20;" vertex="1" parent="1">
+          <mxGeometry x="50" y="24" width="2580" height="96" as="geometry" />
+        </mxCell>
+        <mxCell id="v_2" value="LEGEND — FLOWS &amp;amp; SEMANTIC SHAPES" style="rounded=1;arcSize=6;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=16;spacingTop=8;fontSize=11;fontStyle=1;fillColor=#F8FAFC;strokeColor=#CBD5E1;strokeWidth=1.4;fontColor=#475569;" vertex="1" parent="1">
+          <mxGeometry x="2670" y="24" width="1200" height="128" as="geometry" />
+        </mxCell>
+        <mxCell id="v_3" value="Control / Clean Jobs" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=10.2;fontStyle=1;fillColor=#FFFFFF;strokeColor=#1D4ED8;strokeWidth=2;fontColor=#1D4ED8;" vertex="1" parent="v_2">
+          <mxGeometry x="18" y="34" width="215" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="v_4" value="kill-job / Cancel" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=10.2;fontStyle=1;fillColor=#FFFFFF;strokeColor=#DC2626;strokeWidth=2;fontColor=#DC2626;dashed=1;dashPattern=5 3;" vertex="1" parent="v_2">
+          <mxGeometry x="246" y="34" width="180" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="v_5" value="Status / Media Delivery" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=10.2;fontStyle=1;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#059669;" vertex="1" parent="v_2">
+          <mxGeometry x="439" y="34" width="230" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="v_6" value="Spawn / GPU / Lifecycle" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=10.2;fontStyle=1;fillColor=#FFFFFF;strokeColor=#D97706;strokeWidth=2;fontColor=#D97706;dashed=1;dashPattern=5 3;" vertex="1" parent="v_2">
+          <mxGeometry x="682" y="34" width="225" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="v_7" value="Cache / State / Media" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=10.2;fontStyle=1;fillColor=#FFFFFF;strokeColor=#7C3AED;strokeWidth=2;fontColor=#7C3AED;dashed=1;dashPattern=5 3;" vertex="1" parent="v_2">
+          <mxGeometry x="920" y="34" width="220" height="28" as="geometry" />
+        </mxCell>
+        <mxCell id="v_8" value="User / Action" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#E0F2FE;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;fontSize=9.5;spacing=3;" vertex="1" parent="v_2">
+          <mxGeometry x="18" y="72" width="130" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="v_9" value="Queue" style="shape=mxgraph.flowchart.direct_data;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontColor=#1E3A8A;fontSize=9.5;spacing=3;" vertex="1" parent="v_2">
+          <mxGeometry x="162" y="72" width="115" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="v_10" value="Control / Brain" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=22;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=2;fontColor=#78350F;fontSize=9.5;spacing=3;" vertex="1" parent="v_2">
+          <mxGeometry x="291" y="72" width="148" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="v_11" value="Async Thread / Worker" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;fontSize=9.5;spacing=3;" vertex="1" parent="v_2">
+          <mxGeometry x="453" y="72" width="178" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="v_12" value="Cache / Storage" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=9;whiteSpace=wrap;html=1;align=center;verticalAlign=bottom;spacingBottom=5;fillColor=#F3EEFF;strokeColor=#7C3AED;strokeWidth=2;fontColor=#2E1065;fontSize=9.5;spacing=3;" vertex="1" parent="v_2">
+          <mxGeometry x="645" y="72" width="152" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="v_13" value="Decision" style="rhombus;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FEF9C3;strokeColor=#CA8A04;strokeWidth=2;fontColor=#713F12;spacing=10;fontSize=9.5;spacing=3;" vertex="1" parent="v_2">
+          <mxGeometry x="811" y="72" width="115" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="v_14" value="Swappable Plug-in" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;fontSize=9.5;spacing=3;" vertex="1" parent="v_2">
+          <mxGeometry x="940" y="72" width="160" height="42" as="geometry" />
+        </mxCell>
+        <mxCell id="v_15" value="FRONTEND  (CLIENT — FULLY SEPARATE FROM BACKEND)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F4F8FF;strokeColor=#5E8CD6;strokeWidth=2.4;fontColor=#1E3A8A;" vertex="1" parent="1">
+          <mxGeometry x="50" y="192" width="730" height="1170" as="geometry" />
+        </mxCell>
+        <mxCell id="v_16" value="&lt;b&gt;User Interactions&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Open Project · Switch Photo · Sliders · Crop · Export · Settings&lt;br&gt;&lt;i&gt;Nothing runs unless the user triggers an action&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#E0F2FE;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;" vertex="1" parent="v_15">
+          <mxGeometry x="44" y="68" width="642" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="v_17" value="&lt;b&gt;UI State, Loaders &amp;amp; Revision Check&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Flushes pending edits before Export · Ignores stale previews&lt;br&gt;&lt;i&gt;Smooth loaders &amp;amp; scoped paused cues — never hard-freezes&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#3B82F6;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="v_15">
+          <mxGeometry x="44" y="224" width="642" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="v_18" value="&lt;b&gt;Image Canvas &amp;amp; Viewport&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Displays live previews, zoom ROI &amp;amp; crop overlay&lt;br&gt;&lt;i&gt;Quality setting applied before edit ops on the backend&lt;/i&gt;&lt;/font&gt;" style="shape=mxgraph.flowchart.display;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#F0F9FF;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;spacingLeft=16;" vertex="1" parent="v_15">
+          <mxGeometry x="44" y="404" width="642" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="v_19" value="&lt;b&gt;FE 2-Tier Media Cache&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Thumbnails + Low-Res Switching Previews&lt;br&gt;&lt;i&gt;Versioned by edit/quality · Zero full RAWs on client&lt;/i&gt;&lt;/font&gt;" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#F3EEFF;strokeColor=#7C3AED;strokeWidth=2;fontColor=#2E1065;" vertex="1" parent="v_15">
+          <mxGeometry x="44" y="584" width="642" height="146" as="geometry" />
+        </mxCell>
+        <mxCell id="v_20" value="&lt;b&gt;Backend Client Connector  (Split Channels)&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;&lt;b&gt;Control &amp;amp; Live Events&lt;/b&gt; separated from &lt;b&gt;Versioned Media Delivery&lt;/b&gt;&lt;br&gt;&lt;i&gt;Opaque IDs only · Local today, remote server later&lt;/i&gt;&lt;/font&gt;" style="shape=parallelogram;perimeter=parallelogramPerimeter;fixedSize=1;size=24;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#2563EB;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="v_15">
+          <mxGeometry x="44" y="804" width="642" height="126" as="geometry" />
+        </mxCell>
+        <mxCell id="v_21" value="&lt;b&gt;Local UI Prefs &amp;amp; Project Picker&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Local: Theme, Layout, Quality · Backend-synced: Recent Projects &amp;amp; Film Catalog&lt;/font&gt;" style="shape=note;size=16;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#8B75D6;strokeWidth=1.8;fontColor=#2E1065;" vertex="1" parent="v_15">
+          <mxGeometry x="44" y="1002" width="642" height="102" as="geometry" />
+        </mxCell>
+        <mxCell id="v_22" value="BACKEND ORCHESTRATOR  (SINGLE CONTROL BRAIN — PIXEL-BLIND)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F2FBF5;strokeColor=#3E9B63;strokeWidth=2.4;fontColor=#14532D;" vertex="1" parent="1">
+          <mxGeometry x="950" y="192" width="1160" height="1170" as="geometry" />
+        </mxCell>
+        <mxCell id="v_23" value="&lt;b&gt;API &amp;amp; Live Updates Gateway  (Single Active Session Guard)&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Enforces one active edit session per (user + project) · Splits Control/Events from Media Delivery&lt;br&gt;&lt;i&gt;Routes actions, scoped backpressure cues &amp;amp; crash loader-clears to FE&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2.2;fontColor=#0F172A;" vertex="1" parent="v_22">
+          <mxGeometry x="46" y="68" width="1068" height="112" as="geometry" />
+        </mxCell>
+        <mxCell id="v_24" value="&lt;b&gt;Per-(User + Project) Job Queues&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;ALL queues: Live, Prep, Thumbs &amp;amp; Export&lt;br&gt;&lt;i&gt;Scoped backpressure · Cancel always bypasses&lt;/i&gt;&lt;/font&gt;" style="shape=mxgraph.flowchart.direct_data;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontColor=#1E3A8A;" vertex="1" parent="v_22">
+          <mxGeometry x="46" y="242" width="508" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="v_25" value="&lt;b&gt;Clean Job Dispatcher &amp;amp; kill-job&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Tracks &lt;b&gt;in-flight slots per lane&lt;/b&gt; · Mints revision IDs&lt;br&gt;Pushes clean jobs · Sends &lt;b&gt;kill-job&lt;/b&gt; (live &amp;amp; export)&lt;/font&gt;" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=22;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=2;fontColor=#78350F;" vertex="1" parent="v_22">
+          <mxGeometry x="606" y="242" width="508" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="v_26" value="&lt;b&gt;Worker Supervisor &amp;amp; GPU Allocator&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Sole owner of spawn &amp;amp; idle stop (Live + Export)&lt;br&gt;Exclusive GPU slot or CPU-capped Export policy&lt;br&gt;Crash recovery · Per-photo suspect quarantine&lt;/font&gt;" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=22;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=2;fontColor=#78350F;" vertex="1" parent="v_22">
+          <mxGeometry x="46" y="464" width="508" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_27" value="&lt;b&gt;Project State &amp;amp; Edit-State Fence&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;1 person per project · Gesture-boundary Undo&lt;br&gt;Applies queued edits (fence) before freezing&lt;br&gt;immutable Export snapshots&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#3B82F6;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="v_22">
+          <mxGeometry x="606" y="464" width="508" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_28" value="&lt;b&gt;Result Collector &amp;amp; Media Delivery  (Pixel-Blind)&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Receives done / progress / failed / cancelled · Drops outdated revisions&lt;br&gt;Streams finished artifacts by opaque key (pins active stream against eviction) — &lt;i&gt;zero image math&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2.2;fontColor=#0F172A;" vertex="1" parent="v_22">
+          <mxGeometry x="46" y="718" width="1068" height="138" as="geometry" />
+        </mxCell>
+        <mxCell id="v_29" value="&lt;b&gt;Local IPC / Socket Channel  (Swappable Transport Boundary)&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Opaque IDs &amp;amp; versioned keys only (never raw host paths) · Fast same-machine jobs, &lt;b&gt;kill-job&lt;/b&gt;, progress &amp;amp; results&lt;br&gt;&lt;i&gt;No external broker needed today · Swaps cleanly to remote transport later&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;" vertex="1" parent="v_22">
+          <mxGeometry x="46" y="938" width="1068" height="146" as="geometry" />
+        </mxCell>
+        <mxCell id="v_30" value="ISOLATED WORKERS  (PER USER + PROJECT · NO DIRECT WORKER-TO-WORKER TALK)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#FFFDF5;strokeColor=#D99B43;strokeWidth=2.4;fontColor=#78350F;" vertex="1" parent="1">
+          <mxGeometry x="2290" y="192" width="1580" height="1170" as="geometry" />
+        </mxCell>
+        <mxCell id="v_31" value="LIVE WORKER — ASYNC, MULTI-THREADED  (1 PER ACTIVE USER + PROJECT)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#ECFDF5;strokeColor=#047857;strokeWidth=2.2;fontColor=#064E3B;fontSize=12.8;" vertex="1" parent="v_30">
+          <mxGeometry x="42" y="66" width="1496" height="488" as="geometry" />
+        </mxCell>
+        <mxCell id="v_32" value="&lt;b&gt;Worker IPC Receiver &amp;amp; Thread Dispatcher&lt;/b&gt;  &lt;font style=&#x27;font-size:10.3px;color:#065F46;&#x27;&gt;(No internal job queue — runs Orchestrator-granted lane slots &amp;amp; marks &lt;b&gt;kill-job&lt;/b&gt; dead immediately)&lt;/font&gt;" style="rounded=1;arcSize=18;whiteSpace=wrap;html=1;fontSize=11;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=1.8;fontColor=#064E3B;" vertex="1" parent="v_31">
+          <mxGeometry x="34" y="48" width="1428" height="56" as="geometry" />
+        </mxCell>
+        <mxCell id="v_33" value="&lt;b&gt;Interactive Preview &amp;amp; ROI&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.2px;color:#334155;&#x27;&gt;Dedicated lane · Highest priority&lt;br&gt;Pre-op Quality applied to ROI first&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_31">
+          <mxGeometry x="34" y="136" width="450" height="116" as="geometry" />
+        </mxCell>
+        <mxCell id="v_34" value="&lt;b&gt;Background Decode &amp;amp; Prep&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.2px;color:#334155;&#x27;&gt;Bounded lane · Never starves Live&lt;br&gt;Honors &lt;b&gt;kill-job&lt;/b&gt; between steps&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_31">
+          <mxGeometry x="523" y="136" width="450" height="116" as="geometry" />
+        </mxCell>
+        <mxCell id="v_35" value="&lt;b&gt;Thumbs &amp;amp; Switching Previews&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.2px;color:#334155;&#x27;&gt;Bounded lane · Feeds FE 2-tier cache&lt;br&gt;Supports instant photo switching&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_31">
+          <mxGeometry x="1012" y="136" width="450" height="116" as="geometry" />
+        </mxCell>
+        <mxCell id="v_36" value="&lt;b&gt;Priority Compute Gate &amp;amp; Single-Flight Frame Cache&lt;/b&gt;  &lt;font style=&#x27;font-size:10.2px;color:#065F46;&#x27;&gt;(Interactive always wins GPU/CPU · Concurrent threads share one decoded frame — no double-decode)&lt;/font&gt;" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=18;whiteSpace=wrap;html=1;fontSize=10.8;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=1.8;fontColor=#78350F;" vertex="1" parent="v_31">
+          <mxGeometry x="34" y="286" width="1428" height="62" as="geometry" />
+        </mxCell>
+        <mxCell id="v_37" value="&lt;b&gt;Atomic Image Engine  (Swappable Compute / Denoiser / Decoder / Codec)&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.2px;color:#334155;&#x27;&gt;Writes versioned previews atomically to Shared Preview Cache → emits done / cancelled / progress event&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;" vertex="1" parent="v_31">
+          <mxGeometry x="34" y="378" width="1428" height="84" as="geometry" />
+        </mxCell>
+        <mxCell id="v_38" value="EXPORT WORKER — SEPARATE PROCESS, ON-DEMAND  (PER USER + PROJECT)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#FDF2F8;strokeColor=#BE185D;strokeWidth=2.2;fontColor=#831843;fontSize=12.8;" vertex="1" parent="v_30">
+          <mxGeometry x="42" y="588" width="1496" height="250" as="geometry" />
+        </mxCell>
+        <mxCell id="v_39" value="&lt;b&gt;Full-Resolution Export Engine&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Runs from &lt;b&gt;frozen edit snapshot&lt;/b&gt; · Dedicated GPU slot or &lt;b&gt;CPU-capped mode&lt;/b&gt;&lt;br&gt;Supports &lt;b&gt;kill-job&lt;/b&gt; (cancel export) &amp;amp; emits per-photo progress&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#BE185D;strokeWidth=2;fontColor=#831843;" vertex="1" parent="v_38">
+          <mxGeometry x="34" y="62" width="692" height="146" as="geometry" />
+        </mxCell>
+        <mxCell id="v_40" value="&lt;b&gt;Export Output Writer&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Writes full-res output to dedicated Export Store (never evicted by previews)&lt;br&gt;&lt;i&gt;Orchestrator Supervisor solely controls idle shutdown handshake&lt;/i&gt;&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#BE185D;strokeWidth=2;fontColor=#831843;" vertex="1" parent="v_38">
+          <mxGeometry x="770" y="62" width="692" height="146" as="geometry" />
+        </mxCell>
+        <mxCell id="v_41" value="OTHER ISOLATED INSTANCES  (MANAGED BY SAME ORCHESTRATOR — MULTI-GPU READY)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F8FAFC;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=6 4;fontColor=#334155;fontSize=12.2;" vertex="1" parent="v_30">
+          <mxGeometry x="42" y="874" width="1496" height="248" as="geometry" />
+        </mxCell>
+        <mxCell id="v_42" value="&lt;b&gt;User B · Project 2&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#475569;&#x27;&gt;Isolated Live + Export Workers&lt;br&gt;Dedicated GPU Slot 1&lt;br&gt;&lt;i&gt;Own lanes &amp;amp; state · Zero bleed&lt;/i&gt;&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.06;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;fontColor=#1E293B;" vertex="1" parent="v_41">
+          <mxGeometry x="34" y="64" width="448" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="v_43" value="&lt;b&gt;User C · Project 3&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#475569;&#x27;&gt;Isolated Live + Export Workers&lt;br&gt;Dedicated GPU Slot 2&lt;br&gt;&lt;i&gt;Own lanes &amp;amp; state · Zero bleed&lt;/i&gt;&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.06;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;fontColor=#1E293B;" vertex="1" parent="v_41">
+          <mxGeometry x="524" y="64" width="448" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="v_44" value="&lt;b&gt;User D · Project N&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#475569;&#x27;&gt;Isolated Live + Export Workers&lt;br&gt;GPU Slot N or CPU-Capped&lt;br&gt;&lt;i&gt;Own lanes &amp;amp; state · Zero bleed&lt;/i&gt;&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.06;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;fontColor=#1E293B;" vertex="1" parent="v_41">
+          <mxGeometry x="1014" y="64" width="448" height="144" as="geometry" />
+        </mxCell>
+        <mxCell id="v_45" value="SPLIT CACHES, PROJECT MEDIA &amp;amp; DEPLOYMENT SCOPE  (DECOUPLED BOUNDARIES)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F7F4FF;strokeColor=#8B75D6;strokeWidth=2.2;fontColor=#4C1D95;" vertex="1" parent="1">
+          <mxGeometry x="50" y="1498" width="3820" height="382" as="geometry" />
+        </mxCell>
+        <mxCell id="v_46" value="&lt;b&gt;Shared Preview Cache&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.2px;color:#334155;&#x27;&gt;Ephemeral previews &amp;amp; stage checkpoints&lt;br&gt;Versioned immutable keys · Stream-pinned&lt;br&gt;&lt;i&gt;Bounded LRU · Orphan GC by Orchestrator&lt;/i&gt;&lt;/font&gt;" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2.2;fontColor=#064E3B;" vertex="1" parent="v_45">
+          <mxGeometry x="44" y="78" width="704" height="236" as="geometry" />
+        </mxCell>
+        <mxCell id="v_47" value="&lt;b&gt;Export Output Store&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.2px;color:#831843;&#x27;&gt;Dedicated store for full-res exports&lt;br&gt;Never evicted by live preview churn&lt;br&gt;&lt;i&gt;User folder or TTL-managed remote link&lt;/i&gt;&lt;/font&gt;" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FDF2F8;strokeColor=#BE185D;strokeWidth=2.2;fontColor=#831843;" vertex="1" parent="v_45">
+          <mxGeometry x="796" y="78" width="704" height="236" as="geometry" />
+        </mxCell>
+        <mxCell id="v_48" value="&lt;b&gt;Project Media Storage + Staging&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.2px;color:#881337;&#x27;&gt;Full RAWs stay strictly on Backend&lt;br&gt;Local read-through staging avoids double-fetch&lt;br&gt;&lt;i&gt;Swappable: Local Disk · NAS · Cloud&lt;/i&gt;&lt;/font&gt;" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFF1F2;strokeColor=#BE123C;strokeWidth=2.4;fontColor=#881337;" vertex="1" parent="v_45">
+          <mxGeometry x="1548" y="78" width="720" height="236" as="geometry" />
+        </mxCell>
+        <mxCell id="v_49" value="&lt;b&gt;Isolated Project State Store&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.2px;color:#334155;&#x27;&gt;1 person per project · Gesture-boundary Undo&lt;br&gt;&lt;b&gt;Orchestrator-local or DB service only&lt;/b&gt;&lt;br&gt;&lt;i&gt;(Never raw-file DB on SMB/NFS/Object store)&lt;/i&gt;&lt;/font&gt;" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#F3EEFF;strokeColor=#7C3AED;strokeWidth=2;fontColor=#2E1065;" vertex="1" parent="v_45">
+          <mxGeometry x="2316" y="78" width="704" height="236" as="geometry" />
+        </mxCell>
+        <mxCell id="v_50" value="&lt;b&gt;Intentional v5 Scope&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.6px;color:#7F1D1D;&#x27;&gt;&lt;b&gt;Same-machine backend today:&lt;/b&gt; local IPC&lt;br&gt;+ local caches — zero external broker yet.&lt;br&gt;&lt;br&gt;&lt;b&gt;Accepted trade-off:&lt;/b&gt; Single Orchestrator&lt;br&gt;SPOF is OK for now; crash isolation sits&lt;br&gt;at the per-(user + project) worker boundary.&lt;/font&gt;" style="shape=card;size=18;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FEF2F2;strokeColor=#DC2626;strokeWidth=2;fontColor=#7F1D1D;" vertex="1" parent="v_45">
+          <mxGeometry x="3068" y="78" width="708" height="236" as="geometry" />
+        </mxCell>
+        <mxCell id="e_51" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1D4ED8;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#1D4ED8;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_16" target="v_17">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_52" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;startArrow=blockThin;startFill=1;startSize=7;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_17" target="v_18">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_53" value="hit / store" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7C3AED;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#7C3AED;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=5 3;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_17" target="v_19">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="22" y="281" />
+              <mxPoint x="22" y="657" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_54" value="cached preview" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7C3AED;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#7C3AED;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=5 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_18" target="v_19">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_55" value="commands" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1D4ED8;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#1D4ED8;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.25;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_17" target="v_20">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="708" y="281" />
+              <mxPoint x="708" y="835" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_56" value="media / status" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.8;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_20" target="v_18">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="22" y="867" />
+              <mxPoint x="22" y="494" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_57" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748B;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#64748B;fontStyle=1;labelBackgroundColor=#FFFFFF;startArrow=blockThin;startFill=1;startSize=7;dashed=1;dashPattern=4 3;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.82;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_21" target="v_17">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="12" y="1053" />
+              <mxPoint x="12" y="317" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_58" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748B;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#64748B;fontStyle=1;labelBackgroundColor=#FFFFFF;startArrow=blockThin;startFill=1;startSize=7;dashed=1;dashPattern=4 3;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_21" target="v_20">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_59" value="Control &amp;amp; Live Events
+(API / WebSocket)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1D4ED8;strokeWidth=2.3;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#1D4ED8;fontStyle=1;labelBackgroundColor=#FFFFFF;startArrow=blockThin;startFill=1;startSize=7;exitX=1;exitY=0.3;exitDx=0;exitDy=0;entryX=0;entryY=0.78;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_20" target="v_23">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="842" y="1034" />
+              <mxPoint x="842" y="347" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_60" value="Versioned Media
+Delivery Stream" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.3;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.3;exitDx=0;exitDy=0;entryX=1;entryY=0.72;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_23" target="v_20">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="888" y="294" />
+              <mxPoint x="888" y="1087" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_61" value="all jobs (incl. Export)" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1D4ED8;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#1D4ED8;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.24;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_23" target="v_24">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_62" value="backpressure" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#DC2626;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0.1;exitY=0;exitDx=0;exitDy=0;entryX=0.1;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_24" target="v_23">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="97" y="212" />
+              <mxPoint x="153" y="212" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_63" value="edits / fence" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7C3AED;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#7C3AED;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0.86;exitY=1;exitDx=0;exitDy=0;entryX=0.86;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_23" target="v_27">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="964" y="212" />
+              <mxPoint x="1043" y="212" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_64" value="coalesce" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1D4ED8;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#1D4ED8;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_24" target="v_25">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_65" value="slot / GPU check" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=5 3;exitX=0.18;exitY=1;exitDx=0;exitDy=0;entryX=0.82;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_25" target="v_26">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="697" y="428" />
+              <mxPoint x="463" y="428" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_66" value="crash clear" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0;exitY=0.3;exitDx=0;exitDy=0;entryX=0.02;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_26" target="v_23">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="22" y="516" />
+              <mxPoint x="22" y="180" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_67" value="frozen snapshot" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7C3AED;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#7C3AED;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_27" target="v_25">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_68" value="latest rev" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7C3AED;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#7C3AED;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0.9;exitY=1;exitDx=0;exitDy=0;entryX=0.9;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_25" target="v_28">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1128" y="392" />
+              <mxPoint x="1128" y="692" />
+              <mxPoint x="1007" y="692" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_69" value="dispatch / kill" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1D4ED8;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#1D4ED8;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.98;exitY=0.72;exitDx=0;exitDy=0;entryX=0.98;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_25" target="v_29">
+          <mxGeometry x="0.35" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1140" y="350" />
+              <mxPoint x="1140" y="938" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_70" value="done / progress / cancelled" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_29" target="v_28">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_71" value="stream" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.015;exitY=0;exitDx=0;exitDy=0;entryX=0.05;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="v_22" source="v_28" target="v_23">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="34" y="718" />
+              <mxPoint x="34" y="180" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_72" value="clean jobs
+&amp;amp; kill-job" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#1D4ED8;strokeWidth=2.4;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#1D4ED8;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.25;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_29" target="v_32">
+          <mxGeometry x="-0.25" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2176" y="1166" />
+              <mxPoint x="2176" y="334" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_73" value="export job
++ kill-job" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.62;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_29" target="v_39">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2204" y="1221" />
+              <mxPoint x="2204" y="915" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_74" value="done / progress" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.1;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_37" target="v_29">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2142" y="678" />
+              <mxPoint x="2142" y="1144" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_75" value="progress / done" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=1;entryY=0.88;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_40" target="v_29">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="3448" y="1020" />
+              <mxPoint x="2238" y="1020" />
+              <mxPoint x="2238" y="1259" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_76" value="spawn / idle stop / GPU slot" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=5 3;exitX=0.5;exitY=0;exitDx=0;exitDy=0;entryX=0.12;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_26" target="v_31">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1250" y="162" />
+              <mxPoint x="2512" y="162" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_77" value="spawn / GPU or CPU / idle stop" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=5 3;exitX=0;exitY=0.78;exitDx=0;exitDy=0;entryX=0;entryY=0.18;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_26" target="v_38">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="926" y="792" />
+              <mxPoint x="926" y="1384" />
+              <mxPoint x="2264" y="1384" />
+              <mxPoint x="2264" y="825" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_78" value="fan-out" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#64748B;strokeWidth=1.6;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#64748B;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 4;exitX=1;exitY=0.45;exitDx=0;exitDy=0;entryX=0;entryY=0.45;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_29" target="v_41">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2220" y="1196" />
+              <mxPoint x="2220" y="1178" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_79" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.18;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_31" source="v_32" target="v_33">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_80" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_31" source="v_32" target="v_34">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_81" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.82;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_31" source="v_32" target="v_35">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_82" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.18;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_31" source="v_33" target="v_36">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_83" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_31" source="v_34" target="v_36">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_84" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.82;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_31" source="v_35" target="v_36">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_85" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_31" source="v_36" target="v_37">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_86" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_38" source="v_39" target="v_40">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_87" value="atomic preview write" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.98;exitY=1;exitDx=0;exitDy=0;entryX=0.45;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_37" target="v_46">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="3766" y="1412" />
+              <mxPoint x="411" y="1412" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_88" value="export output" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.94;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_40" target="v_47">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="3754" y="1434" />
+              <mxPoint x="1198" y="1434" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_89" value="read &amp;amp; pin stream" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7C3AED;strokeWidth=2.1;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#7C3AED;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=0.25;exitY=0;exitDx=0;exitDy=0;entryX=0.18;entryY=1;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_46" target="v_28">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="270" y="1456" />
+              <mxPoint x="1188" y="1456" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_90" value="staged RAW read" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE123C;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE123C;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=5 3;exitX=0.72;exitY=1;exitDx=0;exitDy=0;entryX=0.4;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_37" target="v_48">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="3394" y="1468" />
+              <mxPoint x="1886" y="1468" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_91" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE123C;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE123C;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=5 3;exitX=0.2;exitY=1;exitDx=0;exitDy=0;entryX=0.7;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_39" target="v_48">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="2504" y="1480" />
+              <mxPoint x="2102" y="1480" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_92" value="project state" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7C3AED;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#7C3AED;fontStyle=1;labelBackgroundColor=#FFFFFF;startArrow=blockThin;startFill=1;startSize=7;dashed=1;dashPattern=4 3;exitX=0.82;exitY=1;exitDx=0;exitDy=0;entryX=0.35;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="v_27" target="v_49">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1972" y="1396" />
+              <mxPoint x="2612" y="1396" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram name="Event, Job &amp; Result Flow (v5)" id="P2n5q7k-GVFvNoAHo8aM">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="3320" pageHeight="1560" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="v_1" value="&lt;b&gt;Event, Job &amp;amp; Result Flows — End-to-End User Journeys&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.5px;color:#CBD5E1;&#x27;&gt;Every flow starts with a user action · Edit-state fence before Export · Scoped backpressure · Immediate cancel &amp;amp; crash recovery&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0F172A;strokeColor=#0F172A;fontColor=#F8FAFC;align=left;verticalAlign=middle;spacingLeft=26;fontSize=20;" vertex="1" parent="1">
+          <mxGeometry x="50" y="24" width="3220" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="v_2" value="1. LIVE EDITING  (SLIDERS, COLOR, FILM CONTROLS, CROP)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=12;fontSize=13;fontStyle=1;fillColor=#F0F9FF;strokeColor=#0284C7;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="50" y="148" width="3220" height="304" as="geometry" />
+        </mxCell>
+        <mxCell id="v_3" value="User adjusts&lt;br&gt;a control" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#E0F2FE;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;fontSize=11.3;" vertex="1" parent="v_2">
+          <mxGeometry x="46" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_4" value="FE updates UI&lt;br&gt;immediately&lt;br&gt;&lt;i&gt;(smooth feedback)&lt;/i&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#3B82F6;strokeWidth=2;fontColor=#0F172A;fontSize=11.3;" vertex="1" parent="v_2">
+          <mxGeometry x="446" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_5" value="Orchestrator&lt;br&gt;coalesces bursts &amp;amp;&lt;br&gt;mints revision ID" style="shape=mxgraph.flowchart.direct_data;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontColor=#1E3A8A;fontSize=11.3;" vertex="1" parent="v_2">
+          <mxGeometry x="846" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_6" value="Pushes clean job&lt;br&gt;(free lane slot) +&lt;br&gt;&lt;b&gt;kill-job&lt;/b&gt; if stale" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=22;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=2;fontColor=#78350F;fontSize=11.3;" vertex="1" parent="v_2">
+          <mxGeometry x="1246" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_7" value="Live Worker&lt;br&gt;renders ROI async&lt;br&gt;&lt;i&gt;(Priority Gate)&lt;/i&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;fontSize=11.3;" vertex="1" parent="v_2">
+          <mxGeometry x="1646" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_8" value="Writes versioned&lt;br&gt;preview atomically&lt;br&gt;to Preview Cache" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2.2;fontColor=#064E3B;fontSize=11.3;" vertex="1" parent="v_2">
+          <mxGeometry x="2046" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_9" value="Orchestrator pins,&lt;br&gt;drops stale replies&lt;br&gt;&amp;amp; streams latest" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2.2;fontColor=#0F172A;fontSize=11.3;" vertex="1" parent="v_2">
+          <mxGeometry x="2446" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_10" value="FE checks rev &amp;amp;&lt;br&gt;updates canvas&lt;br&gt;&lt;i&gt;(caches low-res)&lt;/i&gt;" style="shape=mxgraph.flowchart.display;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#F0F9FF;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;spacingLeft=16;fontSize=11.3;" vertex="1" parent="v_2">
+          <mxGeometry x="2846" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="e_11" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_3" target="v_4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_12" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_4" target="v_5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_13" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_5" target="v_6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_14" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_6" target="v_7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_15" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_7" target="v_8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_16" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_8" target="v_9">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_17" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_9" target="v_10">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="v_18" value="2. OPEN PROJECT &amp;amp; SWITCH PHOTO  (INSTANT FEEL + MULTI-THREADED PREP)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=12;fontSize=13;fontStyle=1;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="50" y="486" width="3220" height="304" as="geometry" />
+        </mxCell>
+        <mxCell id="v_19" value="User opens project&lt;br&gt;or clicks a photo" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#E0F2FE;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;fontSize=11.3;" vertex="1" parent="v_18">
+          <mxGeometry x="46" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_20" value="FE checks 2-tier&lt;br&gt;cache for thumb &amp;amp;&lt;br&gt;low-res preview" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#F3EEFF;strokeColor=#7C3AED;strokeWidth=2;fontColor=#2E1065;fontSize=11.3;" vertex="1" parent="v_18">
+          <mxGeometry x="446" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_21" value="Instant display&lt;br&gt;if cached; loader&lt;br&gt;only if not ready" style="rhombus;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FEF9C3;strokeColor=#CA8A04;strokeWidth=2;fontColor=#713F12;spacing=10;fontSize=11.3;" vertex="1" parent="v_18">
+          <mxGeometry x="846" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_22" value="Orchestrator ranks&lt;br&gt;active photo ahead&lt;br&gt;of prep lanes" style="shape=mxgraph.flowchart.direct_data;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#DBEAFE;strokeColor=#2563EB;strokeWidth=2;fontColor=#1E3A8A;fontSize=11.3;" vertex="1" parent="v_18">
+          <mxGeometry x="1246" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_23" value="Live Worker uses&lt;br&gt;single-flight frame&lt;br&gt;cache across threads" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;fontSize=11.3;" vertex="1" parent="v_18">
+          <mxGeometry x="1646" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_24" value="Prep yields at&lt;br&gt;Priority Gate when&lt;br&gt;user edits live" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FEE2E2;strokeColor=#DC2626;strokeWidth=2;fontColor=#991B1B;fontSize=11.3;" vertex="1" parent="v_18">
+          <mxGeometry x="2046" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_25" value="Versioned thumbs&lt;br&gt;&amp;amp; previews saved&lt;br&gt;to Preview Cache" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2.2;fontColor=#064E3B;fontSize=11.3;" vertex="1" parent="v_18">
+          <mxGeometry x="2446" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_26" value="FE updates canvas&lt;br&gt;&amp;amp; warms 2-tier&lt;br&gt;switching cache" style="shape=mxgraph.flowchart.display;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#F0F9FF;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;spacingLeft=16;fontSize=11.3;" vertex="1" parent="v_18">
+          <mxGeometry x="2846" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="e_27" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_18" source="v_19" target="v_20">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_28" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_18" source="v_20" target="v_21">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_29" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_18" source="v_21" target="v_22">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_30" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_18" source="v_22" target="v_23">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_31" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_18" source="v_23" target="v_24">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_32" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_18" source="v_24" target="v_25">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_33" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_18" source="v_25" target="v_26">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="v_34" value="3. FULL-RESOLUTION EXPORT  (FENCED SNAPSHOT, ISOLATED, CANCELABLE)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=12;fontSize=13;fontStyle=1;fillColor=#FDF2F8;strokeColor=#BE185D;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="50" y="824" width="3220" height="304" as="geometry" />
+        </mxCell>
+        <mxCell id="v_35" value="User clicks&lt;br&gt;Export selected&lt;br&gt;photos" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#E0F2FE;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;fontSize=11.3;" vertex="1" parent="v_34">
+          <mxGeometry x="46" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_36" value="FE flushes pending&lt;br&gt;edits; Orchestrator&lt;br&gt;applies &lt;b&gt;edit fence&lt;/b&gt;" style="shape=note;size=16;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#8B75D6;strokeWidth=1.8;fontColor=#2E1065;fontSize=11.3;" vertex="1" parent="v_34">
+          <mxGeometry x="446" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_37" value="Freezes immutable&lt;br&gt;snapshot &amp;amp; grants&lt;br&gt;GPU or CPU slot" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=22;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=2;fontColor=#78350F;fontSize=11.3;" vertex="1" parent="v_34">
+          <mxGeometry x="846" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_38" value="Supervisor spawns&lt;br&gt;or reuses isolated&lt;br&gt;Export Worker" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#BE185D;strokeWidth=2;fontColor=#831843;fontSize=11.3;" vertex="1" parent="v_34">
+          <mxGeometry x="1246" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_39" value="Renders full-res;&lt;br&gt;emits progress;&lt;br&gt;honors &lt;b&gt;kill-job&lt;/b&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#BE185D;strokeWidth=2;fontColor=#831843;fontSize=11.3;" vertex="1" parent="v_34">
+          <mxGeometry x="1646" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_40" value="Writes to dedicated&lt;br&gt;Export Output Store&lt;br&gt;&lt;i&gt;(never evicted)&lt;/i&gt;" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FDF2F8;strokeColor=#BE185D;strokeWidth=2.2;fontColor=#831843;fontSize=11.3;" vertex="1" parent="v_34">
+          <mxGeometry x="2046" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_41" value="Orchestrator sends&lt;br&gt;progress &amp;amp; done&lt;br&gt;updates to FE" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2.2;fontColor=#0F172A;fontSize=11.3;" vertex="1" parent="v_34">
+          <mxGeometry x="2446" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_42" value="Supervisor stops&lt;br&gt;idle Export Worker&lt;br&gt;via handshake" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#DCFCE7;strokeColor=#15803D;strokeWidth=2;fontColor=#14532D;fontSize=11.3;" vertex="1" parent="v_34">
+          <mxGeometry x="2846" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="e_43" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_34" source="v_35" target="v_36">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_44" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_34" source="v_36" target="v_37">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_45" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_34" source="v_37" target="v_38">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_46" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_34" source="v_38" target="v_39">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_47" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_34" source="v_39" target="v_40">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_48" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_34" source="v_40" target="v_41">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_49" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#BE185D;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#BE185D;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_34" source="v_41" target="v_42">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="v_50" value="4. SCOPED BACKPRESSURE, CANCELLATION &amp;amp; CRASH RECOVERY" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=12;fontSize=13;fontStyle=1;fillColor=#FEF2F2;strokeColor=#DC2626;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="1">
+          <mxGeometry x="50" y="1162" width="3220" height="304" as="geometry" />
+        </mxCell>
+        <mxCell id="v_51" value="Burst load, slow&lt;br&gt;call, or worker&lt;br&gt;failure occurs" style="shape=card;size=18;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FEF2F2;strokeColor=#DC2626;strokeWidth=2;fontColor=#7F1D1D;fontSize=11.3;" vertex="1" parent="v_50">
+          <mxGeometry x="46" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_52" value="Scoped by class?&lt;br&gt;Prep/Export pause&lt;br&gt;&lt;i&gt;never blocks Live&lt;/i&gt;" style="rhombus;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FEF9C3;strokeColor=#CA8A04;strokeWidth=2;fontColor=#713F12;spacing=10;fontSize=11.3;" vertex="1" parent="v_50">
+          <mxGeometry x="446" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_53" value="FE shows loader /&lt;br&gt;paused indicator&lt;br&gt;&lt;i&gt;(Cancel bypasses)&lt;/i&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#3B82F6;strokeWidth=2;fontColor=#0F172A;fontSize=11.3;" vertex="1" parent="v_50">
+          <mxGeometry x="846" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_54" value="Outdated job?&lt;br&gt;Orchestrator marks&lt;br&gt;dead &amp;amp; sends &lt;b&gt;kill-job&lt;/b&gt;" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FEE2E2;strokeColor=#DC2626;strokeWidth=2;fontColor=#991B1B;fontSize=11.3;" vertex="1" parent="v_50">
+          <mxGeometry x="1246" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_55" value="Worker aborts&lt;br&gt;cleanly; late output&lt;br&gt;silently discarded" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;fontSize=11.3;" vertex="1" parent="v_50">
+          <mxGeometry x="1646" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_56" value="Worker crashed?&lt;br&gt;Supervisor clears&lt;br&gt;stuck FE loaders" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=22;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=2;fontColor=#78350F;fontSize=11.3;" vertex="1" parent="v_50">
+          <mxGeometry x="2046" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_57" value="Respawns worker;&lt;br&gt;prioritizes active&lt;br&gt;photo cleanly" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#DCFCE7;strokeColor=#15803D;strokeWidth=2;fontColor=#14532D;fontSize=11.3;" vertex="1" parent="v_50">
+          <mxGeometry x="2446" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="v_58" value="Suspect bad file?&lt;br&gt;Re-runs solo; then&lt;br&gt;quarantines safely" style="shape=card;size=18;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FEF2F2;strokeColor=#DC2626;strokeWidth=2;fontColor=#7F1D1D;fontSize=11.3;" vertex="1" parent="v_50">
+          <mxGeometry x="2846" y="78" width="332" height="174" as="geometry" />
+        </mxCell>
+        <mxCell id="e_59" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#DC2626;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_50" source="v_51" target="v_52">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_60" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#DC2626;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_50" source="v_52" target="v_53">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_61" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#DC2626;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_50" source="v_53" target="v_54">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_62" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#DC2626;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_50" source="v_54" target="v_55">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_63" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#DC2626;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_50" source="v_55" target="v_56">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_64" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#DC2626;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_50" source="v_56" target="v_57">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_65" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#DC2626;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#DC2626;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_50" source="v_57" target="v_58">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram name="Atomic Pipeline &amp; Pre-Op ROI (v5)" id="K9x3R0i-PreOpQualSpec">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="3440" pageHeight="1500" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="v_1" value="&lt;b&gt;Inside Every Worker — Atomic Pipeline, Pre-Op Quality ROI &amp;amp; Swappable Parts&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.5px;color:#CBD5E1;&#x27;&gt;Section 1 and Section 2 share ONE aligned stage order · Halo preserved before scaling · Post-crop Vignette parity with full-res export&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0F172A;strokeColor=#0F172A;fontColor=#F8FAFC;align=left;verticalAlign=middle;spacingLeft=26;fontSize=20;" vertex="1" parent="1">
+          <mxGeometry x="50" y="24" width="3340" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="v_2" value="1. PRE-OP QUALITY &amp;amp; ROI RULE  (HALO INCLUDED BEFORE SCALING — TRUE-TO-EXPORT PARITY)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F4F8FF;strokeColor=#5E8CD6;strokeWidth=2.4;fontColor=#1E3A8A;" vertex="1" parent="1">
+          <mxGeometry x="50" y="146" width="3340" height="412" as="geometry" />
+        </mxCell>
+        <mxCell id="v_3" value="&lt;b&gt;Full Source &amp;amp; Analysis&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Stays strictly on backend&lt;br&gt;Lightweight full-frame context&lt;br&gt;computed once &amp;amp; reused&lt;/font&gt;" style="shape=cylinder3;boundedLbl=1;backgroundOutline=1;size=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFF1F2;strokeColor=#BE123C;strokeWidth=2.4;fontColor=#881337;" vertex="1" parent="v_2">
+          <mxGeometry x="46" y="84" width="478" height="178" as="geometry" />
+        </mxCell>
+        <mxCell id="v_4" value="&lt;b&gt;Select ROI + Halo Margin&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Pick visible region or crop box&lt;br&gt;&lt;i&gt;with surrounding margin intact&lt;/i&gt;&lt;br&gt;for glow, blur &amp;amp; sharpen&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#0284C7;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="v_2">
+          <mxGeometry x="600" y="84" width="478" height="178" as="geometry" />
+        </mxCell>
+        <mxCell id="v_5" value="&lt;b&gt;Apply Pre-Op Quality Scale&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Scale derived from inner ROI&lt;br&gt;&amp;amp; user Quality setting — applied&lt;br&gt;&lt;i&gt;before&lt;/i&gt; any edit stage runs&lt;/font&gt;" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=22;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=2;fontColor=#78350F;" vertex="1" parent="v_2">
+          <mxGeometry x="1154" y="84" width="478" height="178" as="geometry" />
+        </mxCell>
+        <mxCell id="v_6" value="&lt;b&gt;Run Edit Stages&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Cleanup, Tone, Color, Film Sim&lt;br&gt;&amp;amp; Optics using unrotated&lt;br&gt;full-frame scene context&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_2">
+          <mxGeometry x="1708" y="84" width="478" height="178" as="geometry" />
+        </mxCell>
+        <mxCell id="v_7" value="&lt;b&gt;Rotate, Trim &amp;amp; Vignette&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Apply final rotate, trim halo&lt;br&gt;margin, then post-crop Vignette&lt;br&gt;to match full-res export&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#0284C7;strokeWidth=2;fontColor=#0F172A;" vertex="1" parent="v_2">
+          <mxGeometry x="2262" y="84" width="478" height="178" as="geometry" />
+        </mxCell>
+        <mxCell id="v_8" value="&lt;b&gt;Encode &amp;amp; Deliver&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10.3px;color:#334155;&#x27;&gt;Realistic grain, glow &amp;amp; detail&lt;br&gt;matching the exported image&lt;br&gt;at interactive speed&lt;/font&gt;" style="shape=mxgraph.flowchart.display;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#F0F9FF;strokeColor=#0284C7;strokeWidth=2;fontColor=#0C4A6E;spacingLeft=16;" vertex="1" parent="v_2">
+          <mxGeometry x="2816" y="84" width="478" height="178" as="geometry" />
+        </mxCell>
+        <mxCell id="e_9" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_3" target="v_4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_10" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_4" target="v_5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_11" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_5" target="v_6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_12" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_6" target="v_7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_13" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#0284C7;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#0284C7;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_2" source="v_7" target="v_8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="v_14" value="&lt;b&gt;Consistency guarantee:&lt;/b&gt; Because the &lt;b&gt;halo margin stays intact before scaling&lt;/b&gt; and final rotation + post-crop Vignette run &lt;i&gt;after&lt;/i&gt; Optics, editing a zoomed view or crop matches the final full-res export seamlessly — while only computing the pixels you&#x27;re actually looking at." style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fontSize=11.5;fillColor=#FFFFFF;strokeColor=#3B82F6;strokeWidth=1.6;fontColor=#1E3A8A;spacing=14;" vertex="1" parent="v_2">
+          <mxGeometry x="46" y="304" width="3248" height="76" as="geometry" />
+        </mxCell>
+        <mxCell id="v_15" value="2. ATOMIC STAGE PIPELINE  (SMALL, INDEPENDENT, CANCELABLE, VERSION-CACHED STEPS)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F2FBF5;strokeColor=#3E9B63;strokeWidth=2.4;fontColor=#14532D;" vertex="1" parent="1">
+          <mxGeometry x="50" y="600" width="3340" height="398" as="geometry" />
+        </mxCell>
+        <mxCell id="v_16" value="&lt;b&gt;1. Decode&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Read source image&lt;br&gt;&amp;amp; metadata&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="46" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="v_17" value="&lt;b&gt;2. Analyze&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Full-frame tone &amp;amp;&lt;br&gt;noise context (once)&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="414" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="v_18" value="&lt;b&gt;3. ROI + Quality&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Select ROI + halo &amp;amp;&lt;br&gt;pre-op Quality scale&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="782" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="v_19" value="&lt;b&gt;4. Denoise&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Optional digital&lt;br&gt;noise cleanup&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="1150" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="v_20" value="&lt;b&gt;5. Tone &amp;amp; Color&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Exposure, contrast,&lt;br&gt;curves &amp;amp; grade&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="1518" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="v_21" value="&lt;b&gt;6. Film Sim&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Emulsion look &amp;amp;&lt;br&gt;modern / classic&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="1886" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="v_22" value="&lt;b&gt;7. Optics&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Bloom, halation&lt;br&gt;&amp;amp; detail sharpen&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="2254" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="v_23" value="&lt;b&gt;8. Final Crop&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Rotate, trim halo &amp;amp;&lt;br&gt;post-crop Vignette&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="2622" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="v_24" value="&lt;b&gt;9. Encode&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:10px;color:#334155;&#x27;&gt;Fast preview or&lt;br&gt;full-res export&lt;/font&gt;" style="shape=process;backgroundOutline=1;size=0.07;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;fontColor=#064E3B;" vertex="1" parent="v_15">
+          <mxGeometry x="2990" y="94" width="304" height="166" as="geometry" />
+        </mxCell>
+        <mxCell id="e_25" value="kill?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=9.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_16" target="v_17">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_26" value="kill?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=9.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_17" target="v_18">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_27" value="kill?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=9.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_18" target="v_19">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_28" value="kill?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=9.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_19" target="v_20">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_29" value="kill?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=9.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_20" target="v_21">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_30" value="kill?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=9.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_21" target="v_22">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_31" value="kill?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=9.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_22" target="v_23">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_32" value="kill?" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#059669;strokeWidth=2.2;endArrow=blockThin;endFill=1;endSize=7;fontSize=9.2;fontColor=#059669;fontStyle=1;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="v_15" source="v_23" target="v_24">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="v_33" value="&lt;b&gt;kill-job checkpoints &amp;amp; versioned caching:&lt;/b&gt; Between every stage, the worker checks cancellation — stale renders stop immediately. Stage cache keys include source identity, edits, Quality/ROI, and stage/plugin version so swapping a denoiser or updating a RAW never serves stale cached pixels." style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fontSize=11.5;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=1.6;fontColor=#065F46;spacing=14;" vertex="1" parent="v_15">
+          <mxGeometry x="46" y="294" width="3248" height="72" as="geometry" />
+        </mxCell>
+        <mxCell id="v_34" value="3. SWAPPABLE BUILDING BLOCKS  (CHANGE ONE TOOL WITHOUT TOUCHING THE REST OF THE SYSTEM)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F7F4FF;strokeColor=#8B75D6;strokeWidth=2.2;fontColor=#4C1D95;" vertex="1" parent="1">
+          <mxGeometry x="50" y="1040" width="3340" height="404" as="geometry" />
+        </mxCell>
+        <mxCell id="v_35" value="&lt;b style=&#x27;font-size:13px;color:#4C1D95;&#x27;&gt;Compute Engine&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:11px;color:#334155;&#x27;&gt;Apple GPU · NVIDIA · AMD&lt;br&gt;Vulkan · CPU Fallback&lt;br&gt;&lt;i&gt;No hardware lock-in&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;" vertex="1" parent="v_34">
+          <mxGeometry x="46" y="94" width="492" height="238" as="geometry" />
+        </mxCell>
+        <mxCell id="v_36" value="&lt;b style=&#x27;font-size:13px;color:#4C1D95;&#x27;&gt;Denoiser&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:11px;color:#334155;&#x27;&gt;Classic · Neural · Off&lt;br&gt;&lt;i&gt;Swap or upgrade anytime&lt;br&gt;without changing pipeline&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;" vertex="1" parent="v_34">
+          <mxGeometry x="598" y="94" width="492" height="238" as="geometry" />
+        </mxCell>
+        <mxCell id="v_37" value="&lt;b style=&#x27;font-size:13px;color:#4C1D95;&#x27;&gt;RAW Decoder &amp;amp; Metadata&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:11px;color:#334155;&#x27;&gt;Camera format readers&lt;br&gt;&lt;i&gt;Isolated from film &amp;amp;&lt;br&gt;UI logic&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;" vertex="1" parent="v_34">
+          <mxGeometry x="1150" y="94" width="492" height="238" as="geometry" />
+        </mxCell>
+        <mxCell id="v_38" value="&lt;b style=&#x27;font-size:13px;color:#4C1D95;&#x27;&gt;Image Encoder / Codec&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:11px;color:#334155;&#x27;&gt;Fast previews vs&lt;br&gt;high-fidelity exports&lt;br&gt;&lt;i&gt;Negotiated per need&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;" vertex="1" parent="v_34">
+          <mxGeometry x="1702" y="94" width="492" height="238" as="geometry" />
+        </mxCell>
+        <mxCell id="v_39" value="&lt;b style=&#x27;font-size:13px;color:#4C1D95;&#x27;&gt;Storage &amp;amp; Staging&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:11px;color:#334155;&#x27;&gt;Local Disk · NAS · Cloud&lt;br&gt;&lt;i&gt;Local read-through staging&lt;br&gt;transparent to workers&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;" vertex="1" parent="v_34">
+          <mxGeometry x="2254" y="94" width="492" height="238" as="geometry" />
+        </mxCell>
+        <mxCell id="v_40" value="&lt;b style=&#x27;font-size:13px;color:#4C1D95;&#x27;&gt;Transport &amp;amp; Caches&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:11px;color:#334155;&#x27;&gt;Local IPC &amp;amp; local caches&lt;br&gt;today · Remote later&lt;br&gt;&lt;i&gt;Opaque keys · zero rewrite&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=14;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFFFF;strokeColor=#64748B;strokeWidth=1.8;dashed=1;dashPattern=5 4;fontColor=#1E293B;" vertex="1" parent="v_34">
+          <mxGeometry x="2806" y="94" width="492" height="238" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram name="Isolation &amp; Scaling Model (v5)" id="P5p0rts-HexAdaptersV4">
+    <mxGraphModel dx="1600" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="3320" pageHeight="1500" math="0" shadow="0" background="#FFFFFF">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="v_1" value="&lt;b&gt;Isolation, Multi-GPU Scaling &amp;amp; Key Guarantees in v5  (15 / 15 Review Findings Addressed)&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.5px;color:#CBD5E1;&#x27;&gt;Simple to build cleanly today · Decoupled enough to grow across users, GPUs &amp;amp; machines tomorrow&lt;/font&gt;" style="rounded=1;arcSize=8;whiteSpace=wrap;html=1;fillColor=#0F172A;strokeColor=#0F172A;fontColor=#F8FAFC;align=left;verticalAlign=middle;spacingLeft=26;fontSize=20;" vertex="1" parent="1">
+          <mxGeometry x="50" y="24" width="3220" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="v_2" value="1. ISOLATION BY USER + PROJECT" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F4F8FF;strokeColor=#5E8CD6;strokeWidth=2.4;fontColor=#1E3A8A;" vertex="1" parent="1">
+          <mxGeometry x="50" y="146" width="1040" height="624" as="geometry" />
+        </mxCell>
+        <mxCell id="v_3" value="&lt;b style=&#x27;font-size:14px;color:#059669;&#x27;&gt;User A · Project 1  (Single Active Session)&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12px;color:#1E293B;&#x27;&gt;Dedicated Live Worker + on-demand Export Worker&lt;br&gt;&lt;i&gt;Extra tab on same project gets takeover guard (no conflicts)&lt;br&gt;Idle Live Worker stops cleanly after project close / disconnect&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2;spacing=14;" vertex="1" parent="v_2">
+          <mxGeometry x="48" y="72" width="944" height="154" as="geometry" />
+        </mxCell>
+        <mxCell id="v_4" value="&lt;b style=&#x27;font-size:14px;color:#0284C7;&#x27;&gt;User A · Project 2  (Second Project)&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12px;color:#1E293B;&#x27;&gt;Separate worker pair &amp;amp; separate persisted project state&lt;br&gt;&lt;i&gt;A crash or heavy export here never touches Project 1&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#F0F9FF;strokeColor=#0284C7;strokeWidth=2;spacing=14;" vertex="1" parent="v_2">
+          <mxGeometry x="48" y="254" width="944" height="154" as="geometry" />
+        </mxCell>
+        <mxCell id="v_5" value="&lt;b style=&#x27;font-size:14px;color:#7C3AED;&#x27;&gt;User B · Project 3  (Another User)&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12px;color:#1E293B;&#x27;&gt;Completely isolated processes &amp;amp; workspace&lt;br&gt;&lt;i&gt;No worker-to-worker sharing or cross-bleed&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#F5F3FF;strokeColor=#7C3AED;strokeWidth=2;spacing=14;" vertex="1" parent="v_2">
+          <mxGeometry x="48" y="436" width="944" height="154" as="geometry" />
+        </mxCell>
+        <mxCell id="v_6" value="2. TODAY (LOCAL) → TOMORROW (REMOTE)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F7F4FF;strokeColor=#8B75D6;strokeWidth=2.2;fontColor=#4C1D95;" vertex="1" parent="1">
+          <mxGeometry x="1140" y="146" width="1040" height="624" as="geometry" />
+        </mxCell>
+        <mxCell id="v_7" value="&lt;b style=&#x27;font-size:14.5px;color:#14532D;&#x27;&gt;Today — Same Machine (Fast &amp;amp; Simple)&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12px;color:#1E293B;&#x27;&gt;FE ↔ Orchestrator ↔ Local IPC ↔ Workers&lt;br&gt;Split caches + local read-through RAW staging · Zero external broker&lt;br&gt;&lt;i&gt;Single-Orchestrator failure accepted for now&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2.2;spacing=16;" vertex="1" parent="v_6">
+          <mxGeometry x="48" y="86" width="944" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="v_8" value="&lt;b style=&#x27;font-size:14.5px;color:#4C1D95;&#x27;&gt;Tomorrow — Optional Remote / Multi-Host&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12px;color:#1E293B;&#x27;&gt;Opaque IDs &amp;amp; keys everywhere — zero raw paths on wire&lt;br&gt;Split Control vs Media Delivery (signed links optional later)&lt;br&gt;&lt;i&gt;Swap transport &amp;amp; storage without rewriting FE or workers&lt;/i&gt;&lt;/font&gt;" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;dashed=1;dashPattern=6 4;fillColor=#F5F3FF;strokeColor=#7C3AED;strokeWidth=2.2;spacing=16;" vertex="1" parent="v_6">
+          <mxGeometry x="48" y="368" width="944" height="200" as="geometry" />
+        </mxCell>
+        <mxCell id="e_9" value="swap transport &amp;amp; storage only" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#7C3AED;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#7C3AED;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=5 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_6" source="v_7" target="v_8">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="v_10" value="3. MULTI-GPU &amp;amp; EXCLUSIVE SLOT POLICY" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#FFFDF5;strokeColor=#D99B43;strokeWidth=2.4;fontColor=#78350F;" vertex="1" parent="1">
+          <mxGeometry x="2230" y="146" width="1040" height="624" as="geometry" />
+        </mxCell>
+        <mxCell id="v_11" value="&lt;b&gt;Orchestrator Resource Allocator&lt;/b&gt;&lt;br&gt;&lt;font style=&#x27;font-size:11.5px;color:#78350F;&#x27;&gt;Exclusive GPU-slot policy · Never duplicates GPU contexts on one card&lt;/font&gt;" style="shape=hexagon;perimeter=hexagonPerimeter2;fixedSize=1;size=22;whiteSpace=wrap;html=1;fontSize=11.2;align=center;verticalAlign=middle;spacing=9;fillColor=#FFFBEB;strokeColor=#D97706;strokeWidth=2;fontColor=#78350F;" vertex="1" parent="v_10">
+          <mxGeometry x="48" y="76" width="944" height="114" as="geometry" />
+        </mxCell>
+        <mxCell id="v_12" value="&lt;b&gt;GPU 0&lt;/b&gt;&lt;br&gt;User A Live" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2;fontSize=12.5;" vertex="1" parent="v_10">
+          <mxGeometry x="48" y="274" width="218" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="v_13" value="&lt;b&gt;GPU 1&lt;/b&gt;&lt;br&gt;User B Live" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2;fontSize=12.5;" vertex="1" parent="v_10">
+          <mxGeometry x="290" y="274" width="218" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="v_14" value="&lt;b&gt;GPU 2&lt;/b&gt;&lt;br&gt;User C Live" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#ECFDF5;strokeColor=#059669;strokeWidth=2;fontSize=12.5;" vertex="1" parent="v_10">
+          <mxGeometry x="532" y="274" width="218" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="v_15" value="&lt;b&gt;GPU N / CPU&lt;/b&gt;&lt;br&gt;Isolated Export" style="rounded=1;arcSize=10;whiteSpace=wrap;html=1;fillColor=#FDF2F8;strokeColor=#BE185D;strokeWidth=2;fontSize=12.5;" vertex="1" parent="v_10">
+          <mxGeometry x="774" y="274" width="218" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="e_16" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_10" source="v_11" target="v_12">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_17" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_10" source="v_11" target="v_13">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_18" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_10" source="v_11" target="v_14">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=#D97706;strokeWidth=2.0;endArrow=blockThin;endFill=1;endSize=7;fontSize=10.2;fontColor=#D97706;fontStyle=1;labelBackgroundColor=#FFFFFF;dashed=1;dashPattern=4 3;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="v_10" source="v_11" target="v_15">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="v_20" value="&lt;b&gt;On a single-GPU laptop:&lt;/b&gt; No separate Export GPU context is spun up alongside Live — Export runs in &lt;b&gt;CPU-capped mode&lt;/b&gt; (or between idle gaps), preventing VRAM duplication and Live stutter." style="rounded=1;arcSize=12;whiteSpace=wrap;html=1;fontSize=12;fillColor=#FFFFFF;strokeColor=#D97706;strokeWidth=1.8;fontColor=#78350F;spacing=14;" vertex="1" parent="v_10">
+          <mxGeometry x="48" y="464" width="944" height="108" as="geometry" />
+        </mxCell>
+        <mxCell id="v_21" value="4. KEY GUARANTEES BAKED INTO v5  (HIGH-LEVEL DESIGN — ZERO IMPLEMENTATION CLUTTER)" style="rounded=1;arcSize=3;whiteSpace=wrap;html=1;verticalAlign=top;align=left;spacingLeft=20;spacingTop=14;fontSize=14.5;fontStyle=1;fillColor=#F2FBF5;strokeColor=#3E9B63;strokeWidth=2.4;fontColor=#14532D;" vertex="1" parent="1">
+          <mxGeometry x="50" y="818" width="3220" height="626" as="geometry" />
+        </mxCell>
+        <mxCell id="v_22" value="&lt;b style=&#x27;font-size:15px;color:#1D4ED8;&#x27;&gt;Per-Lane Dispatch + Immediate kill-job&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.8px;color:#1E293B;&#x27;&gt;Orchestrator tracks active slots per lane so sockets never hide stale queues, mints monotonic revisions, and marks cancelled work dead immediately.&lt;/font&gt;" style="shape=note;size=16;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=24;spacingRight=20;fillColor=#FFFFFF;strokeColor=#1D4ED8;strokeWidth=2;" vertex="1" parent="v_21">
+          <mxGeometry x="46" y="80" width="990" height="222" as="geometry" />
+        </mxCell>
+        <mxCell id="v_23" value="&lt;b style=&#x27;font-size:15px;color:#059669;&#x27;&gt;Pixel-Blind Orchestrator &amp;amp; Split Channels&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.8px;color:#1E293B;&#x27;&gt;Zero image math on the control plane. Separate Control/Events from Media Delivery so heavy previews never delay cancels or status cues.&lt;/font&gt;" style="shape=note;size=16;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=24;spacingRight=20;fillColor=#FFFFFF;strokeColor=#059669;strokeWidth=2;" vertex="1" parent="v_21">
+          <mxGeometry x="1114" y="80" width="990" height="222" as="geometry" />
+        </mxCell>
+        <mxCell id="v_24" value="&lt;b style=&#x27;font-size:15px;color:#BE185D;&#x27;&gt;Fenced, Immutable Export Snapshots&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.8px;color:#1E293B;&#x27;&gt;FE flushes edits and Orchestrator applies queued changes before freezing the Export snapshot — keep editing freely without wrong-revision exports.&lt;/font&gt;" style="shape=note;size=16;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=24;spacingRight=20;fillColor=#FFFFFF;strokeColor=#BE185D;strokeWidth=2;" vertex="1" parent="v_21">
+          <mxGeometry x="2182" y="80" width="990" height="222" as="geometry" />
+        </mxCell>
+        <mxCell id="v_25" value="&lt;b style=&#x27;font-size:15px;color:#7C3AED;&#x27;&gt;Split Versioned Caches &amp;amp; Safe Cleanup&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.8px;color:#1E293B;&#x27;&gt;Ephemeral Preview Cache (active-stream pinned) is separate from Export Output Store. Versioned keys + Orchestrator orphan cleanup prevent poisoned or missing files.&lt;/font&gt;" style="shape=note;size=16;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=24;spacingRight=20;fillColor=#FFFFFF;strokeColor=#7C3AED;strokeWidth=2;" vertex="1" parent="v_21">
+          <mxGeometry x="46" y="354" width="990" height="222" as="geometry" />
+        </mxCell>
+        <mxCell id="v_26" value="&lt;b style=&#x27;font-size:15px;color:#DC2626;&#x27;&gt;Supervised Recovery &amp;amp; Idle Teardown&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.8px;color:#1E293B;&#x27;&gt;Supervisor solely owns spawn &amp;amp; idle stop (Live + Export), clears stuck FE loaders, respawns cleanly, and re-runs suspect photos solo before quarantining.&lt;/font&gt;" style="shape=note;size=16;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=24;spacingRight=20;fillColor=#FFFFFF;strokeColor=#DC2626;strokeWidth=2;" vertex="1" parent="v_21">
+          <mxGeometry x="1114" y="354" width="990" height="222" as="geometry" />
+        </mxCell>
+        <mxCell id="v_27" value="&lt;b style=&#x27;font-size:15px;color:#0F172A;&#x27;&gt;All User Invariants Preserved&lt;/b&gt;&lt;br&gt;&lt;br&gt;&lt;font style=&#x27;font-size:12.8px;color:#1E293B;&#x27;&gt;Strict FE/BE split · User-driven only · Zero RAWs on FE · FE 2-tier cache (thumbs + low-res switching) · Pre-op ROI Quality · Swappable atomic parts.&lt;/font&gt;" style="shape=note;size=16;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=24;spacingRight=20;fillColor=#FFFFFF;strokeColor=#0F172A;strokeWidth=2;" vertex="1" parent="v_21">
+          <mxGeometry x="2182" y="354" width="990" height="222" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

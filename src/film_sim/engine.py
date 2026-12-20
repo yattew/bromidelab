@@ -194,6 +194,7 @@ def _apply_linear_capture_sharpen(
     *,
     is_proxy: bool = False,
     modern_w: float = 0.0,
+    noise_sigma: float | None = None,
 ) -> np.ndarray:
     """Noise-masked damped Richardson-Lucy capture deconvolution + micro-acutance."""
     base_s = float(sharpen_pct) / 100.0
@@ -201,7 +202,7 @@ def _apply_linear_capture_sharpen(
         return img
     sharp_s = min(1.0, base_s * (1.0 + 0.48 * modern_w) + 0.22 * modern_w)
 
-    sig_ans = estimate_noise_sigma(img)
+    sig_ans = float(noise_sigma) if noise_sigma is not None else estimate_noise_sigma(img)
     h, w, _ = img.shape
     out = np.empty_like(img)
     strip_rows = 1024
@@ -321,10 +322,15 @@ def _apply_linear_tone_recovery_and_dehaze(
 
 
 def _apply_bloom_and_halation(
-    img: np.ndarray, spec: FilmStockSpec, edits: EditParams
+    img: np.ndarray,
+    spec: FilmStockSpec,
+    edits: EditParams,
+    *,
+    ref_width: int | None = None,
 ) -> np.ndarray:
     """Physical Triple-Scale MTF Highlight Bloom + Dual-Stage Emulsion Backscatter Halation."""
     _, w, _ = img.shape
+    ref_w = int(ref_width) if ref_width else w
     out = img
 
     # 1) MTF Highlight Bloom (clean shadows stay deep black while bright regions glow silky)
@@ -340,7 +346,7 @@ def _apply_bloom_and_halation(
         src_b = out * w_bloom[..., None]
 
         r_norm = edits.bloom_radius / 100.0
-        base_r = max(1.0, (0.004 + 0.028 * r_norm) * w)
+        base_r = max(1.0, (0.004 + 0.028 * r_norm) * ref_w)
         veil = (
             np.float32(0.42) * _fast_blur_rgb(src_b, base_r * 0.35)
             + np.float32(0.36) * _fast_blur_rgb(src_b, base_r * 1.15)
@@ -372,7 +378,7 @@ def _apply_bloom_and_halation(
             )
 
             sp_norm = edits.halation_spread / 100.0
-            s_base = max(1.2, (0.0022 + 0.014 * sp_norm) * w)
+            s_base = max(1.2, (0.0022 + 0.014 * sp_norm) * ref_w)
             h_core = _fast_blur_rgb(energy, s_base * 0.45)
             h_mid = _fast_blur_rgb(energy, s_base * 1.40)
             h_wide = _fast_blur_rgb(energy, s_base * 3.20)
@@ -473,14 +479,19 @@ def _effective_clarity(edits: EditParams) -> float:
 
 
 def _precompute_clarity_coarse(
-    img: np.ndarray, spec: FilmStockSpec, edits: EditParams
+    img: np.ndarray,
+    spec: FilmStockSpec,
+    edits: EditParams,
+    *,
+    ref_width: int | None = None,
 ) -> tuple[np.ndarray, int, int] | None:
     """Compute seam-free low-pass luminance grid for midtone Clarity across full image."""
     if abs(_effective_clarity(edits)) <= 1e-3:
         return None
     h, w, _ = img.shape
+    ref_w = int(ref_width) if ref_width else w
     mod_w = _modern_weight(edits)
-    sigma_clar = max(3.5, 0.016 * w)
+    sigma_clar = max(3.5, 0.016 * ref_w)
     step = max(1, int(sigma_clar // 2.5))
     coarse_lin = _apply_stock_channel_mix(
         _rec2020_to_soft_srgb_linear(img[::step, ::step]), spec, edits.stock_strength
@@ -749,13 +760,23 @@ def _apply_color_and_grading(
     return _oklab_to_srgb_display(np.stack([L, a, b], axis=-1))
 
 
-def _apply_vignette(img: np.ndarray, edits: EditParams) -> np.ndarray:
+def _apply_vignette(
+    img: np.ndarray,
+    edits: EditParams,
+    *,
+    uv_box: tuple[float, float, float, float] | None = None,
+) -> np.ndarray:
     """Apply smooth radial optical vignette in display sRGB space."""
     if abs(edits.vignette) < 1e-3:
         return img
     h, w, _ = img.shape
-    ys = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
-    xs = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
+    if uv_box is not None:
+        vx0, vy0, vx1, vy1 = uv_box
+        ys = np.linspace(vy0 * 2.0 - 1.0, vy1 * 2.0 - 1.0, h, dtype=np.float32)[:, None]
+        xs = np.linspace(vx0 * 2.0 - 1.0, vx1 * 2.0 - 1.0, w, dtype=np.float32)[None, :]
+    else:
+        ys = np.linspace(-1.0, 1.0, h, dtype=np.float32)[:, None]
+        xs = np.linspace(-1.0, 1.0, w, dtype=np.float32)[None, :]
     r = np.sqrt(xs * xs + ys * ys) * np.float32(0.70710678)
     mid = np.float32(edits.vignette_midpoint / 100.0)
     mask = _smoothstep(float(mid * 0.45), 1.05, r)
@@ -818,6 +839,9 @@ def render_photo(
     is_proxy: bool = False,
     apply_crop: bool = True,
     oidn_linear: np.ndarray | None = None,
+    ref_width: int | None = None,
+    uv_box: tuple[float, float, float, float] | None = None,
+    noise_sigma: float | None = None,
 ) -> np.ndarray:
     """Execute the full grain-free Lightroom + Film Simulation DAG -> uint8 RGB."""
     edits = edits or EditParams()
@@ -842,12 +866,16 @@ def render_photo(
         )
         del oidn_wb
     img = _apply_linear_capture_sharpen(
-        img, edits.sharpening, is_proxy=is_proxy, modern_w=mod_w
+        img,
+        edits.sharpening,
+        is_proxy=is_proxy,
+        modern_w=mod_w,
+        noise_sigma=noise_sigma,
     )
     img = _apply_linear_tone_recovery_and_dehaze(img, edits)
-    img = _apply_bloom_and_halation(img, spec, edits)
+    img = _apply_bloom_and_halation(img, spec, edits, ref_width=ref_width)
 
-    clarity_coarse = _precompute_clarity_coarse(img, spec, edits)
+    clarity_coarse = _precompute_clarity_coarse(img, spec, edits, ref_width=ref_width)
 
     h, w, _ = img.shape
     out_u8 = np.empty((h, w, 3), dtype=np.uint8)
@@ -883,7 +911,7 @@ def render_photo(
     if abs(edits.vignette) >= 1e-3:
         out_f = out_u8.astype(np.float32) / np.float32(255.0)
         out_u8 = np.clip(
-            _apply_vignette(out_f, edits) * np.float32(255.0) + np.float32(0.5),
+            _apply_vignette(out_f, edits, uv_box=uv_box) * np.float32(255.0) + np.float32(0.5),
             0.0,
             255.0,
         ).astype(np.uint8)

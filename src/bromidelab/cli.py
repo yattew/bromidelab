@@ -1,0 +1,290 @@
+"""Typer CLI entrypoint for BromideLab v5 darkroom desktop app, orchestrator UI, and batch render."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+import plistlib
+import signal
+import subprocess
+import sys
+import time
+from typing import Literal
+
+import typer
+import uvicorn
+
+from bromidelab.contracts import (
+    STOCK_SPECS,
+    ComputeDeviceMode,
+    ComputeProfile,
+    EditParams,
+    JobSpec,
+    build_cache_key,
+    make_photo_id,
+    make_project_id,
+    make_source_fp,
+    normalize_rel_path,
+    recommend_nr_for_sigma,
+)
+from bromidelab.orchestrator.app import create_app
+from bromidelab.orchestrator.projects import list_supported_images
+
+app = typer.Typer(
+    name="bromidelab",
+    help="BromideLab v5 · Pixel-blind Orchestrator + isolated workers darkroom RAW editor.",
+    no_args_is_help=True,
+)
+
+
+@app.callback()
+def main() -> None:
+    """BromideLab v5 · Photochemical darkroom RAW photo editor with calibrated film simulations."""
+
+
+@app.command()
+def stocks() -> None:
+    """List available grain-free film simulations."""
+    for s in STOCK_SPECS.values():
+        typer.echo(f"{s.stock_id:22s} | {s.category:13s} | {s.display_name} — {s.tagline}")
+
+
+@app.command()
+def render(
+    source: Path = typer.Argument(..., help="Input RAW or image file, or folder of images."),
+    stock: str = typer.Option("kodak_gold_200", "--stock", "-s", help="Film simulation ID."),
+    out: Path = typer.Option(Path("out"), "--out", "-o", help="Output directory."),
+    fmt: Literal["jpeg", "png", "tiff", "webp"] = typer.Option("jpeg", "--format", "-f", help="Export format."),
+    quality: int = typer.Option(96, "--quality", "-q", help="JPEG/WebP quality (1-100)."),
+    max_edge: int | None = typer.Option(None, "--max-edge", help="Optional maximum output edge in pixels."),
+    ev: float = typer.Option(0.0, "--ev", help="Exposure shift (-3.0..+3.0 EV)."),
+    modern: bool = typer.Option(False, "--modern/--accurate", help="Modern Film refined recreation vs. Accurate analog."),
+    chroma_nr: float | None = typer.Option(None, "--chroma-nr", help="Chroma noise reduction (0-100)."),
+    luma_nr: float | None = typer.Option(None, "--luma-nr", help="Luminance noise reduction (0-100)."),
+    auto_nr: bool = typer.Option(False, "--auto-nr/--no-auto-nr", help="Auto-enable noise-calibrated OIDN + wavelet NR."),
+    device: ComputeDeviceMode = typer.Option("auto", "--device", help="Compute device mode: auto, metal, cpu."),
+    max_threads: int = typer.Option(0, "--max-threads", help="Thread cap (0 = default)."),
+) -> None:
+    """Render a file or folder through the BromideLab v5 aligned 9-stage pipeline."""
+    if not source.exists():
+        typer.echo(f"Error: {source} not found.", err=True)
+        raise typer.Exit(code=1)
+    if stock not in STOCK_SPECS:
+        typer.echo(f"Unknown stock '{stock}'. Run `bromidelab stocks` to see options.", err=True)
+        raise typer.Exit(code=1)
+
+    files = [source] if source.is_file() else list_supported_images(source)
+    if not files:
+        typer.echo(f"No supported images in {source}.", err=True)
+        raise typer.Exit(code=1)
+
+    # Lazy import so orchestrator/UI startup stays completely pixel-blind.
+    from bromidelab.caches.export_store import ExportOutputStore
+    from bromidelab.pipeline.runner import analyze_full_frame, decode_source, render_job
+
+    export_store = ExportOutputStore(out)
+    compute = ComputeProfile(device=device, max_threads=max(0, int(max_threads)))
+    use_auto_nr = auto_nr or (modern and chroma_nr is None and luma_nr is None)
+    base_dir = source.parent if source.is_file() else source
+    project_id = make_project_id(base_dir)
+
+    for path in files:
+        t0 = time.perf_counter()
+        decoded = decode_source(path, compute=compute)
+        analysis = analyze_full_frame(
+            decoded.linear_rec2020,
+            exif_summary=decoded.exif_summary,
+            orig_w=decoded.width,
+            orig_h=decoded.height,
+        )
+        c_nr = float(chroma_nr or 0.0)
+        l_nr = float(luma_nr or 0.0)
+        if use_auto_nr and chroma_nr is None and luma_nr is None:
+            c_nr, l_nr = recommend_nr_for_sigma(analysis.noise_sigma, modern_film=modern)
+
+        edits = EditParams.sanitize(
+            {
+                "stock_id": stock,
+                "exposure_ev": ev,
+                "modern_film": modern,
+                "chroma_nr": c_nr,
+                "luma_nr": l_nr,
+            }
+        )
+        rel_name = normalize_rel_path(path.name)
+        photo_id = make_photo_id(project_id, rel_name)
+        source_fp = make_source_fp(path)
+        dest = export_store.resolve_destination(path.stem, stock, fmt, out_dir=str(out))
+        cache_key = build_cache_key(
+            kind="export",
+            photo_id=photo_id,
+            source_fp=source_fp,
+            edits=edits,
+            quality_edge=max_edge or 0,
+            fmt=fmt,
+            fmt_quality=quality,
+        )
+        job = JobSpec(
+            job_id=f"cli_{photo_id}",
+            kind="export",
+            lane="export",
+            project_id=project_id,
+            photo_id=photo_id,
+            photo_name=rel_name,
+            source_path=str(path.resolve()),
+            source_fp=source_fp,
+            cache_key=cache_key,
+            artifact_path=str(dest),
+            worker_epoch=1,
+            session_epoch=1,
+            photo_rev=0,
+            edits=edits,
+            quality_edge=max_edge or 0,
+            fmt=fmt,
+            fmt_quality=quality,
+            max_edge=max_edge,
+            compute=compute,
+        )
+        output = render_job(job, decoded=decoded, analysis=analysis)
+        tmp = dest.with_name(f".{dest.name}.tmp.{os.getpid()}")
+        try:
+            tmp.write_bytes(output.encoded_bytes)
+            os.replace(tmp, dest)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            export_store.release_reservation(dest)
+            raise
+        export_store.record_export(
+            job.job_id,
+            {"path": str(dest), "width": output.width, "height": output.height},
+        )
+        elapsed_s = time.perf_counter() - t0
+        typer.echo(f"{path.name} -> {dest} ({output.width}x{output.height}) in {elapsed_s:.2f}s")
+
+
+@app.command()
+def ui(
+    host: str = typer.Option("127.0.0.1", "--host"),
+    port: int = typer.Option(8765, "--port"),
+    source: Path | None = typer.Option(None, "--source", "-s", help="Optional project folder to open on launch."),
+    export_dir: Path = typer.Option(Path("out/ui"), "--export-dir", help="Default export folder."),
+    no_warm: bool = typer.Option(False, "--no-warm", help="Skip queuing thumbnail/prep warm jobs when --source is set."),
+    device: ComputeDeviceMode = typer.Option("auto", "--device", help="Preferred LiveWorker device: auto, metal, cpu."),
+    max_threads: int = typer.Option(0, "--max-threads", help="LiveWorker thread cap (0 = default)."),
+) -> None:
+    """Start the BromideLab v5 pixel-blind Orchestrator server."""
+    env_cache = os.environ.get("BROMIDELAB_CACHE_DIR", "").strip()
+    cache_dir_path = Path(env_cache) if env_cache else Path(".cache/ui")
+    app_asgi = create_app(
+        raw_dir=source,
+        export_dir=export_dir,
+        cache_dir=cache_dir_path,
+        device=device,
+        max_threads=max_threads,
+    )
+    if source is not None and not no_warm:
+        # Trigger user-authorized warm only once the server event loop boots.
+        orig_lifespan = app_asgi.router.lifespan_context
+
+        from contextlib import asynccontextmanager
+
+        @asynccontextmanager
+        async def _warming_lifespan(fastapi_app):
+            async with orig_lifespan(fastapi_app):
+                asyncio.create_task(fastapi_app.state.svc.warm_project())
+                yield
+
+        app_asgi.router.lifespan_context = _warming_lifespan
+
+    uvicorn.run(app_asgi, host=host, port=port, log_level="warning")
+
+
+def _brand_macos_electron_bundle(electron_dir: Path) -> None:
+    """Ensure the Electron macOS bundle displays 'BromideLab' instead of 'Electron' in the menu bar."""
+    if sys.platform != "darwin":
+        return
+    bundle = electron_dir / "node_modules" / "electron" / "dist" / "Electron.app"
+    plist_path = bundle / "Contents" / "Info.plist"
+    if not plist_path.exists():
+        return
+    try:
+        with plist_path.open("rb") as f:
+            plist = plistlib.load(f)
+        desired = {
+            "CFBundleName": "BromideLab",
+            "CFBundleDisplayName": "BromideLab",
+            "CFBundleIdentifier": "com.bromidelab.desktop",
+        }
+        if any(plist.get(k) != v for k, v in desired.items()):
+            plist.update(desired)
+            with plist_path.open("wb") as f:
+                plistlib.dump(plist, f, sort_keys=False)
+            os.utime(bundle, None)
+    except OSError:
+        pass
+
+
+@app.command(name="app")
+def desktop_app(
+    source: Path | None = typer.Option(None, "--source", "-s", help="Optional project folder to open directly."),
+    port: int = typer.Option(8765, "--port", help="Local BromideLab backend port."),
+    cdp_port: int = typer.Option(9222, "--cdp-port", help="Chromium remote debugging (CDP) port (0 disables)."),
+    ui_url: str | None = typer.Option(None, "--ui-url", help="Override frontend URL loaded inside Electron."),
+    dev: bool = typer.Option(False, "--dev", help="Open Chromium DevTools automatically on startup."),
+) -> None:
+    """Launch the BromideLab Electron desktop darkroom."""
+    electron_dir = Path(__file__).resolve().parents[2] / "electron"
+    _brand_macos_electron_bundle(electron_dir)
+    bin_dir = electron_dir / "node_modules" / ".bin"
+    electron_bin = bin_dir / ("electron.cmd" if os.name == "nt" and (bin_dir / "electron.cmd").exists() else "electron")
+    if not electron_bin.exists():
+        typer.secho(
+            f"Electron binary not found at {electron_bin}. Run `npm --prefix electron install` first.",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(code=1)
+
+    env = os.environ.copy()
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    cmd = [
+        str(electron_bin),
+        ".",
+        f"--port={port}",
+        f"--cdp-port={cdp_port}",
+    ]
+    if source is not None:
+        cmd.append(f"--source={source.expanduser().resolve()}")
+    if dev:
+        cmd.append("--dev")
+    if ui_url:
+        cmd.append(f"--ui-url={ui_url}")
+
+    child = subprocess.Popen(cmd, cwd=electron_dir, env=env)
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+    prev_sigint = signal.getsignal(signal.SIGINT)
+
+    def _forward_signal(_signum: int, _frame: object) -> None:
+        if child.poll() is None:
+            child.terminate()
+
+    signal.signal(signal.SIGTERM, _forward_signal)
+    signal.signal(signal.SIGINT, _forward_signal)
+    try:
+        rc = child.wait()
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
+        signal.signal(signal.SIGINT, prev_sigint)
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+    if rc:
+        raise typer.Exit(code=rc)
+
+
+if __name__ == "__main__":
+    app()

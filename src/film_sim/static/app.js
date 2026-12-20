@@ -41,6 +41,220 @@ const SLIDER_GROUPS = {
 
 const ALL_TOP_SLIDERS = Object.values(SLIDER_GROUPS).flat();
 
+const SIMPLE_SLIDER_KEYS = new Set([
+  "exposure_ev",
+  "contrast",
+  "sharpening",
+  "chroma_nr",
+  "luma_nr",
+  "bloom",
+  "halation",
+]);
+
+const SETTINGS_STORAGE_KEY = "bromidelab_settings_v1";
+const LAST_STRIP_POS_KEY = "bromidelab_last_strip_pos_v1";
+
+const DEFAULT_APP_SETTINGS = {
+  theme: "obsidian",
+  filmstrip_pos: "bottom",
+  rail_pos: "right",
+  editor_mode: "complete",
+  transparent_mode: false,
+  bg_opacity: 84,
+  blur_enabled: true,
+  blur_radius: 16,
+  blur_type: "under-window",
+  enabled_stocks: null,
+  preview_quality: "medium",
+};
+
+const VALID_STRIP_POS = new Set(["bottom", "left", "right", "hidden"]);
+const VALID_RAIL_POS = new Set(["right", "left"]);
+const VALID_EDITOR_MODES = new Set(["complete", "simple"]);
+const VALID_PREVIEW_QUALITIES = new Set(["low", "medium", "high"]);
+const VALID_BLUR_TYPES = new Set([
+  "under-window",
+  "hud",
+  "sidebar",
+  "popover",
+  "fullscreen-ui",
+  "header",
+  "menu",
+  "css-only",
+]);
+
+const FALLBACK_THEMES = [
+  {
+    id: "obsidian",
+    name: "BromideLab Obsidian",
+    description: "Warm charcoal analog darkroom with amber accents",
+    color_scheme: "dark",
+    colors: {
+      bg: "#0f0e0d", bg_bar: "#161412", bg_panel: "#191714", bg_card: "#221f1c",
+      bg_input: "#12100e", bg_hover: "#2c2722", bg_stage: "#141210",
+      border: "#2c2823", border_strong: "#474037", text: "#ece6dc", muted: "#a3998d",
+      accent: "#e6a83a", accent_contrast: "#141210", teal: "#49b8ad",
+      sage: "#8ab87a", crimson: "#e06150", scroll_track: "#141210", scroll_thumb: "#544b41",
+    },
+  },
+  {
+    id: "gruvbox-dark",
+    name: "Gruvbox Dark",
+    description: "Retro warm groove dark palette",
+    color_scheme: "dark",
+    colors: {
+      bg: "#1d2021", bg_bar: "#282828", bg_panel: "#282828", bg_card: "#32302f",
+      bg_input: "#1d2021", bg_hover: "#3c3836", bg_stage: "#161819",
+      border: "#3c3836", border_strong: "#504945", text: "#ebdbb2", muted: "#a89984",
+      accent: "#fabd2f", accent_contrast: "#1d2021", teal: "#8ec07c",
+      sage: "#b8bb26", crimson: "#fb4934", scroll_track: "#1d2021", scroll_thumb: "#504945",
+    },
+  },
+  {
+    id: "gruvbox-light",
+    name: "Gruvbox Light",
+    description: "Warm cream archival light table",
+    color_scheme: "light",
+    colors: {
+      bg: "#f2e5bc", bg_bar: "#ebdbb2", bg_panel: "#fbf1c7", bg_card: "#fff8df",
+      bg_input: "#ebdbb2", bg_hover: "#e2d3a7", bg_stage: "#161819",
+      border: "#d5c4a1", border_strong: "#928374", text: "#3c3836", muted: "#665c54",
+      accent: "#b57614", accent_contrast: "#ffffff", teal: "#427b58",
+      sage: "#79740e", crimson: "#9d0006", scroll_track: "#ebdbb2", scroll_thumb: "#928374",
+    },
+  },
+  {
+    id: "rose-pine",
+    name: "Rosé Pine",
+    description: "Soho vibes for natural darkroom work",
+    color_scheme: "dark",
+    colors: {
+      bg: "#191724", bg_bar: "#1f1d2e", bg_panel: "#1f1d2e", bg_card: "#26233a",
+      bg_input: "#191724", bg_hover: "#312d47", bg_stage: "#14121d",
+      border: "#2a273f", border_strong: "#403d52", text: "#e0def4", muted: "#908caa",
+      accent: "#ebbcba", accent_contrast: "#191724", teal: "#9ccfd8",
+      sage: "#31748f", crimson: "#eb6f92", scroll_track: "#191724", scroll_thumb: "#524f67",
+    },
+  },
+  {
+    id: "rose-pine-moon",
+    name: "Rosé Pine Moon",
+    description: "Midnight dusk variant of Rosé Pine",
+    color_scheme: "dark",
+    colors: {
+      bg: "#232136", bg_bar: "#2a273f", bg_panel: "#2a273f", bg_card: "#393552",
+      bg_input: "#232136", bg_hover: "#44415a", bg_stage: "#191724",
+      border: "#393552", border_strong: "#56526e", text: "#e0def4", muted: "#908caa",
+      accent: "#ea9a97", accent_contrast: "#232136", teal: "#9ccfd8",
+      sage: "#3e8fb0", crimson: "#eb6f92", scroll_track: "#232136", scroll_thumb: "#56526e",
+    },
+  },
+  {
+    id: "rose-pine-dawn",
+    name: "Rosé Pine Dawn",
+    description: "Soft morning paper light theme",
+    color_scheme: "light",
+    colors: {
+      bg: "#faf4ed", bg_bar: "#fffaf3", bg_panel: "#fffaf3", bg_card: "#ffffff",
+      bg_input: "#f2e9e1", bg_hover: "#eae0d6", bg_stage: "#161819",
+      border: "#dfdad9", border_strong: "#9893a5", text: "#575279", muted: "#797593",
+      accent: "#d7827e", accent_contrast: "#ffffff", teal: "#286983",
+      sage: "#56949f", crimson: "#b4637a", scroll_track: "#f2e9e1", scroll_thumb: "#9893a5",
+    },
+  },
+  {
+    id: "catppuccin-mocha",
+    name: "Catppuccin Mocha",
+    description: "Soothing pastel dark theme",
+    color_scheme: "dark",
+    colors: {
+      bg: "#11111b", bg_bar: "#181825", bg_panel: "#1e1e2e", bg_card: "#262637",
+      bg_input: "#181825", bg_hover: "#313244", bg_stage: "#11111b",
+      border: "#313244", border_strong: "#45475a", text: "#cdd6f4", muted: "#a6adc8",
+      accent: "#fab387", accent_contrast: "#11111b", teal: "#94e2d5",
+      sage: "#a6e3a1", crimson: "#f38ba8", scroll_track: "#181825", scroll_thumb: "#585b70",
+    },
+  },
+  {
+    id: "catppuccin-latte",
+    name: "Catppuccin Latte",
+    description: "Crisp daylight pastel chrome",
+    color_scheme: "light",
+    colors: {
+      bg: "#e6e9ef", bg_bar: "#eff1f5", bg_panel: "#eff1f5", bg_card: "#ffffff",
+      bg_input: "#dce0e8", bg_hover: "#d2d7e0", bg_stage: "#161819",
+      border: "#ccd0da", border_strong: "#8c8fa1", text: "#4c4f69", muted: "#6c6f85",
+      accent: "#fe640b", accent_contrast: "#ffffff", teal: "#179299",
+      sage: "#40a02b", crimson: "#d20f39", scroll_track: "#dce0e8", scroll_thumb: "#8c8fa1",
+    },
+  },
+  {
+    id: "tokyo-night",
+    name: "Tokyo Night",
+    description: "Neon midnight skyline blue",
+    color_scheme: "dark",
+    colors: {
+      bg: "#16161e", bg_bar: "#1a1b26", bg_panel: "#1a1b26", bg_card: "#24283b",
+      bg_input: "#16161e", bg_hover: "#292e42", bg_stage: "#12131a",
+      border: "#292e42", border_strong: "#414868", text: "#c0caf5", muted: "#787c99",
+      accent: "#7aa2f7", accent_contrast: "#15161e", teal: "#73daca",
+      sage: "#9ece6a", crimson: "#f7768e", scroll_track: "#16161e", scroll_thumb: "#414868",
+    },
+  },
+  {
+    id: "nord",
+    name: "Nord",
+    description: "Arctic bluish-slate studio",
+    color_scheme: "dark",
+    colors: {
+      bg: "#242933", bg_bar: "#2e3440", bg_panel: "#2e3440", bg_card: "#3b4252",
+      bg_input: "#242933", bg_hover: "#434c5e", bg_stage: "#1c2028",
+      border: "#3b4252", border_strong: "#4c566a", text: "#eceff4", muted: "#d8dee9",
+      accent: "#88c0d0", accent_contrast: "#242933", teal: "#8fbcbb",
+      sage: "#a3be8c", crimson: "#bf616a", scroll_track: "#242933", scroll_thumb: "#4c566a",
+    },
+  },
+  {
+    id: "dracula",
+    name: "Dracula",
+    description: "Classic high-contrast purple & pink",
+    color_scheme: "dark",
+    colors: {
+      bg: "#1e1f29", bg_bar: "#282a36", bg_panel: "#282a36", bg_card: "#343746",
+      bg_input: "#1e1f29", bg_hover: "#44475a", bg_stage: "#191a21",
+      border: "#44475a", border_strong: "#6272a4", text: "#f8f8f2", muted: "#bd93f9",
+      accent: "#ff79c6", accent_contrast: "#1e1f29", teal: "#8be9fd",
+      sage: "#50fa7b", crimson: "#ff5555", scroll_track: "#1e1f29", scroll_thumb: "#6272a4",
+    },
+  },
+];
+
+const THEME_COLOR_VAR_MAP = {
+  bg: "--bg-solid",
+  bg_bar: "--bg-bar-solid",
+  bg_panel: "--bg-panel-solid",
+  bg_card: "--bg-card-solid",
+  bg_input: "--bg-input-solid",
+  bg_hover: "--bg-hover",
+  bg_summary: "--bg-summary",
+  bg_stage: "--bg-stage",
+  bg_well: "--bg-well",
+  border: "--border",
+  border_strong: "--border-strong",
+  text: "--text",
+  muted: "--muted",
+  accent: "--amber",
+  accent_contrast: "--accent-contrast",
+  teal: "--teal",
+  sage: "--sage",
+  sage_contrast: "--sage-contrast",
+  crimson: "--crimson",
+  scroll_track: "--scroll-track",
+  scroll_thumb: "--scroll-thumb",
+  slider_track: "--slider-track",
+  slider_thumb: "--slider-thumb",
+};
+
 const HSL_META = {
   red: { label: "Red", color: "#e64f48" },
   orange: { label: "Orange", color: "#eb8b38" },
@@ -69,6 +283,38 @@ const els = {
   railResizer: $("railResizer"),
   filmstripBar: $("filmstripBar"),
   stripResizer: $("stripResizer"),
+  openSettingsBtn: $("openSettingsBtn"),
+  openFilmSettingsBtn: $("openFilmSettingsBtn"),
+  simpleResetBtn: $("simpleResetBtn"),
+  settingsDialog: $("settingsDialog"),
+  settingsNav: $("settingsNav"),
+  settingsCloseBtn: $("settingsCloseBtn"),
+  settingsDoneBtn: $("settingsDoneBtn"),
+  resetSettingsBtn: $("resetSettingsBtn"),
+  reloadThemesBtn: $("reloadThemesBtn"),
+  customThemesDirCode: $("customThemesDirCode"),
+  themesReloadMsg: $("themesReloadMsg"),
+  setEnabledStocksGroup: $("setEnabledStocksGroup"),
+  enabledStocksCount: $("enabledStocksCount"),
+  enabledStocksMsg: $("enabledStocksMsg"),
+  enableAllStocksBtn: $("enableAllStocksBtn"),
+  setThemeGroup: $("setThemeGroup"),
+  setStripPosGroup: $("setStripPosGroup"),
+  setRailPosGroup: $("setRailPosGroup"),
+  setEditorModeGroup: $("setEditorModeGroup"),
+  setPreviewQualityGroup: $("setPreviewQualityGroup"),
+  transparencyCapHint: $("transparencyCapHint"),
+  setTransparentToggle: $("setTransparentToggle"),
+  glassSubControls: $("glassSubControls"),
+  setBgOpacityRange: $("setBgOpacityRange"),
+  setBgOpacityVal: $("setBgOpacityVal"),
+  setBlurToggle: $("setBlurToggle"),
+  setBlurRadiusRange: $("setBlurRadiusRange"),
+  setBlurRadiusVal: $("setBlurRadiusVal"),
+  setBlurTypeSelect: $("setBlurTypeSelect"),
+  panelLight: $("panelLight"),
+  panelPresence: $("panelPresence"),
+  panelOptics: $("panelOptics"),
   shortcutsBtn: $("shortcutsBtn"),
   shortcutsDialog: $("shortcutsDialog"),
   toggleStripBtn: $("toggleStripBtn"),
@@ -111,6 +357,7 @@ const els = {
   stageOrigImg: $("stageOrigImg"),
   wipeAfter: $("wipeAfter"),
   stageEditImg: $("stageEditImg"),
+  roiOverlayImg: $("roiOverlayImg"),
   wipeDivider: $("wipeDivider"),
   beforeBadge: $("beforeBadge"),
   afterBadge: $("afterBadge"),
@@ -207,6 +454,14 @@ let copiedEdits = null;
 let zoomLevel = 1.0;
 let panX = 0;
 let panY = 0;
+let roiTimer = null;
+let roiAbort = null;
+let roiObjectUrl = null;
+let roiBox = null;
+let roiGen = 0;
+let roiEditGen = -1;
+let roiPhotoName = null;
+let roiResizeObs = null;
 
 let pushTimer = null;
 let pushTimerPhotoName = null;
@@ -230,6 +485,616 @@ wheelBgCanvas.height = 164;
 
 const cloneObj = (o) => JSON.parse(JSON.stringify(o));
 const activePhoto = () => photos.find((p) => p.name === activeName) || null;
+
+let themesCatalog = [...FALLBACK_THEMES];
+let customThemesDir = ".cache/ui/themes";
+let settingsSaveTimer = null;
+let didSyncServerSettings = false;
+let appearanceCaps = null;
+let refreshPanelResizers = null;
+
+function sanitizeSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const theme = typeof src.theme === "string" && src.theme.trim() ? src.theme.trim() : DEFAULT_APP_SETTINGS.theme;
+  const filmstrip_pos = VALID_STRIP_POS.has(src.filmstrip_pos) ? src.filmstrip_pos : DEFAULT_APP_SETTINGS.filmstrip_pos;
+  const rail_pos = VALID_RAIL_POS.has(src.rail_pos) ? src.rail_pos : DEFAULT_APP_SETTINGS.rail_pos;
+  const editor_mode = VALID_EDITOR_MODES.has(src.editor_mode) ? src.editor_mode : DEFAULT_APP_SETTINGS.editor_mode;
+  const transparent_mode = Boolean(src.transparent_mode);
+  const opNum = Number(src.bg_opacity);
+  const bg_opacity = Number.isFinite(opNum) ? Math.round(Math.min(100, Math.max(25, opNum))) : DEFAULT_APP_SETTINGS.bg_opacity;
+  const blur_enabled = src.blur_enabled === undefined ? DEFAULT_APP_SETTINGS.blur_enabled : Boolean(src.blur_enabled);
+  const radNum = Number(src.blur_radius);
+  const blur_radius = Number.isFinite(radNum) ? Math.round(Math.min(40, Math.max(0, radNum))) : DEFAULT_APP_SETTINGS.blur_radius;
+  const blur_type = VALID_BLUR_TYPES.has(src.blur_type) ? src.blur_type : DEFAULT_APP_SETTINGS.blur_type;
+  let enabled_stocks = null;
+  if (Array.isArray(src.enabled_stocks)) {
+    const validIds = appConfig && Array.isArray(appConfig.stocks)
+      ? new Set(appConfig.stocks.map((s) => s.stock_id))
+      : null;
+    const deduped = [];
+    for (const id of src.enabled_stocks) {
+      if (typeof id !== "string" || !id.trim() || deduped.includes(id)) continue;
+      if (validIds && !validIds.has(id)) continue;
+      deduped.push(id);
+    }
+    enabled_stocks = deduped.length > 0 ? deduped : null;
+  }
+  const preview_quality = VALID_PREVIEW_QUALITIES.has(src.preview_quality)
+    ? src.preview_quality
+    : DEFAULT_APP_SETTINGS.preview_quality;
+  return {
+    theme,
+    filmstrip_pos,
+    rail_pos,
+    editor_mode,
+    transparent_mode,
+    bg_opacity,
+    blur_enabled,
+    blur_radius,
+    blur_type,
+    enabled_stocks,
+    preview_quality,
+  };
+}
+
+function readStoredSettingsSnapshot() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+let cachedThemeSnapshot = (() => {
+  const stored = readStoredSettingsSnapshot();
+  return stored && stored.themeSnapshot && typeof stored.themeSnapshot === "object"
+    ? stored.themeSnapshot
+    : null;
+})();
+
+let appSettings = sanitizeSettings(readStoredSettingsSnapshot());
+
+let lastVisibleStripPos = (() => {
+  if (appSettings.filmstrip_pos !== "hidden") return appSettings.filmstrip_pos;
+  try {
+    const saved = localStorage.getItem(LAST_STRIP_POS_KEY);
+    if (saved && VALID_STRIP_POS.has(saved) && saved !== "hidden") return saved;
+  } catch {}
+  return "bottom";
+})();
+
+function pickContrastText(hex, fallback = "#141210") {
+  if (typeof hex !== "string") return fallback;
+  const m = hex.trim().match(/^#([0-9a-f]{6})$/i);
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  const toLin = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = 0.2126 * toLin((n >> 16) & 255) + 0.7152 * toLin((n >> 8) & 255) + 0.0722 * toLin(n & 255);
+  return lum > 0.2 ? "#141210" : "#ffffff";
+}
+
+function findThemeEntry(themeId) {
+  const byCatalog = themesCatalog.find((t) => t && t.id === themeId);
+  if (byCatalog) return byCatalog;
+  if (cachedThemeSnapshot && cachedThemeSnapshot.id === themeId && cachedThemeSnapshot.colors) {
+    return cachedThemeSnapshot;
+  }
+  return themesCatalog[0] || FALLBACK_THEMES[0];
+}
+
+function injectThemeCssVars(themeId) {
+  const entry = findThemeEntry(themeId);
+  const colors = entry && entry.colors && typeof entry.colors === "object" ? entry.colors : {};
+  const rootStyle = document.documentElement.style;
+  for (const cssVar of Object.values(THEME_COLOR_VAR_MAP)) {
+    rootStyle.removeProperty(cssVar);
+  }
+  for (const [key, cssVar] of Object.entries(THEME_COLOR_VAR_MAP)) {
+    const val = colors[key];
+    if (typeof val === "string" && val.trim()) {
+      rootStyle.setProperty(cssVar, val.trim());
+    }
+  }
+  if (!colors.accent && typeof colors.amber === "string" && colors.amber.trim()) {
+    rootStyle.setProperty("--amber", colors.amber.trim());
+  }
+  const accentVal = colors.accent || colors.amber;
+  if (!colors.accent_contrast && typeof accentVal === "string") {
+    rootStyle.setProperty("--accent-contrast", pickContrastText(accentVal));
+  }
+  if (!colors.sage_contrast && typeof colors.sage === "string") {
+    rootStyle.setProperty("--sage-contrast", pickContrastText(colors.sage));
+  }
+  const colorScheme = entry && entry.color_scheme === "light" ? "light" : "dark";
+  cachedThemeSnapshot = {
+    id: entry && entry.id ? entry.id : themeId,
+    color_scheme: colorScheme,
+    colors: { ...colors },
+  };
+  return cachedThemeSnapshot;
+}
+
+function scheduleRemoteSettingsSave(delayMs = 0) {
+  clearTimeout(settingsSaveTimer);
+  const send = () => {
+    settingsSaveTimer = null;
+    void fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(appSettings),
+    }).catch(() => {});
+  };
+  if (delayMs > 0) {
+    settingsSaveTimer = setTimeout(send, delayMs);
+  } else {
+    send();
+  }
+}
+
+function renderThemeCards() {
+  if (!els.setThemeGroup) return;
+  els.setThemeGroup.innerHTML = "";
+  for (const theme of themesCatalog) {
+    if (!theme || !theme.id) continue;
+    const isAct = theme.id === appSettings.theme;
+    const colors = theme.colors || {};
+    const scheme = theme.color_scheme === "light" ? "light" : "dark";
+
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "theme-card" + (isAct ? " active" : "");
+    card.dataset.themeVal = theme.id;
+    card.setAttribute("role", "radio");
+    card.setAttribute("aria-checked", isAct ? "true" : "false");
+    card.title = theme.description ? `${theme.name} — ${theme.description}` : theme.name;
+
+    const top = document.createElement("span");
+    top.className = "theme-card-top";
+
+    const dots = document.createElement("span");
+    dots.className = "theme-dots";
+    dots.setAttribute("aria-hidden", "true");
+    const swatchColors = [
+      colors.bg_bar || colors.bg || "#161412",
+      colors.accent || colors.amber || "#e6a83a",
+      colors.teal || "#49b8ad",
+      colors.crimson || colors.text || "#e06150",
+    ];
+    for (const c of swatchColors) {
+      const dot = document.createElement("span");
+      dot.className = "theme-dot";
+      dot.style.background = c;
+      dots.appendChild(dot);
+    }
+
+    const badges = document.createElement("span");
+    badges.className = "theme-badges";
+
+    const schemeTag = document.createElement("span");
+    schemeTag.className = "theme-scheme-tag";
+    schemeTag.textContent = scheme === "light" ? "Light" : "Dark";
+
+    const chk = document.createElement("span");
+    chk.className = "theme-check";
+    chk.setAttribute("aria-hidden", "true");
+    chk.textContent = "✓";
+
+    badges.append(schemeTag, chk);
+    top.append(dots, badges);
+
+    const name = document.createElement("span");
+    name.className = "theme-name";
+    name.textContent = theme.name || theme.id;
+
+    card.append(top, name);
+    els.setThemeGroup.appendChild(card);
+  }
+  if (els.customThemesDirCode) {
+    els.customThemesDirCode.textContent = customThemesDir || ".cache/ui/themes";
+  }
+}
+
+function updateTransparencyCapabilityHint(caps) {
+  if (!els.transparencyCapHint) return;
+  if (caps && caps.transparentWindow) {
+    if (caps.supportsVibrancy && caps.isMac) {
+      els.transparencyCapHint.textContent = "macOS Vibrancy active · native desktop blur";
+      els.transparencyCapHint.classList.add("is-native");
+    } else {
+      els.transparencyCapHint.textContent = "Desktop transparent window · CSS frost glass";
+      els.transparencyCapHint.classList.remove("is-native");
+    }
+    if (els.setBlurTypeSelect && Array.isArray(caps.blurTypes) && caps.blurTypes.length > 0) {
+      const allowed = new Set(caps.blurTypes);
+      for (const opt of els.setBlurTypeSelect.options) {
+        if (opt.value === "css-only") continue;
+        opt.disabled = !caps.supportsVibrancy || !allowed.has(opt.value);
+      }
+    }
+  } else {
+    els.transparencyCapHint.textContent = "Browser CSS glass fallback · desktop vibrancy in Electron";
+    els.transparencyCapHint.classList.remove("is-native");
+  }
+}
+
+function isStockEnabled(stockId) {
+  return !Array.isArray(appSettings.enabled_stocks) || appSettings.enabled_stocks.includes(stockId);
+}
+
+function getEnabledStockIds() {
+  if (!appConfig || !Array.isArray(appConfig.stocks)) return [];
+  return appConfig.stocks.filter((s) => isStockEnabled(s.stock_id)).map((s) => s.stock_id);
+}
+
+function syncEnabledStocksSettingsUI() {
+  if (!els.setEnabledStocksGroup || !appConfig || !Array.isArray(appConfig.stocks)) return;
+  const total = appConfig.stocks.length;
+  let enabledCount = 0;
+  for (const input of els.setEnabledStocksGroup.querySelectorAll('input[type="checkbox"][data-stock-toggle]')) {
+    const on = isStockEnabled(input.dataset.stockToggle);
+    input.checked = on;
+    if (on) enabledCount += 1;
+  }
+  if (els.enabledStocksCount) {
+    els.enabledStocksCount.textContent = enabledCount === total ? `All ${total} enabled` : `${enabledCount} / ${total} enabled`;
+  }
+  if (els.enableAllStocksBtn) {
+    els.enableAllStocksBtn.disabled = enabledCount === total;
+  }
+}
+
+function renderEnabledStocksSettings() {
+  if (!els.setEnabledStocksGroup || !appConfig || !Array.isArray(appConfig.stocks)) return;
+  els.setEnabledStocksGroup.innerHTML = "";
+  for (const stock of appConfig.stocks) {
+    const label = document.createElement("label");
+    label.className = "stock-toggle-card";
+    label.title = stock.tagline ? `${stock.display_name} — ${stock.tagline}` : stock.display_name;
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.dataset.stockToggle = stock.stock_id;
+    cb.checked = isStockEnabled(stock.stock_id);
+
+    const meta = document.createElement("span");
+    meta.className = "stock-toggle-meta";
+
+    const top = document.createElement("span");
+    top.className = "stock-toggle-top";
+
+    const dots = document.createElement("span");
+    dots.className = "stock-dots";
+    dots.setAttribute("aria-hidden", "true");
+    for (const c of stock.swatches || []) {
+      const dot = document.createElement("span");
+      dot.className = "stock-dot";
+      dot.style.background = c;
+      dots.appendChild(dot);
+    }
+
+    const fam = document.createElement("span");
+    fam.className = "stock-toggle-family";
+    fam.textContent = stock.family || "c41";
+
+    top.append(dots, fam);
+
+    const name = document.createElement("span");
+    name.className = "stock-toggle-name";
+    name.textContent = stock.display_name;
+
+    meta.append(top, name);
+    label.append(cb, meta);
+    els.setEnabledStocksGroup.appendChild(label);
+  }
+  syncEnabledStocksSettingsUI();
+}
+
+function syncSettingsDialogUI() {
+  if (els.setThemeGroup) {
+    for (const card of els.setThemeGroup.querySelectorAll(".theme-card")) {
+      const on = card.dataset.themeVal === appSettings.theme;
+      card.classList.toggle("active", on);
+      card.setAttribute("aria-checked", on ? "true" : "false");
+    }
+  }
+  if (els.setStripPosGroup) {
+    for (const btn of els.setStripPosGroup.querySelectorAll("[data-strip-opt]")) {
+      const on = btn.dataset.stripOpt === appSettings.filmstrip_pos;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+    }
+  }
+  if (els.setRailPosGroup) {
+    for (const btn of els.setRailPosGroup.querySelectorAll("[data-rail-opt]")) {
+      const on = btn.dataset.railOpt === appSettings.rail_pos;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+    }
+  }
+  if (els.setEditorModeGroup) {
+    for (const btn of els.setEditorModeGroup.querySelectorAll("[data-mode-opt]")) {
+      const on = btn.dataset.modeOpt === appSettings.editor_mode;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+    }
+  }
+  if (els.setPreviewQualityGroup) {
+    for (const btn of els.setPreviewQualityGroup.querySelectorAll("[data-quality-opt]")) {
+      const on = btn.dataset.qualityOpt === appSettings.preview_quality;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-checked", on ? "true" : "false");
+    }
+  }
+  if (els.setTransparentToggle) {
+    els.setTransparentToggle.checked = appSettings.transparent_mode;
+  }
+  if (els.setBgOpacityRange) {
+    els.setBgOpacityRange.value = String(appSettings.bg_opacity);
+    els.setBgOpacityRange.disabled = !appSettings.transparent_mode;
+    els.setBgOpacityRange.setAttribute("aria-valuetext", `${appSettings.bg_opacity}%`);
+    syncSliderVisual(els.setBgOpacityRange, false);
+  }
+  if (els.setBgOpacityVal) {
+    els.setBgOpacityVal.textContent = `${appSettings.bg_opacity}%`;
+  }
+  if (els.setBlurToggle) {
+    els.setBlurToggle.checked = appSettings.blur_enabled;
+    els.setBlurToggle.disabled = !appSettings.transparent_mode;
+  }
+  if (els.setBlurRadiusRange) {
+    els.setBlurRadiusRange.value = String(appSettings.blur_radius);
+    els.setBlurRadiusRange.disabled = !appSettings.transparent_mode || !appSettings.blur_enabled;
+    els.setBlurRadiusRange.setAttribute("aria-valuetext", `${appSettings.blur_radius} px`);
+    syncSliderVisual(els.setBlurRadiusRange, false);
+  }
+  if (els.setBlurRadiusVal) {
+    els.setBlurRadiusVal.textContent = `${appSettings.blur_radius} px`;
+  }
+  if (els.setBlurTypeSelect) {
+    els.setBlurTypeSelect.value = appSettings.blur_type;
+    els.setBlurTypeSelect.disabled = !appSettings.transparent_mode;
+  }
+  if (els.glassSubControls) {
+    els.glassSubControls.classList.toggle("is-dimmed", !appSettings.transparent_mode);
+  }
+  if (els.customThemesDirCode) {
+    els.customThemesDirCode.textContent = customThemesDir || ".cache/ui/themes";
+  }
+  syncEnabledStocksSettingsUI();
+}
+
+function applyAppSettings(next, { persistRemote = true, persistLocal = true, syncNative = true, debounceRemote = false } = {}) {
+  appSettings = sanitizeSettings({ ...appSettings, ...(next || {}) });
+  if (themesCatalog.length > 0 && !themesCatalog.some((t) => t.id === appSettings.theme)) {
+    const hasSnapshotMatch = cachedThemeSnapshot && cachedThemeSnapshot.id === appSettings.theme;
+    if (!hasSnapshotMatch) {
+      appSettings.theme = themesCatalog[0].id;
+    }
+  }
+  if (appSettings.filmstrip_pos !== "hidden") {
+    lastVisibleStripPos = appSettings.filmstrip_pos;
+    try {
+      localStorage.setItem(LAST_STRIP_POS_KEY, lastVisibleStripPos);
+    } catch {}
+  }
+
+  const snapshot = injectThemeCssVars(appSettings.theme);
+  const colorScheme = snapshot.color_scheme === "light" ? "light" : "dark";
+  const root = document.documentElement;
+  root.dataset.theme = appSettings.theme;
+  root.dataset.colorScheme = colorScheme;
+  root.dataset.stripPos = appSettings.filmstrip_pos;
+  root.dataset.railPos = appSettings.rail_pos;
+  root.dataset.mode = appSettings.editor_mode;
+  root.dataset.transparent = appSettings.transparent_mode ? "true" : "false";
+
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.content = colorScheme;
+
+  const uiAlpha = appSettings.transparent_mode ? (appSettings.bg_opacity / 100).toFixed(2) : "1";
+  const uiBlur = appSettings.transparent_mode && appSettings.blur_enabled ? `${appSettings.blur_radius}px` : "0px";
+  root.style.setProperty("--ui-alpha", uiAlpha);
+  root.style.setProperty("--ui-blur", uiBlur);
+
+  const stripVisible = appSettings.filmstrip_pos !== "hidden";
+  if (els.studioShell) els.studioShell.classList.toggle("strip-collapsed", !stripVisible);
+  if (els.toggleStripBtn) els.toggleStripBtn.setAttribute("aria-pressed", stripVisible ? "true" : "false");
+
+  if (appSettings.editor_mode === "simple") {
+    if (els.panelLight) els.panelLight.open = true;
+    if (els.panelPresence) els.panelPresence.open = true;
+    if (els.panelOptics) els.panelOptics.open = true;
+    maybeApplySimpleAutoNr(activePhoto(), { push: persistRemote });
+  }
+
+  if (typeof refreshPanelResizers === "function") {
+    refreshPanelResizers();
+  }
+  if (appConfig && els.curveCanvas) {
+    drawToneCurve();
+  }
+  if (zoomLevel > 1.01) {
+    requestAnimationFrame(() => {
+      clampPan();
+      applyZoomTransform();
+    });
+  }
+
+  syncSettingsDialogUI();
+  if (appConfig && els.stockGrid) {
+    syncStockFamilyFilter();
+  }
+
+  if (persistLocal) {
+    try {
+      localStorage.setItem(
+        SETTINGS_STORAGE_KEY,
+        JSON.stringify({ ...appSettings, themeSnapshot: snapshot })
+      );
+    } catch {}
+  }
+
+  if (syncNative) {
+    window.bromideDesktop?.setWindowAppearance?.({
+      transparentMode: appSettings.transparent_mode,
+      bgOpacity: appSettings.bg_opacity,
+      blurEnabled: appSettings.blur_enabled,
+      blurRadius: appSettings.blur_radius,
+      blurType: appSettings.blur_type,
+      theme: appSettings.theme,
+    });
+  }
+
+  if (persistRemote) {
+    scheduleRemoteSettingsSave(debounceRemote ? 150 : 0);
+  }
+}
+
+let activeSettingsTab = "themes";
+
+function setActiveSettingsTab(tabId) {
+  const valid = ["themes", "layout", "mode", "films", "glass", "performance"];
+  const next = valid.includes(tabId) ? tabId : "themes";
+  activeSettingsTab = next;
+  if (els.settingsNav) {
+    for (const btn of els.settingsNav.querySelectorAll("[data-settings-tab]")) {
+      const on = btn.dataset.settingsTab === next;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    }
+  }
+  if (els.settingsDialog) {
+    for (const panel of els.settingsDialog.querySelectorAll("[data-settings-panel]")) {
+      panel.hidden = panel.dataset.settingsPanel !== next;
+    }
+  }
+}
+
+function maybeApplySimpleAutoNr(photo, { push = true } = {}) {
+  if (!photo || appSettings.editor_mode !== "simple") return false;
+  if (!photo.recommended_nr || photo._manualNrOff) return false;
+  const ed = photo.state && photo.state.edits;
+  if (!ed) return false;
+  if (Math.abs(ed.chroma_nr || 0) >= 0.5 || Math.abs(ed.luma_nr || 0) >= 0.5) return false;
+  const key = ed.modern_film ? "modern" : "accurate";
+  const rec = photo.recommended_nr[key];
+  if (!rec) return false;
+  ed.chroma_nr = rec.chroma_nr;
+  ed.luma_nr = rec.luma_nr;
+  if (photo.name === activeName) {
+    syncAllDevelopControls(photo);
+    if (push) {
+      editGen += 1;
+      schedulePush(10);
+    }
+  }
+  return true;
+}
+
+async function openSettingsModal({ focusSection = null, tab = null } = {}) {
+  if (!els.settingsDialog) return;
+  if (els.enabledStocksMsg) els.enabledStocksMsg.textContent = "";
+  const targetTab = tab || (focusSection === "films" ? "films" : activeSettingsTab);
+  setActiveSettingsTab(targetTab);
+  syncSettingsDialogUI();
+  if (!els.settingsDialog.open) {
+    els.settingsDialog.showModal();
+  }
+  try {
+    const caps = await window.bromideDesktop?.getAppearanceCapabilities?.();
+    if (caps) {
+      appearanceCaps = caps;
+      updateTransparencyCapabilityHint(caps);
+    } else {
+      updateTransparencyCapabilityHint(appearanceCaps);
+    }
+  } catch {
+    updateTransparencyCapabilityHint(appearanceCaps);
+  }
+}
+
+async function reloadJsonThemes() {
+  if (!els.reloadThemesBtn) return;
+  els.reloadThemesBtn.disabled = true;
+  if (els.themesReloadMsg) els.themesReloadMsg.textContent = "Reloading…";
+  try {
+    const resp = await fetch("/api/themes/reload", { method: "POST" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    const list = Array.isArray(data) ? data : (Array.isArray(data?.themes) ? data.themes : null);
+    if (list && list.length > 0) {
+      themesCatalog = list;
+    }
+    if (data && typeof data.custom_themes_dir === "string" && data.custom_themes_dir) {
+      customThemesDir = data.custom_themes_dir;
+    }
+    applyAppSettings({}, { persistRemote: false, persistLocal: true, syncNative: true });
+    renderThemeCards();
+    if (els.themesReloadMsg) els.themesReloadMsg.textContent = `Loaded ${themesCatalog.length} themes`;
+  } catch {
+    if (els.themesReloadMsg) els.themesReloadMsg.textContent = "Reload failed";
+  } finally {
+    els.reloadThemesBtn.disabled = false;
+  }
+}
+
+async function applyPreviewQuality(nextQuality) {
+  if (!VALID_PREVIEW_QUALITIES.has(nextQuality)) return;
+  const changed = appSettings.preview_quality !== nextQuality;
+  applyAppSettings({ preview_quality: nextQuality }, { persistRemote: false });
+  if (settingsSaveTimer !== null) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+  }
+  try {
+    await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(appSettings),
+    });
+  } catch {}
+  const p = activePhoto();
+  if (changed && p) {
+    void pushStateToServer(p);
+  }
+}
+
+async function resetAppSettings() {
+  const prevQuality = appSettings.preview_quality;
+  if (els.resetSettingsBtn) els.resetSettingsBtn.disabled = true;
+  try {
+    const resp = await fetch("/api/settings/reset", { method: "POST" });
+    if (resp.ok) {
+      const data = await resp.json();
+      const next = data && data.settings ? data.settings : data;
+      applyAppSettings({ ...DEFAULT_APP_SETTINGS, ...(next || {}) }, {
+        persistRemote: false,
+        persistLocal: true,
+        syncNative: true,
+      });
+      renderThemeCards();
+      if (activePhoto() && appSettings.preview_quality !== prevQuality) {
+        void pushStateToServer(activePhoto());
+      }
+      return;
+    }
+  } catch {}
+  finally {
+    if (els.resetSettingsBtn) els.resetSettingsBtn.disabled = false;
+  }
+  applyAppSettings({ ...DEFAULT_APP_SETTINGS }, {
+    persistRemote: true,
+    persistLocal: true,
+    syncNative: true,
+  });
+  renderThemeCards();
+}
 
 // ---- Native Slider CSS Sync (with bipolar midpoint fill) ----
 function syncSliderVisual(input, isBipolar = false) {
@@ -291,6 +1156,10 @@ function stepHistory(direction) {
 function buildSliderRow(def, onChangeCb, onResetSingleCb) {
   const row = document.createElement("div");
   row.className = "slider-row";
+  row.dataset.key = def.key;
+  if (SIMPLE_SLIDER_KEYS.has(def.key)) {
+    row.dataset.simple = "true";
+  }
 
   const head = document.createElement("div");
   head.className = "slider-head";
@@ -518,12 +1387,24 @@ function buildStockGrid() {
 }
 
 function syncStockFamilyFilter() {
+  const enabledFamilies = new Set();
+  for (const card of els.stockGrid.querySelectorAll(".stock-card")) {
+    if (isStockEnabled(card.dataset.stockId)) {
+      enabledFamilies.add(card.dataset.family);
+    }
+  }
+  if (activeStockFamily !== "all" && !enabledFamilies.has(activeStockFamily)) {
+    activeStockFamily = "all";
+  }
   for (const tab of els.stockFamilyBar.querySelectorAll("[data-family]")) {
-    tab.classList.toggle("active", tab.dataset.family === activeStockFamily);
+    const fam = tab.dataset.family;
+    tab.hidden = fam !== "all" && !enabledFamilies.has(fam);
+    tab.classList.toggle("active", fam === activeStockFamily);
   }
   for (const card of els.stockGrid.querySelectorAll(".stock-card")) {
-    const show = activeStockFamily === "all" || card.dataset.family === activeStockFamily;
-    card.hidden = !show;
+    const enabled = isStockEnabled(card.dataset.stockId);
+    const matchesFamily = activeStockFamily === "all" || card.dataset.family === activeStockFamily;
+    card.hidden = !(enabled && matchesFamily);
   }
 }
 
@@ -597,7 +1478,12 @@ function updateEditField(key, val, delayMs = 75) {
   if (!p) return;
   p.state.edits[key] = val;
   editGen += 1;
+  if (roiOverlayImgVisible()) clearRoiOverlay();
   schedulePush(delayMs);
+}
+
+function roiOverlayImgVisible() {
+  return Boolean(els.roiOverlayImg && !els.roiOverlayImg.hidden);
 }
 
 // ---- Live RGB + Luma Histogram ----
@@ -742,8 +1628,12 @@ function drawToneCurve() {
 
   const p = activePhoto();
   const pts = p ? p.state.edits.curve_points : DEFAULT_CURVE;
+  const curveColor =
+    getComputedStyle(document.documentElement).getPropertyValue("--curve-stroke").trim() ||
+    getComputedStyle(document.documentElement).getPropertyValue("--amber").trim() ||
+    "#e6a83a";
 
-  ctx.strokeStyle = "#e6a83a";
+  ctx.strokeStyle = curveColor;
   ctx.lineWidth = 2;
   ctx.beginPath();
   for (let i = 0; i <= 120; i++) {
@@ -762,7 +1652,7 @@ function drawToneCurve() {
     ctx.arc(x * W, (1 - y) * H, 4.5, 0, Math.PI * 2);
     ctx.fillStyle = "#ece6dc";
     ctx.fill();
-    ctx.strokeStyle = "#e6a83a";
+    ctx.strokeStyle = curveColor;
     ctx.lineWidth = 1.5;
     ctx.stroke();
   }
@@ -1020,11 +1910,179 @@ function initGradingWheel() {
   });
 }
 
+// ---- Native 1:1 Viewport ROI Overlay ----
+function clearRoiOverlay() {
+  if (roiTimer !== null) {
+    clearTimeout(roiTimer);
+    roiTimer = null;
+  }
+  if (roiAbort) {
+    roiAbort.abort();
+    roiAbort = null;
+  }
+  roiGen += 1;
+  roiBox = null;
+  roiEditGen = -1;
+  roiPhotoName = null;
+  if (els.roiOverlayImg) {
+    els.roiOverlayImg.classList.remove("is-ready");
+    els.roiOverlayImg.hidden = true;
+    els.roiOverlayImg.removeAttribute("src");
+  }
+  if (roiObjectUrl) {
+    URL.revokeObjectURL(roiObjectUrl);
+    roiObjectUrl = null;
+  }
+}
+
+function placeRoiOverlay() {
+  if (!roiBox || !els.roiOverlayImg || !els.stageEditImg || els.roiOverlayImg.hidden) return;
+  const img = els.stageEditImg;
+  const iw = img.offsetWidth;
+  const ih = img.offsetHeight;
+  if (iw <= 0 || ih <= 0) return;
+  els.roiOverlayImg.style.left = `${img.offsetLeft + roiBox.x0 * iw}px`;
+  els.roiOverlayImg.style.top = `${img.offsetTop + roiBox.y0 * ih}px`;
+  els.roiOverlayImg.style.width = `${(roiBox.x1 - roiBox.x0) * iw}px`;
+  els.roiOverlayImg.style.height = `${(roiBox.y1 - roiBox.y0) * ih}px`;
+}
+
+function computeVisibleRoiBox() {
+  const img = els.stageEditImg;
+  if (!img || !img.complete || img.naturalWidth <= 0) return null;
+  const stageRect = els.stage.getBoundingClientRect();
+  const imgRect = img.getBoundingClientRect();
+  if (imgRect.width <= 1 || imgRect.height <= 1) return null;
+  const ix0 = Math.max(stageRect.left, imgRect.left);
+  const iy0 = Math.max(stageRect.top, imgRect.top);
+  const ix1 = Math.min(stageRect.right, imgRect.right);
+  const iy1 = Math.min(stageRect.bottom, imgRect.bottom);
+  if (ix1 - ix0 < 12 || iy1 - iy0 < 12) return null;
+  const x0 = Math.max(0, Math.min(0.99, (ix0 - imgRect.left) / imgRect.width));
+  const y0 = Math.max(0, Math.min(0.99, (iy0 - imgRect.top) / imgRect.height));
+  const x1 = Math.max(x0 + 0.01, Math.min(1, (ix1 - imgRect.left) / imgRect.width));
+  const y1 = Math.max(y0 + 0.01, Math.min(1, (iy1 - imgRect.top) / imgRect.height));
+  const dpr = Math.min(2.5, Math.max(1, window.devicePixelRatio || 1));
+  const maxEdge = Math.min(2048, Math.max(512, Math.round(Math.max(ix1 - ix0, iy1 - iy0) * dpr)));
+  return { x0, y0, x1, y1, maxEdge };
+}
+
+async function fetchRoiNow() {
+  const p = activePhoto();
+  if (!p || zoomLevel < 1.15 || cropMode || viewMode === "side" || beforeHeld) {
+    clearRoiOverlay();
+    return;
+  }
+  if (pushInFlight || pushTimer !== null || pendingPushNames.has(p.name)) {
+    roiTimer = setTimeout(() => {
+      roiTimer = null;
+      void fetchRoiNow();
+    }, 120);
+    return;
+  }
+  const vis = computeVisibleRoiBox();
+  if (!vis) return;
+
+  if (roiAbort) roiAbort.abort();
+  const ctrl = new AbortController();
+  roiAbort = ctrl;
+  const myGen = ++roiGen;
+  const myPhoto = p.name;
+  const myEditGen = editGen;
+
+  try {
+    const q = new URLSearchParams({
+      x0: vis.x0.toFixed(5),
+      y0: vis.y0.toFixed(5),
+      x1: vis.x1.toFixed(5),
+      y1: vis.y1.toFixed(5),
+      max_edge: String(vis.maxEdge),
+      v: String(myEditGen),
+    });
+    const resp = await fetch(`/api/photos/${encodeURIComponent(myPhoto)}/roi?${q.toString()}`, {
+      signal: ctrl.signal,
+      cache: "no-store",
+    });
+    if (!resp.ok) throw new Error(`ROI HTTP ${resp.status}`);
+    const boxHdr = resp.headers.get("X-ROI-Box") || "";
+    const parts = boxHdr.split(",").map(Number);
+    const actualBox =
+      parts.length === 4 && parts.every(Number.isFinite)
+        ? { x0: parts[0], y0: parts[1], x1: parts[2], y1: parts[3] }
+        : { x0: vis.x0, y0: vis.y0, x1: vis.x1, y1: vis.y1 };
+
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const probe = new Image();
+    probe.src = url;
+    try {
+      await probe.decode();
+    } catch {
+      URL.revokeObjectURL(url);
+      throw new Error("ROI decode failed");
+    }
+
+    if (
+      myGen !== roiGen ||
+      myPhoto !== activeName ||
+      myEditGen !== editGen ||
+      zoomLevel < 1.15 ||
+      cropMode ||
+      viewMode === "side" ||
+      beforeHeld
+    ) {
+      URL.revokeObjectURL(url);
+      return;
+    }
+
+    const oldUrl = roiObjectUrl;
+    roiObjectUrl = url;
+    roiBox = actualBox;
+    roiPhotoName = myPhoto;
+    roiEditGen = myEditGen;
+    els.roiOverlayImg.src = url;
+    els.roiOverlayImg.hidden = false;
+    placeRoiOverlay();
+    els.roiOverlayImg.classList.add("is-ready");
+    if (oldUrl) URL.revokeObjectURL(oldUrl);
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+  } finally {
+    if (roiAbort === ctrl) roiAbort = null;
+  }
+}
+
+function scheduleRoiFetch(delayMs = 220) {
+  if (roiTimer !== null) {
+    clearTimeout(roiTimer);
+    roiTimer = null;
+  }
+  const p = activePhoto();
+  if (!p || zoomLevel < 1.15 || cropMode || viewMode === "side" || beforeHeld) {
+    clearRoiOverlay();
+    return;
+  }
+  if (!roiResizeObs && typeof ResizeObserver === "function" && els.stageEditImg) {
+    roiResizeObs = new ResizeObserver(() => placeRoiOverlay());
+    roiResizeObs.observe(els.stageEditImg);
+  }
+  roiTimer = setTimeout(() => {
+    roiTimer = null;
+    void fetchRoiNow();
+  }, delayMs);
+}
+
 // ---- Stage View Modes, Split Wipe, Zoom & Pan ----
 function applyZoomTransform() {
   els.stagePan.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
   els.zoomReadout.textContent = Math.abs(zoomLevel - 1.0) < 0.02 ? "Fit" : `${Math.round(zoomLevel * 100)}%`;
   els.stage.classList.toggle("is-zoomed", zoomLevel > 1.01 && !cropMode);
+  if (zoomLevel >= 1.15 && !cropMode && viewMode !== "side") {
+    placeRoiOverlay();
+    scheduleRoiFetch(220);
+  } else {
+    clearRoiOverlay();
+  }
 }
 
 function clampPan() {
@@ -1097,7 +2155,7 @@ function resetZoom() {
   applyZoomTransform();
 }
 
-function setViewMode(mode) {
+function setViewMode(mode, { refresh = true } = {}) {
   viewMode = mode;
   for (const b of document.querySelectorAll("[data-view]")) {
     b.classList.toggle("active", b.dataset.view === mode);
@@ -1114,7 +2172,12 @@ function setViewMode(mode) {
   // Before/hold smoothly fades edited overlay out to reveal raw base
   els.compareFrame.classList.toggle("is-before-held", beforeHeld && !cropMode);
   const p = activePhoto();
-  if (p) refreshStageSources(p, false);
+  if (refresh && p) refreshStageSources(p, false);
+  if (zoomLevel >= 1.15 && !cropMode && !showSide && !beforeHeld) {
+    scheduleRoiFetch(140);
+  } else if (cropMode || showSide) {
+    clearRoiOverlay();
+  }
 }
 
 function initSplitAndZoom() {
@@ -1310,6 +2373,7 @@ function fitCropToAspect(aspectStr) {
 function enterCropMode() {
   const p = activePhoto();
   if (!p) return;
+  clearRoiOverlay();
   cropMode = true;
   resetZoom();
   els.cropToolBtn.setAttribute("aria-pressed", "true");
@@ -1321,7 +2385,7 @@ function enterCropMode() {
   };
   tempAspect = p.state.edits.crop_aspect || "free";
   syncCropAspectButtons(tempAspect);
-  setViewMode(viewMode);
+  setViewMode(viewMode, { refresh: false });
   els.cropOverlay.hidden = false;
   refreshStageSources(p, true);
   renderCropBox();
@@ -1500,9 +2564,10 @@ function refreshStageSources(photo, forceUncropped = false) {
   }
 }
 
+// Foreground-only activity tasks: background jobs (like warming other RAWs) never trigger the topbar spinner.
+// When a user selects an undecoded photo, its decode is promoted to the foreground "decode" task.
 const activeTasks = new Map();
 const ACTIVITY_PRIORITY = [
-  "bgWarm",
   "render",
   "decode",
   "reanalyze",
@@ -1555,7 +2620,6 @@ function stopWarmStatusPoller() {
   warmPollToken += 1;
   clearTimeout(warmPollTimer);
   warmPollTimer = null;
-  clearActivityBusy("bgWarm");
 }
 
 async function pollWarmStatus(myToken) {
@@ -1579,11 +2643,9 @@ async function pollWarmStatus(myToken) {
     }
 
     if (data.active && data.total > 0) {
-      const done = Math.min(data.total, cachedSet.size);
-      setActivityBusy("bgWarm", `Decoding RAWs ${done}/${data.total}…`);
       warmPollTimer = setTimeout(() => void pollWarmStatus(myToken), 450);
     } else {
-      clearActivityBusy("bgWarm");
+      warmPollTimer = null;
     }
   } catch {
     if (myToken === warmPollToken) {
@@ -1627,6 +2689,9 @@ function syncProjectToolbarState() {
 
 function schedulePush(delayMs = 75) {
   clearTimeout(pushTimer);
+  if (roiEditGen >= 0 && roiEditGen !== editGen) {
+    clearRoiOverlay();
+  }
   pushTimerPhotoName = activeName;
   setActivityBusy("render", "Rendering…");
   pushTimer = setTimeout(() => {
@@ -1690,6 +2755,9 @@ async function pushStateToServer(targetPhoto = null) {
       setActivityIdle(`${photo.state.last_render_ms} ms`);
       syncStockCards(photo.state.edits.stock_id, !!photo.state.edits.modern_film);
       els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
+      if (zoomLevel >= 1.15 && !cropMode && viewMode !== "side" && editGen === sentGen) {
+        scheduleRoiFetch(140);
+      }
     }
   } catch {
     if (photo.name === activeName) setActivityIdle("Render error");
@@ -1948,6 +3016,7 @@ async function ensurePhotoInfo(p) {
       p.recommended_nr = data.recommended_nr;
       if (p.name === activeName) {
         applyExifStrip(p);
+        maybeApplySimpleAutoNr(p, { push: true });
       }
     })
     .catch(() => {})
@@ -1971,6 +3040,7 @@ function selectPhoto(name) {
   }
   const switchingPhoto = !prev || prev.name !== name;
   if (cropMode) exitCropMode(false);
+  if (switchingPhoto) clearRoiOverlay();
   activeName = name;
   activeStockFamily = "all";
   activeHslBand = "red";
@@ -2001,9 +3071,12 @@ function selectPhoto(name) {
   if (!p.telemetry) {
     void ensurePhotoInfo(p);
   }
-  setActivityIdle(p.state.last_render_ms ? `${p.state.last_render_ms} ms` : "Ready");
+  setActivityIdle("Ready");
 
   syncAllDevelopControls(p);
+  if (p.recommended_nr) {
+    maybeApplySimpleAutoNr(p, { push: true });
+  }
   els.sideEditTag.textContent = `EDITED · ${els.activeStockPill.textContent.toUpperCase()}`;
   syncProjectToolbarState();
   syncUndoButtons();
@@ -2185,11 +3258,32 @@ async function loadWorkspaceData() {
   appConfig = await cfgResp.json();
   photos = await photosResp.json();
 
+  if (Array.isArray(appConfig.themes) && appConfig.themes.length > 0) {
+    themesCatalog = appConfig.themes;
+  }
+  if (typeof appConfig.custom_themes_dir === "string" && appConfig.custom_themes_dir) {
+    customThemesDir = appConfig.custom_themes_dir;
+  }
+  if (!didSyncServerSettings) {
+    didSyncServerSettings = true;
+    const serverSettings =
+      appConfig.settings && typeof appConfig.settings === "object"
+        ? { ...DEFAULT_APP_SETTINGS, ...appConfig.settings }
+        : { ...appSettings };
+    applyAppSettings(serverSettings, {
+      persistRemote: false,
+      persistLocal: true,
+      syncNative: true,
+    });
+    renderThemeCards();
+  }
+
   els.folderLabel.textContent = appConfig.project_name || "No project";
   els.folderLabel.title = appConfig.raw_dir || "No active project";
   els.expOutDir.value = appConfig.export_dir;
 
   buildStockGrid();
+  renderEnabledStocksSettings();
   renderFilmstrip();
 
   if (photos.length > 0) {
@@ -2612,6 +3706,7 @@ function wireEvents() {
     photoSwitchTimer = null;
     requestAnimationFrame(() => els.stage.classList.remove("is-photo-switching"));
     if (cropMode) renderCropBox();
+    placeRoiOverlay();
   });
   els.stageEditImg.addEventListener("error", () => {
     clearTimeout(photoSwitchTimer);
@@ -2662,8 +3757,13 @@ function wireEvents() {
     if (idx >= 0 && idx < photos.length - 1) selectPhoto(photos[idx + 1].name);
   });
   els.toggleStripBtn.addEventListener("click", () => {
-    const collapsed = els.studioShell.classList.toggle("strip-collapsed");
-    els.toggleStripBtn.setAttribute("aria-pressed", collapsed ? "false" : "true");
+    if (appSettings.filmstrip_pos === "hidden") {
+      const targetPos = lastVisibleStripPos && lastVisibleStripPos !== "hidden" ? lastVisibleStripPos : "bottom";
+      applyAppSettings({ filmstrip_pos: targetPos });
+    } else {
+      lastVisibleStripPos = appSettings.filmstrip_pos;
+      applyAppSettings({ filmstrip_pos: "hidden" });
+    }
   });
 
   // Undo / Redo / Copy / Paste / Sync
@@ -2752,12 +3852,14 @@ function wireEvents() {
       if (!p) return;
       recordUndoSnapshot(p, cloneObj(p.state.edits));
       if (btn.dataset.nr === "auto") {
+        p._manualNrOff = false;
         const key = p.state.edits.modern_film ? "modern" : "accurate";
         const rec = p.recommended_nr && p.recommended_nr[key] ? p.recommended_nr[key] : { chroma_nr: 75, luma_nr: 32 };
         p.state.edits.chroma_nr = rec.chroma_nr;
         p.state.edits.luma_nr = rec.luma_nr;
       } else {
         const [cnr, lnr] = btn.dataset.nr.split(",").map(Number);
+        p._manualNrOff = cnr === 0 && lnr === 0;
         p.state.edits.chroma_nr = cnr;
         p.state.edits.luma_nr = lnr;
       }
@@ -3015,6 +4117,206 @@ function wireEvents() {
       void openProjectModal();
     });
   }
+  window.bromideDesktop?.onMenuOpenSettings?.(() => {
+    void openSettingsModal();
+  });
+
+  // Studio Settings Dialog, Theme Selector, Layout, Mode & Transparency Controls
+  if (els.openSettingsBtn) {
+    els.openSettingsBtn.addEventListener("click", () => {
+      void openSettingsModal();
+    });
+  }
+  if (els.openFilmSettingsBtn) {
+    els.openFilmSettingsBtn.addEventListener("click", () => {
+      void openSettingsModal({ focusSection: "films" });
+    });
+  }
+  if (els.simpleResetBtn) {
+    els.simpleResetBtn.addEventListener("click", () => {
+      const p = activePhoto();
+      if (!p) return;
+      recordUndoSnapshot(p, cloneObj(p.state.edits));
+      p._manualNrOff = false;
+      for (const def of ALL_TOP_SLIDERS) {
+        if (SIMPLE_SLIDER_KEYS.has(def.key)) {
+          p.state.edits[def.key] = appConfig.default_edits[def.key];
+        }
+      }
+      if (appSettings.editor_mode === "simple" && p.recommended_nr) {
+        const key = p.state.edits.modern_film ? "modern" : "accurate";
+        const rec = p.recommended_nr[key];
+        if (rec) {
+          p.state.edits.chroma_nr = rec.chroma_nr;
+          p.state.edits.luma_nr = rec.luma_nr;
+        }
+      }
+      syncAllDevelopControls(p);
+      editGen += 1;
+      schedulePush(10);
+    });
+  }
+  if (els.settingsNav) {
+    els.settingsNav.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-settings-tab]");
+      if (!btn) return;
+      setActiveSettingsTab(btn.dataset.settingsTab);
+    });
+    els.settingsNav.addEventListener("keydown", (ev) => {
+      if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+      const tabs = [...els.settingsNav.querySelectorAll("[data-settings-tab]")];
+      const idx = tabs.indexOf(document.activeElement);
+      if (idx < 0 || !tabs.length) return;
+      ev.preventDefault();
+      const next = tabs[(idx + (ev.key === "ArrowDown" ? 1 : -1) + tabs.length) % tabs.length];
+      next.focus();
+      setActiveSettingsTab(next.dataset.settingsTab);
+    });
+  }
+  if (els.setEnabledStocksGroup) {
+    els.setEnabledStocksGroup.addEventListener("change", (ev) => {
+      const cb = ev.target.closest('input[type="checkbox"][data-stock-toggle]');
+      if (!cb || !appConfig || !Array.isArray(appConfig.stocks)) return;
+      const stockId = cb.dataset.stockToggle;
+      const current = getEnabledStockIds();
+      let nextIds;
+      if (cb.checked) {
+        nextIds = current.includes(stockId) ? current : [...current, stockId];
+        if (els.enabledStocksMsg) els.enabledStocksMsg.textContent = "";
+      } else {
+        if (current.length <= 1) {
+          cb.checked = true;
+          if (els.enabledStocksMsg) els.enabledStocksMsg.textContent = "Keep at least 1 film simulation enabled.";
+          return;
+        }
+        nextIds = current.filter((id) => id !== stockId);
+        if (els.enabledStocksMsg) els.enabledStocksMsg.textContent = "";
+      }
+      const nextVal = nextIds.length >= appConfig.stocks.length ? null : nextIds;
+      applyAppSettings({ enabled_stocks: nextVal });
+    });
+  }
+  if (els.enableAllStocksBtn) {
+    els.enableAllStocksBtn.addEventListener("click", () => {
+      if (els.enabledStocksMsg) els.enabledStocksMsg.textContent = "";
+      applyAppSettings({ enabled_stocks: null });
+    });
+  }
+  if (els.setThemeGroup) {
+    els.setThemeGroup.addEventListener("click", (ev) => {
+      const btn = ev.target.closest(".theme-card[data-theme-val]");
+      if (!btn) return;
+      applyAppSettings({ theme: btn.dataset.themeVal });
+    });
+  }
+  if (els.setStripPosGroup) {
+    els.setStripPosGroup.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-strip-opt]");
+      if (!btn) return;
+      applyAppSettings({ filmstrip_pos: btn.dataset.stripOpt });
+    });
+  }
+  if (els.setRailPosGroup) {
+    els.setRailPosGroup.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-rail-opt]");
+      if (!btn) return;
+      applyAppSettings({ rail_pos: btn.dataset.railOpt });
+    });
+  }
+  if (els.setEditorModeGroup) {
+    els.setEditorModeGroup.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-mode-opt]");
+      if (!btn) return;
+      applyAppSettings({ editor_mode: btn.dataset.modeOpt });
+    });
+  }
+  if (els.setPreviewQualityGroup) {
+    els.setPreviewQualityGroup.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-quality-opt]");
+      if (!btn) return;
+      void applyPreviewQuality(btn.dataset.qualityOpt);
+    });
+  }
+  if (els.setTransparentToggle) {
+    els.setTransparentToggle.addEventListener("change", () => {
+      applyAppSettings({ transparent_mode: els.setTransparentToggle.checked });
+    });
+  }
+  if (els.setBgOpacityRange) {
+    els.setBgOpacityRange.addEventListener("input", () => {
+      applyAppSettings(
+        { bg_opacity: Number(els.setBgOpacityRange.value) },
+        { debounceRemote: true }
+      );
+    });
+    els.setBgOpacityRange.addEventListener("change", () => {
+      applyAppSettings(
+        { bg_opacity: Number(els.setBgOpacityRange.value) },
+        { debounceRemote: false }
+      );
+    });
+  }
+  if (els.setBlurToggle) {
+    els.setBlurToggle.addEventListener("change", () => {
+      applyAppSettings({ blur_enabled: els.setBlurToggle.checked });
+    });
+  }
+  if (els.setBlurRadiusRange) {
+    els.setBlurRadiusRange.addEventListener("input", () => {
+      applyAppSettings(
+        { blur_radius: Number(els.setBlurRadiusRange.value) },
+        { debounceRemote: true }
+      );
+    });
+    els.setBlurRadiusRange.addEventListener("change", () => {
+      applyAppSettings(
+        { blur_radius: Number(els.setBlurRadiusRange.value) },
+        { debounceRemote: false }
+      );
+    });
+  }
+  if (els.setBlurTypeSelect) {
+    els.setBlurTypeSelect.addEventListener("change", () => {
+      applyAppSettings({ blur_type: els.setBlurTypeSelect.value });
+    });
+  }
+  if (els.reloadThemesBtn) {
+    els.reloadThemesBtn.addEventListener("click", () => {
+      void reloadJsonThemes();
+    });
+  }
+  if (els.resetSettingsBtn) {
+    els.resetSettingsBtn.addEventListener("click", () => {
+      void resetAppSettings();
+    });
+  }
+  if (els.settingsDialog) {
+    for (const group of [els.setThemeGroup, els.setStripPosGroup, els.setRailPosGroup, els.setEditorModeGroup, els.setPreviewQualityGroup]) {
+      if (!group) continue;
+      group.addEventListener("keydown", (ev) => {
+        if (ev.key !== "ArrowRight" && ev.key !== "ArrowLeft" && ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+        const radios = [...group.querySelectorAll('[role="radio"]:not(:disabled)')];
+        if (!radios.length) return;
+        const idx = radios.indexOf(document.activeElement);
+        if (idx < 0) return;
+        ev.preventDefault();
+        const delta = ev.key === "ArrowRight" || ev.key === "ArrowDown" ? 1 : -1;
+        const nextBtn = radios[(idx + delta + radios.length) % radios.length];
+        if (nextBtn) {
+          nextBtn.focus();
+          nextBtn.click();
+        }
+      });
+    }
+  }
+
+  // Progressive fallback for <input type="checkbox" switch> in non-Safari browsers
+  if (!("switch" in HTMLInputElement.prototype)) {
+    for (const sw of document.querySelectorAll('input[type="checkbox"][switch]')) {
+      sw.setAttribute("role", "switch");
+      sw.classList.add("is-switch-fallback");
+    }
+  }
 
   els.resetAllBtn.addEventListener("click", () => els.resetConfirmDialog.showModal());
   els.resetConfirmDialog.addEventListener("close", async () => {
@@ -3049,12 +4351,27 @@ function wireEvents() {
   // Keyboard Shortcuts (Lightroom-style)
   document.addEventListener("keydown", (ev) => {
     const meta = ev.metaKey || ev.ctrlKey;
-    if (meta && ev.key.toLowerCase() === "o" && !els.exportDialog.open && !els.resetConfirmDialog.open) {
+    if (meta && ev.key.toLowerCase() === "o" && !els.exportDialog.open && !els.resetConfirmDialog.open && !(els.settingsDialog && els.settingsDialog.open)) {
       ev.preventDefault();
       void openProjectModal();
       return;
     }
-    if (els.exportDialog.open || els.shortcutsDialog.open || els.projectDialog.open || els.resetConfirmDialog.open) return;
+    if (meta && ev.key === "," && !els.exportDialog.open && !els.resetConfirmDialog.open && !els.projectDialog.open && !els.shortcutsDialog.open) {
+      ev.preventDefault();
+      if (els.settingsDialog && els.settingsDialog.open) {
+        els.settingsDialog.close("shortcut");
+      } else {
+        void openSettingsModal();
+      }
+      return;
+    }
+    if (
+      els.exportDialog.open ||
+      els.shortcutsDialog.open ||
+      els.projectDialog.open ||
+      els.resetConfirmDialog.open ||
+      (els.settingsDialog && els.settingsDialog.open)
+    ) return;
     if (ev.target && ev.target.closest && ev.target.closest(".pane-resizer")) return;
     const tag = ev.target.tagName;
     if (tag === "INPUT" && ev.target.type !== "range") return;
@@ -3122,28 +4439,54 @@ function wireEvents() {
 }
 
 function initPanelResizers() {
+  const railMode = {
+    cssVar: "--rail-width",
+    storageKey: "bromidelab.railWidth",
+    axis: "x",
+    defaultVal: 348,
+    min: 260,
+    maxFn: () => {
+      const vertStrip = appSettings.filmstrip_pos === "left" || appSettings.filmstrip_pos === "right" ? 168 : 0;
+      return Math.max(260, Math.min(620, window.innerWidth - 360 - vertStrip));
+    },
+    bodyClass: "is-resizing-v",
+    orientation: "vertical",
+  };
+
+  const stripHMode = {
+    cssVar: "--strip-height",
+    storageKey: "bromidelab.stripHeight",
+    axis: "y",
+    defaultVal: 104,
+    min: 68,
+    maxFn: () => Math.max(120, Math.min(300, Math.round(window.innerHeight * 0.42))),
+    bodyClass: "is-resizing-h",
+    orientation: "horizontal",
+  };
+
+  const stripVMode = {
+    cssVar: "--strip-vwidth",
+    storageKey: "bromidelab.stripVWidth",
+    axis: "x",
+    defaultVal: 152,
+    min: 108,
+    maxFn: () => 280,
+    bodyClass: "is-resizing-v",
+    orientation: "vertical",
+  };
+
   const specs = [
     {
+      id: "rail",
       handle: els.railResizer,
       target: els.developRail,
-      cssVar: "--rail-width",
-      storageKey: "bromidelab.railWidth",
-      axis: "x",
-      defaultVal: 348,
-      min: 260,
-      maxFn: () => Math.max(280, Math.min(620, window.innerWidth - 360)),
-      bodyClass: "is-resizing-v",
+      getMode: () => railMode,
     },
     {
+      id: "strip",
       handle: els.stripResizer,
       target: els.filmstripBar,
-      cssVar: "--strip-height",
-      storageKey: "bromidelab.stripHeight",
-      axis: "y",
-      defaultVal: 104,
-      min: 68,
-      maxFn: () => Math.max(120, Math.min(300, Math.round(window.innerHeight * 0.42))),
-      bodyClass: "is-resizing-h",
+      getMode: () => (appSettings.filmstrip_pos === "left" || appSettings.filmstrip_pos === "right" ? stripVMode : stripHMode),
     },
   ];
 
@@ -3162,21 +4505,33 @@ function initPanelResizers() {
     } catch {}
   };
 
-  const clampVal = (spec, val) => {
-    const hi = spec.maxFn();
-    return Math.round(Math.max(spec.min, Math.min(hi, val)));
+  const clampVal = (mode, val) => {
+    const hi = Math.max(mode.min, mode.maxFn());
+    return Math.round(Math.max(mode.min, Math.min(hi, val)));
   };
 
-  const applySize = (spec, rawVal, persist = false) => {
-    const val = clampVal(spec, rawVal);
-    spec.currentVal = val;
-    els.studioShell.style.setProperty(spec.cssVar, `${val}px`);
+  const getExpandDir = (handle, target, axis) => {
+    const tr = target.getBoundingClientRect();
+    const hr = handle.getBoundingClientRect();
+    if (!tr.width && !tr.height) return -1;
+    const hCenter = axis === "x" ? (hr.left + hr.right) * 0.5 : (hr.top + hr.bottom) * 0.5;
+    const tCenter = axis === "x" ? (tr.left + tr.right) * 0.5 : (tr.top + tr.bottom) * 0.5;
+    // Handle right/below target -> dragging right/down expands target (+1)
+    // Handle left/above target -> dragging left/up expands target (-1)
+    return hCenter > tCenter ? 1 : -1;
+  };
+
+  const applySize = (spec, mode, rawVal, persist = false) => {
+    const val = clampVal(mode, rawVal);
+    mode.currentVal = val;
+    els.studioShell.style.setProperty(mode.cssVar, `${val}px`);
     if (spec.handle) {
-      spec.handle.setAttribute("aria-valuemin", String(spec.min));
-      spec.handle.setAttribute("aria-valuemax", String(spec.maxFn()));
+      spec.handle.setAttribute("aria-orientation", mode.orientation);
+      spec.handle.setAttribute("aria-valuemin", String(mode.min));
+      spec.handle.setAttribute("aria-valuemax", String(Math.max(mode.min, mode.maxFn())));
       spec.handle.setAttribute("aria-valuenow", String(val));
     }
-    if (persist) writeSaved(spec.storageKey, val);
+    if (persist) writeSaved(mode.storageKey, val);
     if (zoomLevel > 1.01) {
       clampPan();
       applyZoomTransform();
@@ -3184,80 +4539,129 @@ function initPanelResizers() {
     return val;
   };
 
+  const syncAllResizerModes = () => {
+    if (els.railResizer) {
+      els.railResizer.setAttribute(
+        "aria-label",
+        appSettings.rail_pos === "left" ? "Resize left develop toolbar" : "Resize right develop toolbar"
+      );
+    }
+    if (els.stripResizer) {
+      const isVert = appSettings.filmstrip_pos === "left" || appSettings.filmstrip_pos === "right";
+      els.stripResizer.classList.toggle("pane-resizer-v", isVert);
+      els.stripResizer.classList.toggle("pane-resizer-h", !isVert);
+      els.stripResizer.setAttribute(
+        "aria-label",
+        isVert ? "Resize vertical filmstrip panel" : "Resize bottom filmstrip panel"
+      );
+    }
+    for (const spec of specs) {
+      if (!spec.handle || !spec.target) continue;
+      const mode = spec.getMode();
+      applySize(spec, mode, readSaved(mode.storageKey, mode.defaultVal), false);
+    }
+  };
+
+  refreshPanelResizers = syncAllResizerModes;
+  syncAllResizerModes();
+
   for (const spec of specs) {
     if (!spec.handle || !spec.target) continue;
-    applySize(spec, readSaved(spec.storageKey, spec.defaultVal), false);
 
     let dragging = false;
+    let activeMode = null;
     let startPos = 0;
-    let startSize = spec.currentVal;
+    let startSize = 0;
+    let expandDir = -1;
 
     spec.handle.addEventListener("pointerdown", (ev) => {
       if (ev.button !== 0) return;
       ev.preventDefault();
+      activeMode = spec.getMode();
       dragging = true;
-      startPos = spec.axis === "x" ? ev.clientX : ev.clientY;
+      startPos = activeMode.axis === "x" ? ev.clientX : ev.clientY;
       const rect = spec.target.getBoundingClientRect();
-      startSize = spec.axis === "x" ? rect.width : rect.height;
+      startSize = activeMode.axis === "x" ? rect.width : rect.height;
+      expandDir = getExpandDir(spec.handle, spec.target, activeMode.axis);
       spec.handle.classList.add("dragging");
-      document.body.classList.add("is-resizing-pane", spec.bodyClass);
+      document.body.classList.add("is-resizing-pane", activeMode.bodyClass);
       spec.handle.setPointerCapture(ev.pointerId);
     });
 
     spec.handle.addEventListener("pointermove", (ev) => {
-      if (!dragging) return;
-      const curPos = spec.axis === "x" ? ev.clientX : ev.clientY;
-      // Moving left (smaller clientX) or up (smaller clientY) expands right/bottom panels
-      const delta = startPos - curPos;
-      applySize(spec, startSize + delta, false);
+      if (!dragging || !activeMode) return;
+      const curPos = activeMode.axis === "x" ? ev.clientX : ev.clientY;
+      const delta = (curPos - startPos) * expandDir;
+      applySize(spec, activeMode, startSize + delta, false);
     });
 
     const endDrag = () => {
       if (!dragging) return;
       dragging = false;
       spec.handle.classList.remove("dragging");
-      document.body.classList.remove("is-resizing-pane", spec.bodyClass);
-      writeSaved(spec.storageKey, spec.currentVal);
+      document.body.classList.remove("is-resizing-pane", "is-resizing-v", "is-resizing-h");
+      if (activeMode) {
+        writeSaved(activeMode.storageKey, activeMode.currentVal);
+      }
+      activeMode = null;
     };
 
     spec.handle.addEventListener("pointerup", endDrag);
     spec.handle.addEventListener("pointercancel", endDrag);
 
     spec.handle.addEventListener("dblclick", () => {
-      applySize(spec, spec.defaultVal, true);
+      const mode = spec.getMode();
+      applySize(spec, mode, mode.defaultVal, true);
     });
 
     spec.handle.addEventListener("keydown", (ev) => {
+      const mode = spec.getMode();
+      const dir = getExpandDir(spec.handle, spec.target, mode.axis);
       const step = ev.shiftKey ? 48 : 16;
-      const incKey = spec.axis === "x" ? "ArrowLeft" : "ArrowUp";
-      const decKey = spec.axis === "x" ? "ArrowRight" : "ArrowDown";
+      const incKey = mode.axis === "x" ? (dir > 0 ? "ArrowRight" : "ArrowLeft") : (dir > 0 ? "ArrowDown" : "ArrowUp");
+      const decKey = mode.axis === "x" ? (dir > 0 ? "ArrowLeft" : "ArrowRight") : (dir > 0 ? "ArrowUp" : "ArrowDown");
+      const cur = Number.isFinite(mode.currentVal) ? mode.currentVal : readSaved(mode.storageKey, mode.defaultVal);
       if (ev.key === incKey) {
         ev.preventDefault();
-        applySize(spec, spec.currentVal + step, true);
+        applySize(spec, mode, cur + step, true);
       } else if (ev.key === decKey) {
         ev.preventDefault();
-        applySize(spec, spec.currentVal - step, true);
+        applySize(spec, mode, cur - step, true);
       } else if (ev.key === "Home") {
         ev.preventDefault();
-        applySize(spec, spec.min, true);
+        applySize(spec, mode, mode.min, true);
       } else if (ev.key === "End") {
         ev.preventDefault();
-        applySize(spec, spec.maxFn(), true);
+        applySize(spec, mode, mode.maxFn(), true);
       } else if (ev.key === "Enter" || ev.key === "0") {
         ev.preventDefault();
-        applySize(spec, spec.defaultVal, true);
+        applySize(spec, mode, mode.defaultVal, true);
       }
     });
   }
 
   window.addEventListener("resize", () => {
     for (const spec of specs) {
-      applySize(spec, spec.currentVal, false);
+      if (!spec.handle || !spec.target) continue;
+      const mode = spec.getMode();
+      const cur = Number.isFinite(mode.currentVal) ? mode.currentVal : readSaved(mode.storageKey, mode.defaultVal);
+      applySize(spec, mode, cur, false);
     }
   });
 }
 
 async function init() {
+  applyAppSettings(appSettings, { persistRemote: false, persistLocal: false, syncNative: true });
+  renderThemeCards();
+  void window.bromideDesktop?.getAppearanceCapabilities?.()
+    .then((caps) => {
+      if (caps) {
+        appearanceCaps = caps;
+        updateTransparencyCapabilityHint(caps);
+      }
+    })
+    .catch(() => {});
+
   buildDevelopControls();
   initCurveEditor();
   initGradingWheel();

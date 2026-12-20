@@ -1,0 +1,706 @@
+"""Pixel-blind worker subprocess supervisor with exclusive GPU-slot allocation and crash quarantine."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+import logging
+import os
+from pathlib import Path
+import shutil
+import sys
+import time
+from typing import Any, Literal
+
+from bromidelab.contracts import (
+    ComputeDeviceMode,
+    ComputeProfile,
+    JobResult,
+    JobSpec,
+    make_socket_path,
+    make_uds_dir,
+)
+from bromidelab.ipc.protocol import IpcEnvelope, MsgType
+from bromidelab.ipc.transport import LocalUdsServer, TransportError, make_envelope
+from bromidelab.orchestrator.queues import ProjectKey, WorkerRole
+
+logger = logging.getLogger("bromidelab.supervisor")
+
+_WORKER_MODULES: dict[WorkerRole, str] = {
+    "live": "bromidelab.workers.live_worker",
+    "export": "bromidelab.workers.export_worker",
+}
+
+
+class GpuSlotAllocator:
+    """Exclusive GPU-slot allocator ensuring live editing always wins over background export."""
+
+    def __init__(
+        self,
+        *,
+        preferred_device: ComputeDeviceMode = "auto",
+        live_max_threads: int = 0,
+        export_max_threads: int | None = None,
+        gpu_slots: int = 1,
+    ) -> None:
+        self._preferred_device: ComputeDeviceMode = preferred_device
+        self._live_max_threads = max(0, int(live_max_threads))
+        default_export_threads = max(2, (os.cpu_count() or 4) // 2)
+        self._export_max_threads = (
+            max(1, int(export_max_threads))
+            if export_max_threads is not None and export_max_threads > 0
+            else default_export_threads
+        )
+        self._total_gpu_slots = max(1, int(gpu_slots))
+        self._holders: set[tuple[ProjectKey, WorkerRole]] = set()
+
+    def _can_use_gpu(self) -> bool:
+        return self._preferred_device != "cpu" and len(self._holders) < self._total_gpu_slots
+
+    def acquire(self, project_key: ProjectKey, role: WorkerRole) -> ComputeProfile:
+        slot_id = (project_key, role)
+        if role == "live":
+            if self._preferred_device == "cpu":
+                return ComputeProfile(device="cpu", max_threads=self._live_max_threads)
+            # LiveWorker always owns the primary GPU slot; if saturated by another project on single-GPU,
+            # prefer live cleanly when slot is free.
+            if slot_id in self._holders or len(self._holders) < self._total_gpu_slots:
+                self._holders.add(slot_id)
+                return ComputeProfile(device=self._preferred_device, max_threads=self._live_max_threads)
+            return ComputeProfile(device="cpu", max_threads=self._live_max_threads or self._export_max_threads)
+
+        # ExportWorker: on single-GPU/macOS hosts or whenever LiveWorker exists, force CPU half-core budget.
+        is_single_gpu_host = sys.platform == "darwin" or self._total_gpu_slots <= 1
+        live_active = any(r == "live" for _, r in self._holders)
+        if is_single_gpu_host or live_active or not self._can_use_gpu():
+            return ComputeProfile(device="cpu", max_threads=self._export_max_threads)
+        self._holders.add(slot_id)
+        return ComputeProfile(device=self._preferred_device, max_threads=self._export_max_threads)
+
+    def release(self, project_key: ProjectKey, role: WorkerRole) -> None:
+        self._holders.discard((project_key, role))
+
+
+@dataclass(slots=True)
+class CrashDecision:
+    """Outcome of classifying jobs in flight when a worker exited unexpectedly."""
+
+    rerun_solo: list[JobSpec] = field(default_factory=list)
+    quarantined: list[JobSpec] = field(default_factory=list)
+
+
+class CrashTracker:
+    """Tracks per-photo suspect crash counts; re-runs solo and quarantines after 2 solo crashes."""
+
+    def __init__(self, *, max_solo_crashes: int = 2) -> None:
+        self.max_solo_crashes = max(1, int(max_solo_crashes))
+        self._suspects: set[tuple[ProjectKey, str]] = set()
+        self._solo_crashes: dict[tuple[ProjectKey, str], int] = {}
+
+    def record_success(self, project_key: ProjectKey, photo_id: str) -> None:
+        pkey = (project_key, photo_id)
+        self._suspects.discard(pkey)
+        self._solo_crashes.pop(pkey, None)
+
+    def classify_exit(self, project_key: ProjectKey, in_flight: list[JobSpec]) -> CrashDecision:
+        decision = CrashDecision()
+        candidates = [spec for spec in in_flight if spec.kind != "warm_base"]
+        if not candidates:
+            return decision
+        if len(in_flight) == 1:
+            spec = candidates[0]
+            pkey = (project_key, spec.photo_id)
+            count = self._solo_crashes.get(pkey, 0) + 1
+            self._solo_crashes[pkey] = count
+            if count >= self.max_solo_crashes:
+                self._suspects.discard(pkey)
+                decision.quarantined.append(spec)
+            else:
+                self._suspects.add(pkey)
+                decision.rerun_solo.append(spec)
+            return decision
+
+        # Multiple jobs in flight: mark suspects to re-run solo without punishing bystanders immediately.
+        for spec in candidates:
+            pkey = (project_key, spec.photo_id)
+            self._suspects.add(pkey)
+            decision.rerun_solo.append(spec)
+        return decision
+
+    def solo_crash_count(self, project_key: ProjectKey, photo_id: str) -> int:
+        return self._solo_crashes.get((project_key, photo_id), 0)
+
+    def clear_photo(self, project_key: ProjectKey, photo_id: str) -> None:
+        pkey = (project_key, photo_id)
+        self._suspects.discard(pkey)
+        self._solo_crashes.pop(pkey, None)
+
+
+@dataclass(slots=True)
+class WorkerHandle:
+    project_key: ProjectKey
+    role: WorkerRole
+    worker_epoch: int
+    session_epoch: int
+    socket_path: str
+    compute: ComputeProfile
+    server: LocalUdsServer
+    process: asyncio.subprocess.Process
+    ready: asyncio.Event = field(default_factory=asyncio.Event)
+    exited: asyncio.Event = field(default_factory=asyncio.Event)
+    shutdown_ack: asyncio.Event = field(default_factory=asyncio.Event)
+    last_heartbeat: float = field(default_factory=time.monotonic)
+    last_activity: float = field(default_factory=time.monotonic)
+    stopping: bool = False
+    handled_exit: bool = False
+    stderr_task: asyncio.Task[None] | None = None
+    exit_task: asyncio.Task[None] | None = None
+    spawned_at: float = field(default_factory=time.monotonic)
+
+
+ResultCallback = Callable[[ProjectKey, WorkerRole, JobResult], Awaitable[None]]
+CrashCallback = Callable[[ProjectKey, WorkerRole, int, int, int | None, CrashDecision], Awaitable[None]]
+InFlightProvider = Callable[[ProjectKey, WorkerRole], list[JobSpec]]
+InFlightPeek = Callable[[ProjectKey, WorkerRole], bool]
+WorkerFailedCallback = Callable[[ProjectKey, WorkerRole, str], Awaitable[None]]
+
+
+class WorkerSupervisor:
+    """Sole owner of spawning, heartbeating, idle-shutdown, and crash recovery for workers."""
+
+    def __init__(
+        self,
+        *,
+        on_result: ResultCallback,
+        on_worker_recovered: CrashCallback,
+        clear_in_flight: InFlightProvider,
+        in_flight_peek: InFlightPeek | None = None,
+        on_worker_failed: WorkerFailedCallback | None = None,
+        preferred_device: ComputeDeviceMode = "auto",
+        live_max_threads: int = 0,
+        export_max_threads: int | None = None,
+        startup_timeout_s: float = 20.0,
+        heartbeat_timeout_s: float = 45.0,
+        live_idle_shutdown_s: float = 300.0,
+        export_idle_shutdown_s: float = 120.0,
+        shutdown_grace_s: float = 3.0,
+        term_grace_s: float = 3.0,
+        uds_tag: str = "orch",
+    ) -> None:
+        self._on_result = on_result
+        self._on_worker_recovered = on_worker_recovered
+        self._clear_in_flight = clear_in_flight
+        self._in_flight_peek = in_flight_peek
+        self._on_worker_failed = on_worker_failed
+        self.gpu_allocator = GpuSlotAllocator(
+            preferred_device=preferred_device,
+            live_max_threads=live_max_threads,
+            export_max_threads=export_max_threads,
+        )
+        self.crash_tracker = CrashTracker(max_solo_crashes=2)
+
+        self._startup_timeout_s = startup_timeout_s
+        self._heartbeat_timeout_s = heartbeat_timeout_s
+        self._live_idle_shutdown_s = live_idle_shutdown_s
+        self._export_idle_shutdown_s = export_idle_shutdown_s
+        self._shutdown_grace_s = shutdown_grace_s
+        self._term_grace_s = term_grace_s
+
+        # Do NOT call Path.resolve() so macOS /tmp stays short (<=103B AF_UNIX limit).
+        self.uds_dir: Path = make_uds_dir(tag=uds_tag)
+        self._epoch_seq = 0
+        self._workers: dict[tuple[ProjectKey, WorkerRole], WorkerHandle] = {}
+        self._epochs: dict[tuple[ProjectKey, WorkerRole], int] = {}
+        self._spawn_locks: dict[tuple[ProjectKey, WorkerRole], asyncio.Lock] = {}
+        self._startup_failures: dict[tuple[ProjectKey, WorkerRole], list[float]] = {}
+        self._monitor_task: asyncio.Task[None] | None = None
+        self._closing = False
+
+    def _next_epoch(self, key: ProjectKey, role: WorkerRole) -> int:
+        self._epoch_seq += 1
+        ep = self._epoch_seq
+        self._epochs[(key, role)] = ep
+        return ep
+
+    def current_epoch(self, key: ProjectKey, role: WorkerRole) -> int:
+        return self._epochs.get((key, role), 0)
+
+    def has_worker(self, key: ProjectKey, role: WorkerRole) -> bool:
+        handle = self._workers.get((key, role))
+        return handle is not None and not handle.stopping and handle.process.returncode is None
+
+    def start_monitor(self) -> None:
+        if self._monitor_task is None or self._monitor_task.done():
+            self._closing = False
+            self._monitor_task = asyncio.create_task(self._monitor_loop(), name="worker-supervisor-monitor")
+
+    async def ensure_worker(
+        self,
+        key: ProjectKey,
+        role: WorkerRole,
+        *,
+        session_epoch: int,
+    ) -> WorkerHandle:
+        slot = (key, role)
+        lock = self._spawn_locks.setdefault(slot, asyncio.Lock())
+        async with lock:
+            existing = self._workers.get(slot)
+            if existing is not None and not existing.stopping and existing.process.returncode is None:
+                if existing.ready.is_set():
+                    existing.last_activity = time.monotonic()
+                    return existing
+                await asyncio.wait_for(existing.ready.wait(), timeout=self._startup_timeout_s)
+                return existing
+
+            if self._closing:
+                raise RuntimeError("Supervisor is shutting down")
+
+            self.start_monitor()
+            return await self._spawn_locked(key, role, session_epoch=session_epoch)
+
+    async def _spawn_locked(
+        self,
+        key: ProjectKey,
+        role: WorkerRole,
+        *,
+        session_epoch: int,
+    ) -> WorkerHandle:
+        _, project_id = key
+        worker_epoch = self._next_epoch(key, role)
+        compute = self.gpu_allocator.acquire(key, role)
+        sock_path = make_socket_path(self.uds_dir, role, worker_epoch)
+        module = _WORKER_MODULES[role]
+
+        handle_ref: list[WorkerHandle] = []
+
+        async def _on_msg(env: IpcEnvelope, _conn) -> None:
+            if not handle_ref:
+                return
+            await self._handle_message(handle_ref[0], env)
+
+        async def _on_disc() -> None:
+            if not handle_ref:
+                return
+            await self._handle_unexpected_exit(handle_ref[0], reason="disconnect")
+
+        server = LocalUdsServer(sock_path, on_message=_on_msg, on_disconnect=_on_disc)
+        await server.start()
+
+        cmd = [
+            sys.executable,
+            "-m",
+            module,
+            "--socket",
+            sock_path,
+            "--worker-epoch",
+            str(worker_epoch),
+            "--session-epoch",
+            str(session_epoch),
+            "--project-id",
+            project_id,
+            "--device",
+            compute.device,
+            "--max-threads",
+            str(compute.max_threads),
+        ]
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *cmd,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except Exception:
+            await server.close()
+            self.gpu_allocator.release(key, role)
+            raise
+
+        handle = WorkerHandle(
+            project_key=key,
+            role=role,
+            worker_epoch=worker_epoch,
+            session_epoch=session_epoch,
+            socket_path=sock_path,
+            compute=compute,
+            server=server,
+            process=proc,
+        )
+        handle_ref.append(handle)
+        self._workers[(key, role)] = handle
+        handle.stderr_task = asyncio.create_task(
+            self._drain_stderr(handle), name=f"stderr-{role}-{worker_epoch}"
+        )
+        handle.exit_task = asyncio.create_task(
+            self._watch_process(handle), name=f"watch-{role}-{worker_epoch}"
+        )
+
+        logger.info(
+            "Spawned %s worker epoch=%d project=%s device=%s threads=%d sock=%s",
+            role,
+            worker_epoch,
+            project_id,
+            compute.device,
+            compute.max_threads,
+            sock_path,
+        )
+        deadline = time.monotonic() + self._startup_timeout_s
+
+        async def _wait_startup() -> None:
+            rem = max(0.0, deadline - time.monotonic())
+            await server.wait_connected(timeout=rem)
+            rem = max(0.0, deadline - time.monotonic())
+            await asyncio.wait_for(handle.ready.wait(), timeout=rem)
+
+        startup_task = asyncio.create_task(_wait_startup())
+        exited_task = asyncio.create_task(handle.exited.wait())
+        try:
+            done, pending = await asyncio.wait(
+                {startup_task, exited_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            if exited_task in done and not handle.ready.is_set():
+                raise RuntimeError(
+                    f"{role} worker epoch={worker_epoch} exited before READY (rc={proc.returncode})"
+                )
+            if startup_task in done:
+                startup_task.result()
+        except BaseException as exc:
+            for task in (startup_task, exited_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(startup_task, exited_task, return_exceptions=True)
+            if isinstance(exc, Exception):
+                logger.warning("%s worker epoch=%d failed startup: %s", role, worker_epoch, exc)
+            await self._stop_handle(handle)
+            if isinstance(exc, Exception):
+                failures = self._record_startup_failure((key, role))
+                if failures >= 3 and self._on_worker_failed is not None:
+                    await self._on_worker_failed(
+                        key,
+                        role,
+                        f"{role} worker failed to start {failures} times (rc={proc.returncode})",
+                    )
+            raise
+        self._startup_failures.pop((key, role), None)
+        return handle
+
+    async def _drain_stderr(self, handle: WorkerHandle) -> None:
+        stream = handle.process.stderr
+        if stream is None:
+            return
+        wlog = logging.getLogger(f"bromidelab.worker.{handle.role}")
+        try:
+            while True:
+                line = await stream.readline()
+                if not line:
+                    break
+                text = line.decode("utf-8", errors="replace").rstrip()
+                if text:
+                    wlog.warning("[ep=%d %s] %s", handle.worker_epoch, handle.project_key[1], text[:500])
+        except Exception:
+            pass
+
+    async def _watch_process(self, handle: WorkerHandle) -> None:
+        try:
+            await handle.process.wait()
+        except asyncio.CancelledError:
+            return
+        handle.exited.set()
+        if not handle.stopping and not handle.handled_exit:
+            await self._handle_unexpected_exit(handle, reason="process_exit")
+
+    async def _handle_message(self, handle: WorkerHandle, env: IpcEnvelope) -> None:
+        now = time.monotonic()
+        handle.last_heartbeat = now
+        if env.type == MsgType.READY:
+            handle.last_activity = now
+            handle.ready.set()
+            return
+        if env.type == MsgType.HEARTBEAT:
+            if (
+                env.payload.get("busy")
+                or env.payload.get("active_jobs", 0) > 0
+                or self._clear_in_flight_peek(handle)
+            ):
+                handle.last_activity = now
+            return
+        if env.type == MsgType.SHUTDOWN_ACK:
+            handle.shutdown_ack.set()
+            return
+        if env.type in (MsgType.PROGRESS, MsgType.DONE, MsgType.CANCELLED, MsgType.FAILED):
+            handle.last_activity = now
+            try:
+                result = JobResult.model_validate(env.payload)
+            except Exception as exc:
+                logger.warning("Ignoring malformed worker result (%s): %s", env.type, exc)
+                return
+            if result.status == "done":
+                self.crash_tracker.record_success(handle.project_key, result.photo_id)
+            await self._on_result(handle.project_key, handle.role, result)
+
+    def _record_startup_failure(self, slot: tuple[ProjectKey, WorkerRole]) -> int:
+        now = time.monotonic()
+        recent = [t for t in self._startup_failures.get(slot, []) if now - t < 15.0]
+        recent.append(now)
+        self._startup_failures[slot] = recent
+        return len(recent)
+
+    async def _handle_unexpected_exit(self, handle: WorkerHandle, *, reason: str) -> None:
+        if handle.stopping or handle.handled_exit:
+            return
+        handle.handled_exit = True
+        handle.exited.set()
+        slot = (handle.project_key, handle.role)
+        if self._workers.get(slot) is handle:
+            self._workers.pop(slot, None)
+
+        # Ensure zombie/hung worker is terminated cleanly before releasing slot.
+        if handle.process.returncode is None:
+            try:
+                handle.process.terminate()
+                await asyncio.wait_for(handle.process.wait(), timeout=self._term_grace_s)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                try:
+                    handle.process.kill()
+                    await asyncio.wait_for(handle.process.wait(), timeout=2.0)
+                except (ProcessLookupError, asyncio.TimeoutError):
+                    pass
+        await handle.server.close()
+        self.gpu_allocator.release(handle.project_key, handle.role)
+
+        exit_code = handle.process.returncode
+        in_flight = self._clear_in_flight(handle.project_key, handle.role)
+        decision = self.crash_tracker.classify_exit(handle.project_key, in_flight)
+        logger.warning(
+            "Unexpected %s worker exit (ep=%d project=%s reason=%s rc=%s in_flight=%d)",
+            handle.role,
+            handle.worker_epoch,
+            handle.project_key[1],
+            reason,
+            exit_code,
+            len(in_flight),
+        )
+
+        # Pre-READY exits must NOT recursively call ensure_worker() while _spawn_locks is held;
+        # _spawn_locked wakes on handle.exited, records the failure, and reports fatal errors.
+        if not handle.ready.is_set() or self._closing:
+            return
+
+        new_epoch = 0
+        try:
+            new_handle = await self.ensure_worker(
+                handle.project_key,
+                handle.role,
+                session_epoch=handle.session_epoch,
+            )
+            new_epoch = new_handle.worker_epoch
+        except Exception as exc:
+            logger.error("Failed to respawn %s worker: %s", handle.role, exc)
+            if self._on_worker_failed is not None:
+                await self._on_worker_failed(handle.project_key, handle.role, str(exc))
+            return
+
+        await self._on_worker_recovered(
+            handle.project_key,
+            handle.role,
+            handle.worker_epoch,
+            new_epoch,
+            exit_code,
+            decision,
+        )
+
+    async def send_job(self, key: ProjectKey, role: WorkerRole, spec: JobSpec) -> bool:
+        handle = await self.ensure_worker(key, role, session_epoch=spec.session_epoch)
+        if handle.stopping or handle.process.returncode is not None:
+            return False
+        handle.last_activity = time.monotonic()
+        env = make_envelope(
+            MsgType.JOB,
+            spec.model_dump(mode="json"),
+            worker_epoch=handle.worker_epoch,
+            session_epoch=spec.session_epoch,
+        )
+        try:
+            await handle.server.send(env)
+            return True
+        except TransportError:
+            await self._handle_unexpected_exit(handle, reason="send_failed")
+            return False
+
+    async def kill_job(
+        self,
+        key: ProjectKey,
+        role: WorkerRole,
+        job_id: str,
+        *,
+        worker_epoch: int | None = None,
+    ) -> None:
+        handle = self._workers.get((key, role))
+        if handle is None or handle.stopping or handle.process.returncode is not None:
+            return
+        if worker_epoch is not None and handle.worker_epoch != worker_epoch:
+            return
+        try:
+            await handle.server.send(
+                make_envelope(
+                    MsgType.KILL_JOB,
+                    {"job_id": job_id},
+                    worker_epoch=handle.worker_epoch,
+                    session_epoch=handle.session_epoch,
+                )
+            )
+        except TransportError:
+            pass
+
+    async def set_compute_profile(self, key: ProjectKey, role: WorkerRole, compute: ComputeProfile) -> None:
+        handle = self._workers.get((key, role))
+        if handle is None or handle.stopping:
+            return
+        handle.compute = compute
+        try:
+            await handle.server.send(
+                make_envelope(
+                    MsgType.SET_COMPUTE_PROFILE,
+                    compute.model_dump(mode="json"),
+                    worker_epoch=handle.worker_epoch,
+                    session_epoch=handle.session_epoch,
+                )
+            )
+        except TransportError:
+            pass
+
+    async def _stop_handle(self, handle: WorkerHandle) -> None:
+        if handle.stopping:
+            return
+        handle.stopping = True
+        handle.handled_exit = True
+        slot = (handle.project_key, handle.role)
+        if self._workers.get(slot) is handle:
+            self._workers.pop(slot, None)
+
+        # 1. SHUTDOWN handshake -> bounded wait
+        if handle.process.returncode is None and handle.server.connection is not None:
+            try:
+                await handle.server.send(
+                    make_envelope(
+                        MsgType.SHUTDOWN,
+                        {"reason": "supervisor_stop"},
+                        worker_epoch=handle.worker_epoch,
+                        session_epoch=handle.session_epoch,
+                    )
+                )
+                await asyncio.wait_for(handle.shutdown_ack.wait(), timeout=self._shutdown_grace_s)
+            except (TransportError, asyncio.TimeoutError, OSError):
+                pass
+
+        # 2. Wait for graceful exit, then SIGTERM, then SIGKILL escalation
+        if handle.process.returncode is None:
+            try:
+                await asyncio.wait_for(handle.process.wait(), timeout=1.0)
+            except asyncio.TimeoutError:
+                try:
+                    handle.process.terminate()
+                except ProcessLookupError:
+                    pass
+                try:
+                    await asyncio.wait_for(handle.process.wait(), timeout=self._term_grace_s)
+                except asyncio.TimeoutError:
+                    try:
+                        handle.process.kill()
+                    except ProcessLookupError:
+                        pass
+                    try:
+                        await asyncio.wait_for(handle.process.wait(), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        pass
+
+        if handle.exit_task is not None and not handle.exit_task.done():
+            handle.exit_task.cancel()
+        if handle.stderr_task is not None and not handle.stderr_task.done():
+            handle.stderr_task.cancel()
+        await handle.server.close()
+        self.gpu_allocator.release(handle.project_key, handle.role)
+
+    async def shutdown_project(self, key: ProjectKey) -> list[JobSpec]:
+        targets = [h for (pk, _), h in list(self._workers.items()) if pk == key]
+        if targets:
+            await asyncio.gather(*(self._stop_handle(h) for h in targets), return_exceptions=True)
+        cleared: list[JobSpec] = []
+        for role in ("live", "export"):
+            cleared.extend(self._clear_in_flight(key, role))
+        return cleared
+
+    async def shutdown_all(self) -> None:
+        self._closing = True
+        if self._monitor_task is not None and not self._monitor_task.done():
+            self._monitor_task.cancel()
+            try:
+                await self._monitor_task
+            except asyncio.CancelledError:
+                pass
+        targets = list(self._workers.values())
+        if targets:
+            await asyncio.gather(*(self._stop_handle(h) for h in targets), return_exceptions=True)
+        shutil.rmtree(self.uds_dir, ignore_errors=True)
+
+    async def _monitor_loop(self) -> None:
+        try:
+            while not self._closing:
+                await asyncio.sleep(2.0)
+                now = time.monotonic()
+                for handle in list(self._workers.values()):
+                    if handle.stopping or handle.handled_exit:
+                        continue
+                    if not handle.ready.is_set():
+                        continue
+                    if now - handle.last_heartbeat > self._heartbeat_timeout_s:
+                        logger.warning(
+                            "%s worker ep=%d heartbeat timeout (%.1fs); restarting",
+                            handle.role,
+                            handle.worker_epoch,
+                            now - handle.last_heartbeat,
+                        )
+                        await self._handle_unexpected_exit(handle, reason="heartbeat_timeout")
+                        continue
+                    idle_limit = (
+                        self._export_idle_shutdown_s
+                        if handle.role == "export"
+                        else self._live_idle_shutdown_s
+                    )
+                    if (
+                        idle_limit > 0
+                        and not self._clear_in_flight_peek(handle)
+                        and now - handle.last_activity > idle_limit
+                    ):
+                        logger.info(
+                            "Idle-stopping %s worker ep=%d after %.0fs",
+                            handle.role,
+                            handle.worker_epoch,
+                            now - handle.last_activity,
+                        )
+                        await self._stop_handle(handle)
+        except asyncio.CancelledError:
+            return
+
+    def _clear_in_flight_peek(self, handle: WorkerHandle) -> bool:
+        if self._in_flight_peek is not None:
+            return bool(self._in_flight_peek(handle.project_key, handle.role))
+        return False
+
+    def status(self, key: ProjectKey) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for role in ("live", "export"):
+            h = self._workers.get((key, role))
+            out[role] = {
+                "alive": bool(h is not None and not h.stopping and h.process.returncode is None),
+                "ready": bool(h is not None and h.ready.is_set()),
+                "worker_epoch": h.worker_epoch if h is not None else self.current_epoch(key, role),
+                "device": h.compute.device if h is not None else None,
+                "max_threads": h.compute.max_threads if h is not None else None,
+            }
+        return out
