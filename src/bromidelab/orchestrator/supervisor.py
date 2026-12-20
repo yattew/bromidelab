@@ -108,20 +108,21 @@ class CrashTracker:
         candidates = [spec for spec in in_flight if spec.kind != "warm_base"]
         if not candidates:
             return decision
-        if len(in_flight) == 1:
-            spec = candidates[0]
-            pkey = (project_key, spec.photo_id)
+        unique_pids = {spec.photo_id for spec in candidates}
+        if len(unique_pids) == 1:
+            pid = next(iter(unique_pids))
+            pkey = (project_key, pid)
             count = self._solo_crashes.get(pkey, 0) + 1
             self._solo_crashes[pkey] = count
             if count >= self.max_solo_crashes:
                 self._suspects.discard(pkey)
-                decision.quarantined.append(spec)
+                decision.quarantined.extend(candidates)
             else:
                 self._suspects.add(pkey)
-                decision.rerun_solo.append(spec)
+                decision.rerun_solo.extend(candidates)
             return decision
 
-        # Multiple jobs in flight: mark suspects to re-run solo without punishing bystanders immediately.
+        # Multiple photos in flight: mark suspects to re-run solo without punishing bystanders immediately.
         for spec in candidates:
             pkey = (project_key, spec.photo_id)
             self._suspects.add(pkey)

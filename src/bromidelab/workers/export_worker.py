@@ -261,6 +261,11 @@ class ExportWorkerApp:
         active.thread = t
         t.start()
 
+    def _release_active(self, active: _ActiveExport) -> None:
+        with self._jobs_lock:
+            if self._active is active:
+                self._active = None
+
     def _run_export_thread(self, job: JobSpec, active: _ActiveExport, cancel: Any) -> None:
         t0 = time.perf_counter()
 
@@ -330,6 +335,7 @@ class ExportWorkerApp:
                 cancelled_exc=self._CancelledError,
             )
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self._release_active(active)
             self._emit_result(
                 MsgType.DONE,
                 self._make_base_result(
@@ -351,6 +357,7 @@ class ExportWorkerApp:
             )
         except self._CancelledError as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self._release_active(active)
             self._emit_result(
                 MsgType.CANCELLED,
                 self._make_base_result(
@@ -363,6 +370,7 @@ class ExportWorkerApp:
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self._release_active(active)
             self._emit_result(
                 MsgType.FAILED,
                 self._make_base_result(
@@ -374,9 +382,7 @@ class ExportWorkerApp:
                 ),
             )
         finally:
-            with self._jobs_lock:
-                if self._active is active:
-                    self._active = None
+            self._release_active(active)
 
     async def _sender_loop(self, conn: UdsConnection, queue: asyncio.Queue[IpcEnvelope | None]) -> None:
         while True:

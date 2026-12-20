@@ -405,6 +405,13 @@ def apply_linear_tone_recovery_and_dehaze(
     return out
 
 
+_Y_WEIGHTS_MAT_2020 = np.array([[0.2627, 0.6780, 0.0593]], dtype=np.float32)
+
+
+def _luma_2020(arr: np.ndarray) -> np.ndarray:
+    return cv2.transform(arr, _Y_WEIGHTS_MAT_2020).reshape(arr.shape[0], arr.shape[1])
+
+
 def apply_linear_capture_sharpen(
     img: np.ndarray,
     sharpen_pct: float,
@@ -412,6 +419,7 @@ def apply_linear_capture_sharpen(
     is_proxy: bool = False,
     modern_w: float = 0.0,
     noise_sigma: float | None = None,
+    fast_mode: bool = False,
 ) -> np.ndarray:
     """Noise-masked damped Richardson-Lucy capture deconvolution + micro-acutance."""
     base_s = float(sharpen_pct) / 100.0
@@ -420,24 +428,27 @@ def apply_linear_capture_sharpen(
     sharp_s = min(1.0, base_s * (1.0 + 0.48 * modern_w) + 0.22 * modern_w)
 
     sig_ans = float(noise_sigma) if noise_sigma is not None else estimate_noise_sigma(img)
+    if not math.isfinite(sig_ans) or sig_ans < 0.0:
+        sig_ans = 0.002
     h, w, _ = img.shape
     out = np.empty_like(img)
     strip_rows = 1024
     pad = 0 if h <= strip_rows else 32
+    sigma_psf = 0.60 if is_proxy else 0.85
+    damp_f = np.float32(max(0.008, sig_ans * 1.6))
+    k = cv2.getGaussianKernel(5, sigma_psf, ktype=cv2.CV_32F)
+    n_iters = 4 if fast_mode else (5 if is_proxy else 7)
 
     for y0 in range(0, h, strip_rows):
         y1 = min(h, y0 + strip_rows)
         sy0 = max(0, y0 - pad)
         sy1 = min(h, y1 + pad)
-        strip = img[sy0:sy1]
+        strip = np.ascontiguousarray(img[sy0:sy1], dtype=np.float32)
+        if not np.isfinite(strip).all():
+            strip = np.nan_to_num(strip, nan=0.0, posinf=64.0, neginf=0.0)
 
-        r, g, b = strip[..., 0], strip[..., 1], strip[..., 2]
-        y_lin = np.maximum(
-            np.float32(0.2627) * r + np.float32(0.6780) * g + np.float32(0.0593) * b,
-            np.float32(1e-5),
-        )
-        cr = r - y_lin
-        cb = b - y_lin
+        y_lin = _luma_2020(strip)
+        np.maximum(y_lin, np.float32(1e-5), out=y_lin)
 
         guide_s = np.sqrt(y_lin + np.float32(0.0018))
         b1 = cv2.GaussianBlur(guide_s, (0, 0), 1.0 if is_proxy else 1.4, borderType=cv2.BORDER_REFLECT)
@@ -448,15 +459,21 @@ def apply_linear_capture_sharpen(
         mask = np.clip((struct - np.float32(thr)) / np.float32(thr * 1.5), 0.0, 1.0)
         mask = cv2.GaussianBlur(mask, (0, 0), 0.9, borderType=cv2.BORDER_REFLECT)
 
-        sigma_psf = 0.60 if is_proxy else 0.85
-        damp = max(0.008, sig_ans * 1.6)
         est = y_lin.copy()
-        for _ in range(5 if is_proxy else 7):
-            conv = cv2.GaussianBlur(est, (5, 5), sigma_psf, borderType=cv2.BORDER_REFLECT)
-            rel = y_lin / np.maximum(conv, np.float32(damp))
-            err = cv2.GaussianBlur(rel, (5, 5), sigma_psf, borderType=cv2.BORDER_REFLECT)
-            step_upd = np.clip(err, np.float32(0.86), np.float32(1.16))
-            est = np.clip(est * (np.float32(1.0) + mask * (step_upd - np.float32(1.0))), np.float32(1e-5), None)
+        conv = np.empty_like(est)
+        rel = np.empty_like(est)
+        err = np.empty_like(est)
+        for _ in range(n_iters):
+            cv2.sepFilter2D(est, cv2.CV_32F, k, k, dst=conv, borderType=cv2.BORDER_REFLECT)
+            np.maximum(conv, damp_f, out=conv)
+            np.divide(y_lin, conv, out=rel)
+            cv2.sepFilter2D(rel, cv2.CV_32F, k, k, dst=err, borderType=cv2.BORDER_REFLECT)
+            np.clip(err, np.float32(0.86), np.float32(1.16), out=err)
+            err -= np.float32(1.0)
+            err *= mask
+            err += np.float32(1.0)
+            est *= err
+            np.maximum(est, np.float32(1e-5), out=est)
 
         iso_clean = 1.0 / (1.0 + (sig_ans / 0.008) ** 2)
         est_g = np.sqrt(est + np.float32(0.0018))
@@ -470,15 +487,13 @@ def apply_linear_capture_sharpen(
         y_out = y_lin + np.float32(min(1.5, sharp_s * 1.32)) * mask * (y_acuity - y_lin)
         y_final = np.clip(y_out, y_lin * np.float32(0.55), y_lin * np.float32(1.55))
 
-        r_out = y_final + cr
-        b_out = y_final + cb
-        g_out = (y_final - np.float32(0.2627) * r_out - np.float32(0.0593) * b_out) / np.float32(0.6780)
-
+        dy = y_final - y_lin
         top_crop = y0 - sy0
         bot_crop = top_crop + (y1 - y0)
-        out[y0:y1, :, 0] = np.maximum(r_out[top_crop:bot_crop], np.float32(0.0))
-        out[y0:y1, :, 1] = np.maximum(g_out[top_crop:bot_crop], np.float32(0.0))
-        out[y0:y1, :, 2] = np.maximum(b_out[top_crop:bot_crop], np.float32(0.0))
+        out[y0:y1] = np.maximum(
+            strip[top_crop:bot_crop] + dy[top_crop:bot_crop, :, None],
+            np.float32(0.0),
+        )
 
     return out
 
@@ -578,6 +593,34 @@ def apply_stock_channel_mix(
     target = np.array(spec.channel_mix_matrix, dtype=np.float32)
     mat = np.eye(3, dtype=np.float32) * np.float32(1.0 - w) + target * np.float32(w)
     return np.maximum(srgb_lin @ mat.T, np.float32(0.0))
+
+
+def rec2020_to_srgb_with_mix(
+    rec2020: np.ndarray, spec: FilmStockSpec, stock_strength: float
+) -> np.ndarray:
+    """Convert linear Rec.2020 -> sRGB (+ optional stock channel mix) via cv2.transform.
+
+    Preserves exact out-of-gamut soft-clip rolloff when negative values occur.
+    """
+    src = np.ascontiguousarray(rec2020, dtype=np.float32)
+    if not np.isfinite(src).all():
+        src = np.nan_to_num(src, nan=0.0, posinf=64.0, neginf=0.0)
+    srgb = cv2.transform(src, _REC2020_TO_SRGB)
+    if bool((srgb < np.float32(0.0)).any()):
+        neg = np.min(srgb, axis=-1, keepdims=True)
+        luma = 0.2126 * srgb[..., 0:1] + 0.7152 * srgb[..., 1:2] + 0.0722 * srgb[..., 2:3]
+        luma_pos = np.maximum(luma, np.float32(0.0))
+        denom = np.maximum(luma_pos - neg, np.float32(1e-6))
+        t = np.where(neg < 0.0, luma_pos / denom, np.float32(1.0))
+        t = np.clip(t, 0.0, 1.0)
+        srgb = luma_pos + t * (srgb - luma_pos)
+    np.maximum(srgb, np.float32(0.0), out=srgb)
+    if spec.channel_mix_matrix is not None and stock_strength > 1e-4:
+        w = min(float(stock_strength), 1.0)
+        target = np.array(spec.channel_mix_matrix, dtype=np.float32)
+        mix_mat = np.eye(3, dtype=np.float32) * np.float32(1.0 - w) + target * np.float32(w)
+        srgb = np.maximum(cv2.transform(srgb, mix_mat), np.float32(0.0))
+    return srgb
 
 
 def apply_hd_tone_curve(

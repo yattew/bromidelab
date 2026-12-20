@@ -37,6 +37,7 @@ from bromidelab.contracts import (
     canonicalize_edits,
     crop_pixel_dims,
 )
+from bromidelab.hardware import get_hardware_profile
 from bromidelab.ipc.protocol import IpcEnvelope, MsgType
 from bromidelab.ipc.transport import TransportError, UdsConnection, connect_uds, make_envelope
 
@@ -157,23 +158,33 @@ class LiveWorkerApp:
             os.environ["OPENBLAS_NUM_THREADS"] = val
 
         from bromidelab.adapters.codec import PillowCodec
-        from bromidelab.adapters.compute import apply_thread_cap
+        from bromidelab.adapters.compute import apply_thread_cap, set_default_cv2_threads
+        from bromidelab.adapters.decoder import decode_image
         from bromidelab.adapters.denoiser import make_denoiser
         from bromidelab.pipeline.context import CancelledError, CancelToken
         from bromidelab.pipeline.runner import (
             analyze_full_frame,
-            decode_source,
             render_fast_thumb,
             render_job,
         )
         from bromidelab.pipeline.tile_engine import TileIntermediateCache, render_tile
         from bromidelab.workers.frame_cache import FrameCache, PriorityComputeGate
 
+        hw = get_hardware_profile()
+        self._hw = hw
+        self._lane_limits: dict[str, int] = {
+            **LANE_LIMITS,
+            "interactive": max(1, int(hw.tile_workers)),
+        }
+
         self._apply_thread_cap = apply_thread_cap
+        # Cap OpenCV threads so concurrent tile workers never oversubscribe CPU cores,
+        # without touching OMP/VECLIB/OPENBLAS env vars used by numpy/OIDN.
+        set_default_cv2_threads(int(self._hw.cv2_threads))
         self._apply_thread_cap(profile)
         self._CancelledError = CancelledError
         self._CancelToken = CancelToken
-        self._decode_source = decode_source
+        self._decode_image = decode_image
         self._analyze_full_frame = analyze_full_frame
         self._render_fast_thumb = render_fast_thumb
         self._render_job = render_job
@@ -184,9 +195,12 @@ class LiveWorkerApp:
         self._profile_lock = threading.Lock()
         self._profile = profile
         self._tombstones = _CancelTombstones(_TOMBSTONE_MAX)
-        self._frame_cache = FrameCache()
+        self._frame_cache = FrameCache(
+            max_frames=hw.max_full_frames,
+            max_half_frames=hw.max_half_frames,
+        )
         self._tile_cache = TileIntermediateCache()
-        self._gate = PriorityComputeGate(interactive_permits=1, bg_permits=1)
+        self._gate = PriorityComputeGate(interactive_permits=hw.tile_workers, bg_permits=1)
 
         self._jobs_lock = threading.Lock()
         self._active_jobs: dict[str, _ActiveJob] = {}
@@ -273,7 +287,7 @@ class LiveWorkerApp:
             )
             return
 
-        limit = LANE_LIMITS.get(job.lane)
+        limit = self._lane_limits.get(job.lane)
         if limit is None:
             self._emit_result(
                 MsgType.FAILED,
@@ -318,6 +332,11 @@ class LiveWorkerApp:
         active.thread = t
         t.start()
 
+    def _release_active_job(self, job_id: str, active: _ActiveJob) -> None:
+        with self._jobs_lock:
+            if self._active_jobs.get(job_id) is active:
+                self._active_jobs.pop(job_id, None)
+
     def _run_job_thread(self, job: JobSpec, active: _ActiveJob, cancel: Any) -> None:
         t0 = time.perf_counter()
         try:
@@ -348,6 +367,7 @@ class LiveWorkerApp:
                             cancelled_exc=self._CancelledError,
                         )
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    self._release_active_job(job.job_id, active)
                     self._emit_result(
                         MsgType.DONE,
                         self._make_base_result(
@@ -389,12 +409,13 @@ class LiveWorkerApp:
             frame_key = (job.photo_id, job.source_fp.token(), half_size)
 
             def _load_frame():
+                self._apply_thread_cap(profile)
                 cancel.raise_if_cancelled("decode")
-                decoded = self._decode_source(
+                decoded = self._decode_image(
                     job.source_path,
-                    compute=profile,
-                    cancel=cancel,
                     half_size=half_size,
+                    cancel=cancel,
+                    fast_demosaic=True,
                 )
                 cancel.raise_if_cancelled("analyze")
                 analysis = self._analyze_full_frame(
@@ -423,6 +444,7 @@ class LiveWorkerApp:
                         native_dims[0], native_dims[1], job.edits, apply_crop=job.apply_crop
                     )
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    self._release_active_job(job.job_id, active)
                     self._emit_result(
                         MsgType.DONE,
                         self._make_base_result(
@@ -481,6 +503,7 @@ class LiveWorkerApp:
                                             oidn_l1,
                                         )
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    self._release_active_job(job.job_id, active)
                     self._emit_result(
                         MsgType.DONE,
                         self._make_base_result(
@@ -532,6 +555,7 @@ class LiveWorkerApp:
                 )
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self._release_active_job(job.job_id, active)
             self._emit_result(
                 MsgType.DONE,
                 self._make_base_result(
@@ -557,6 +581,7 @@ class LiveWorkerApp:
             )
         except self._CancelledError as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self._release_active_job(job.job_id, active)
             self._emit_result(
                 MsgType.CANCELLED,
                 self._make_base_result(
@@ -569,6 +594,7 @@ class LiveWorkerApp:
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self._release_active_job(job.job_id, active)
             self._emit_result(
                 MsgType.FAILED,
                 self._make_base_result(
@@ -580,9 +606,7 @@ class LiveWorkerApp:
                 ),
             )
         finally:
-            with self._jobs_lock:
-                if self._active_jobs.get(job.job_id) is active:
-                    self._active_jobs.pop(job.job_id, None)
+            self._release_active_job(job.job_id, active)
 
     async def _sender_loop(self, conn: UdsConnection, queue: asyncio.Queue[IpcEnvelope | None]) -> None:
         while True:
@@ -704,7 +728,7 @@ class LiveWorkerApp:
                     "project_id": self.project_id,
                     "device": prof.device,
                     "max_threads": prof.max_threads,
-                    "lanes": dict(LANE_LIMITS),
+                    "lanes": dict(self._lane_limits),
                 },
                 worker_epoch=self.worker_epoch,
                 session_epoch=self.session_epoch,

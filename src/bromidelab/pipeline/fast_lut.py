@@ -1,4 +1,4 @@
-"""Fused 1D sqrt-shaper + 33^3 Pillow Color3DLUT film simulation fast path."""
+"""Fused 1D sqrt-shaper + 17^3 Pillow Color3DLUT film simulation fast path."""
 
 from __future__ import annotations
 
@@ -14,14 +14,13 @@ from bromidelab.pipeline.kernels import (
     apply_color_and_grading,
     apply_display_tone_presence,
     apply_hd_tone_curve,
-    apply_stock_channel_mix,
-    rec2020_to_soft_srgb_linear,
+    rec2020_to_srgb_with_mix,
 )
 
 __all__ = ["fast_film_sim"]
 
 _LUT1D_SIZE = 4096
-_LUT3D_SIZE = 33
+_LUT3D_SIZE = 17
 _LUT_MAX_LIN = np.float32(32.0)
 _SHAPER_HALF = np.float32(0.5)
 _CACHE_MAX = 16
@@ -71,7 +70,7 @@ def _make_cache_key(
 def _bake_luts(
     spec: FilmStockSpec, edits: EditParams, modern_w: float
 ) -> tuple[np.ndarray, ImageFilter.Color3DLUT]:
-    """Bake 4096-entry float32 per-channel 1D LUT + 33^3 Pillow Color3DLUT."""
+    """Bake 4096-entry uint8 per-channel 1D LUT + 17^3 Pillow Color3DLUT."""
     # 1D sqrt shaper: u = sqrt(x / (x + 0.5)), inverse x = 0.5 * u^2 / (1 - u^2) capped at 32.0.
     u = np.linspace(0.0, 1.0, _LUT1D_SIZE, dtype=np.float32)
     u2 = u * u
@@ -86,13 +85,18 @@ def _bake_luts(
         clarity_coarse=None,
         strip_y0=0,
     )
-    lut1d = np.ascontiguousarray(
-        np.clip(np.nan_to_num(toned_out[:, 0, :], nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0),
-        dtype=np.float32,
+    lut1d_f = np.clip(
+        np.nan_to_num(toned_out[:, 0, :], nan=0.0, posinf=1.0, neginf=0.0),
+        0.0,
+        1.0,
     )
-    lut1d.setflags(write=False)
+    lut1d_u8 = np.ascontiguousarray(
+        np.clip(lut1d_f * np.float32(255.0) + np.float32(0.5), 0.0, 255.0),
+        dtype=np.uint8,
+    )
+    lut1d_u8.setflags(write=False)
 
-    # 3D Color3DLUT on 33^3 grid (Pillow expects B-major, G-mid, R-inner ordering).
+    # 3D Color3DLUT on 17^3 grid (Pillow expects B-major, G-mid, R-inner ordering).
     ax = np.linspace(0.0, 1.0, _LUT3D_SIZE, dtype=np.float32)
     r_g, g_g, b_g = np.meshgrid(ax, ax, ax, indexing="ij")
     grid_3d = np.stack([r_g, g_g, b_g], axis=-1).astype(np.float32)
@@ -104,7 +108,7 @@ def _bake_luts(
     graded = np.clip(np.nan_to_num(graded, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
     table = np.transpose(graded, (2, 1, 0, 3)).reshape(-1).tolist()
     pil_lut3d = ImageFilter.Color3DLUT(_LUT3D_SIZE, table, channels=3, target_mode="RGB")
-    return lut1d, pil_lut3d
+    return lut1d_u8, pil_lut3d
 
 
 def _get_luts(
@@ -137,36 +141,23 @@ def fast_film_sim(
     Only call when ``abs(edits.clarity) < 1e-3`` (clarity is spatial and not representable
     in a pointwise 1D/3D LUT). Highlights above 32.0 clamp gracefully without NaN/Inf.
     """
-    lut1d, pil_lut3d = _get_luts(spec, edits, modern_w)
-    srgb_lin = apply_stock_channel_mix(
-        rec2020_to_soft_srgb_linear(patch_lin), spec, edits.stock_strength
+    lut1d_u8, pil_lut3d = _get_luts(spec, edits, modern_w)
+    srgb_lin = rec2020_to_srgb_with_mix(patch_lin, spec, edits.stock_strength)
+
+    pos = np.maximum(
+        np.nan_to_num(srgb_lin, nan=0.0, posinf=32.0, neginf=0.0),
+        np.float32(0.0),
     )
+    u = pos / (pos + _SHAPER_HALF)
+    np.sqrt(u, out=u)
+    idx = (u * np.float32(4095.0)).astype(np.int32)
+    np.minimum(idx, 4095, out=idx)
+    u8 = np.empty(pos.shape, dtype=np.uint8)
+    u8[..., 0] = lut1d_u8[idx[..., 0], 0]
+    u8[..., 1] = lut1d_u8[idx[..., 1], 1]
+    u8[..., 2] = lut1d_u8[idx[..., 2], 2]
 
-    h, w, _ = srgb_lin.shape
-    toned_u8 = np.empty((h, w, 3), dtype=np.uint8)
-    max_idx_f = np.float32(_LUT1D_SIZE - 1)
-    max_idx_i = _LUT1D_SIZE - 1
-
-    for c in range(3):
-        pos_c = np.clip(
-            np.nan_to_num(srgb_lin[..., c], nan=0.0, posinf=32.0, neginf=0.0),
-            np.float32(0.0),
-            _LUT_MAX_LIN,
-        )
-        u_c = np.sqrt(pos_c / (pos_c + _SHAPER_HALF))
-        idx_f = u_c * max_idx_f
-        idx0 = idx_f.astype(np.int32)
-        idx1 = np.minimum(idx0 + 1, max_idx_i)
-        frac = idx_f - idx0
-        lut_c = lut1d[:, c]
-        val = lut_c[idx0] * (np.float32(1.0) - frac) + lut_c[idx1] * frac
-        toned_u8[..., c] = np.clip(
-            val * np.float32(255.0) + np.float32(0.5),
-            0.0,
-            255.0,
-        ).astype(np.uint8)
-
-    im = Image.fromarray(toned_u8, mode="RGB")
+    im = Image.fromarray(u8, mode="RGB")
     graded_im: Image.Image | None = None
     try:
         graded_im = im.filter(pil_lut3d)

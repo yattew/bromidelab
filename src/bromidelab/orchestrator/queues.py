@@ -8,6 +8,7 @@ import threading
 from typing import Any, Literal
 
 from bromidelab.contracts import JobKind, JobResult, JobSpec, LaneName
+from bromidelab.hardware import get_hardware_profile
 
 ProjectKey = tuple[str, str]
 WorkerRole = Literal["live", "export"]
@@ -109,6 +110,10 @@ class LaneQueueManager:
         high_water: dict[LaneName, int] | None = None,
     ) -> None:
         self._caps: dict[LaneName, int] = {**LANE_IN_FLIGHT_CAPS, **(caps or {})}
+        if caps is not None and "interactive" in caps:
+            self._tile_interactive_cap = max(1, int(caps["interactive"]))
+        else:
+            self._tile_interactive_cap = max(1, int(get_hardware_profile().tile_workers))
         self._high_water: dict[LaneName, int] = {**LANE_HIGH_WATER, **(high_water or {})}
         self._lock = threading.RLock()
         self._projects: dict[ProjectKey, _ProjectQueues] = {}
@@ -346,25 +351,56 @@ class LaneQueueManager:
                         return None
 
             # 1. Interactive always has strict top priority.
-            if len(pq.in_flight["interactive"]) < self._caps["interactive"] and pq.interactive_pending:
-                while pq.interactive_pending:
-                    _, spec = pq.interactive_pending.popitem(last=False)
-                    if spec.job_id in self._cancelled:
+            # Tiles run concurrently up to self._tile_interactive_cap, while non-tile
+            # interactive jobs (preview/roi/switching_preview/...) run exclusively.
+            if pq.interactive_pending:
+                for ck, pending in list(pq.interactive_pending.items()):
+                    if pending.job_id in self._cancelled:
+                        pq.interactive_pending.pop(ck, None)
                         continue
-                    if spec.kind in _REV_SENSITIVE_KINDS and spec.photo_rev < pq.photo_revs.get(spec.photo_id, 0):
-                        self._mark_cancelled_locked(spec.job_id)
-                        continue
+                    if (
+                        pending.kind in _REV_SENSITIVE_KINDS
+                        and pending.photo_rev < pq.photo_revs.get(pending.photo_id, 0)
+                    ):
+                        pq.interactive_pending.pop(ck, None)
+                        self._mark_cancelled_locked(pending.job_id)
+
+            in_flight_inter = pq.in_flight["interactive"]
+            non_tile_in_flight = any(fspec.kind != "tile" for fspec in in_flight_inter.values())
+            if pq.interactive_pending and not non_tile_in_flight:
+                non_tile_waiting_key: CoalesceKey | None = None
+                for ck, pending in pq.interactive_pending.items():
+                    if pending.kind != "tile":
+                        non_tile_waiting_key = ck
+                        break
+
+                if non_tile_waiting_key is not None:
+                    # Stop popping new tiles while a non-tile job waits so it is never starved.
+                    if len(in_flight_inter) == 0:
+                        spec = pq.interactive_pending[non_tile_waiting_key]
+                        if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
+                            return None
+                        pq.interactive_pending.pop(non_tile_waiting_key, None)
+                        in_flight_inter[spec.job_id] = spec
+                        return spec
+                    # Wait for in-flight tiles to drain before launching the non-tile job.
+                    return None
+
+                if len(in_flight_inter) < self._tile_interactive_cap:
+                    head_key, spec = next(iter(pq.interactive_pending.items()))
                     if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
-                        ck = _coalesce_key(spec)
-                        pq.interactive_pending[ck] = spec
-                        pq.interactive_pending.move_to_end(ck, last=False)
                         return None
-                    pq.in_flight["interactive"][spec.job_id] = spec
+                    pq.interactive_pending.pop(head_key, None)
+                    in_flight_inter[spec.job_id] = spec
                     return spec
 
             # 2. Thumb lane (cap 2) may run alongside 1 interactive job — fast embedded thumbs (~8ms)
             # do not enter PriorityComputeGate.
-            if len(pq.in_flight["thumb"]) < self._caps["thumb"] and pq.thumb_pending:
+            if (
+                len(in_flight_inter) <= 1
+                and len(pq.in_flight["thumb"]) < self._caps["thumb"]
+                and pq.thumb_pending
+            ):
                 while pq.thumb_pending:
                     spec = pq.thumb_pending.popleft()
                     if spec.job_id in self._cancelled:
@@ -376,7 +412,7 @@ class LaneQueueManager:
                     return spec
 
             # Never launch heavy background prep while interactive work is active or pending.
-            if pq.interactive_pending or pq.in_flight["interactive"]:
+            if pq.interactive_pending or in_flight_inter:
                 return None
 
             # 3. Prep lane (cap 1).
@@ -664,7 +700,7 @@ class LaneQueueManager:
                 "interactive": {
                     "pending": len(pq.interactive_pending),
                     "in_flight": len(pq.in_flight["interactive"]),
-                    "cap": self._caps["interactive"],
+                    "cap": self._tile_interactive_cap,
                     "backpressured": False,
                 },
                 "prep": {

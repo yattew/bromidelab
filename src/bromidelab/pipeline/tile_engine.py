@@ -17,6 +17,7 @@ from bromidelab.adapters.codec import CodecPort, PillowCodec
 from bromidelab.adapters.compute import apply_thread_cap
 from bromidelab.adapters.denoiser import DenoiserPort, make_denoiser
 from bromidelab.contracts import JobSpec, oriented_dimensions
+from bromidelab.hardware import get_hardware_profile
 from bromidelab.models import get_stock_spec
 from bromidelab.pipeline.context import (
     CancelToken,
@@ -53,13 +54,7 @@ OIDN_TILE_HALO = 24
 SHARP_HALO = 6
 COARSE_BH_SCALE = 6
 
-_DEFAULT_OIDN_BYTES = 1_000_000_000
-_DEFAULT_DN_BYTES = 768_000_000
-_DEFAULT_BH_MAX = 24
-_DEFAULT_CLARITY_MAX = 24
-_DEFAULT_LEVEL2_MAX = 8
 _DEFAULT_FULL_OIDN_MAX = 4
-_DEFAULT_FULL_OIDN_BYTES = 1_200_000_000
 
 _DEFAULT_DENOISER: DenoiserPort | None = None
 _DEFAULT_CODEC = PillowCodec()
@@ -105,22 +100,51 @@ class TileIntermediateCache:
     def __init__(
         self,
         *,
-        oidn_max_bytes: int = _DEFAULT_OIDN_BYTES,
-        dn_max_bytes: int = _DEFAULT_DN_BYTES,
-        bh_max_entries: int = _DEFAULT_BH_MAX,
-        clarity_max_entries: int = _DEFAULT_CLARITY_MAX,
-        level2_max_entries: int = _DEFAULT_LEVEL2_MAX,
+        oidn_max_bytes: int | None = None,
+        dn_max_bytes: int | None = None,
+        bh_max_entries: int | None = None,
+        clarity_max_entries: int | None = None,
+        level2_max_entries: int | None = None,
         full_oidn_max_entries: int = _DEFAULT_FULL_OIDN_MAX,
-        full_oidn_max_bytes: int = _DEFAULT_FULL_OIDN_BYTES,
+        full_oidn_max_bytes: int | None = None,
     ) -> None:
+        hw = (
+            get_hardware_profile()
+            if (
+                oidn_max_bytes is None
+                or dn_max_bytes is None
+                or bh_max_entries is None
+                or clarity_max_entries is None
+                or level2_max_entries is None
+                or full_oidn_max_bytes is None
+            )
+            else None
+        )
         self._lock = threading.Lock()
-        self._oidn_max_bytes = int(oidn_max_bytes)
-        self._dn_max_bytes = int(dn_max_bytes)
-        self._bh_max_entries = int(bh_max_entries)
-        self._clarity_max_entries = int(clarity_max_entries)
-        self._level2_max_entries = int(level2_max_entries)
+        self._oidn_max_bytes = int(
+            hw.oidn_tile_max_bytes if oidn_max_bytes is None else oidn_max_bytes
+        )
+        self._dn_max_bytes = int(
+            hw.dn_tile_max_bytes if dn_max_bytes is None else dn_max_bytes
+        )
+        self._bh_max_entries = int(
+            hw.bh_max_entries if bh_max_entries is None else bh_max_entries
+        )
+        self._clarity_max_entries = int(
+            hw.clarity_max_entries if clarity_max_entries is None else clarity_max_entries
+        )
+        self._level2_max_entries = int(
+            hw.level2_max_entries if level2_max_entries is None else level2_max_entries
+        )
         self._full_oidn_max_entries = max(0, int(full_oidn_max_entries))
-        self._full_oidn_max_bytes = max(0, int(full_oidn_max_bytes))
+        self._full_oidn_max_bytes = max(
+            0,
+            int(
+                hw.full_oidn_max_bytes
+                if full_oidn_max_bytes is None
+                else full_oidn_max_bytes
+            ),
+        )
 
         self._oidn: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
         self._oidn_bytes = 0
@@ -865,6 +889,7 @@ def render_tile(
         is_proxy=is_proxy,
         modern_w=mod_w,
         noise_sigma=noise_sigma,
+        fast_mode=True,
     )
     cy0 = y0 - sy0
     cx0 = x0 - sx0

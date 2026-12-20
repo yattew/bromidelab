@@ -1540,28 +1540,34 @@ class OrchestratorService:
                 "loader_clear": True,
             },
         )
+        quarantined_pids: set[str] = set()
         for spec in decision.quarantined:
             self._job_meta.pop(spec.job_id, None)
             self._send_retried.pop(spec.job_id, None)
             quar_err = f"Quarantined after repeated {role} worker crashes (rc={exit_code})"
-            store.quarantine_photo(spec.photo_id, reason=quar_err)
-            self._last_errors[(key[1], spec.photo_id)] = quar_err
             self._resolve_roi_cancelled(spec.job_id)
             if spec.kind == "export" and spec.export_id:
                 self._finish_export_item(key, spec.export_id, spec.job_id, status="failed", error="Photo quarantined after repeated crashes")
-            self._emit_project(
-                key,
-                "photo_quarantined",
-                {
-                    "photo_id": spec.photo_id,
-                    "name": spec.photo_name,
-                    "job_id": spec.job_id,
-                    "kind": spec.kind,
-                    "lane": spec.lane,
-                    "reason": "Repeated worker crash",
-                    "error": quar_err,
-                },
-            )
+            if spec.photo_id not in quarantined_pids:
+                quarantined_pids.add(spec.photo_id)
+                store.quarantine_photo(spec.photo_id, reason=quar_err)
+                self._last_errors[(key[1], spec.photo_id)] = quar_err
+                self.queues.cancel_photo_jobs(key, spec.photo_id, lanes=("interactive", "prep", "thumb"))
+                self.queues.clear_suspect_solo(key, spec.photo_id)
+                self._sweep_cancelled_job_meta()
+                self._emit_project(
+                    key,
+                    "photo_quarantined",
+                    {
+                        "photo_id": spec.photo_id,
+                        "name": spec.photo_name,
+                        "job_id": spec.job_id,
+                        "kind": spec.kind,
+                        "lane": spec.lane,
+                        "reason": "Repeated worker crash",
+                        "error": quar_err,
+                    },
+                )
             self._emit_project(
                 key,
                 "job_failed",

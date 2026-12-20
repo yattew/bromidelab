@@ -87,6 +87,26 @@ class PillowCodec:
             )
             if safe_exif:
                 save_kwargs["exif"] = safe_exif
+            elif fmt_low in ("jpg", "jpeg"):
+                try:
+                    import cv2
+
+                    bgr = np.ascontiguousarray(np.asarray(im)[..., ::-1])
+                    ok, encoded = cv2.imencode(
+                        ".jpg",
+                        bgr,
+                        [
+                            cv2.IMWRITE_JPEG_QUALITY,
+                            q,
+                            cv2.IMWRITE_JPEG_SAMPLING_FACTOR,
+                            cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444,
+                        ],
+                    )
+                    if ok:
+                        out_w, out_h = im.size
+                        return encoded.tobytes(), mime, int(out_w), int(out_h)
+                except Exception:
+                    pass
 
             buf = io.BytesIO()
             try:

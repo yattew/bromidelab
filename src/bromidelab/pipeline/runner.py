@@ -489,6 +489,7 @@ def render_job(
         is_proxy=is_proxy,
         modern_w=mod_w,
         noise_sigma=noise_sigma,
+        fast_mode=(job.kind != "export"),
     )
     patch = apply_bloom_and_halation(patch, spec, edits, ref_width=ref_width)
     stage_ms["optics"] = round((time.perf_counter() - t0) * 1000.0, 2)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+import math
 import threading
 from typing import Any, Protocol
 import weakref
@@ -35,6 +36,13 @@ class DenoiserPort(Protocol):
     ) -> np.ndarray: ...
 
     def release_device(self) -> None: ...
+
+
+_Y_WEIGHTS_MAT = np.array([[0.2627, 0.6780, 0.0593]], dtype=np.float32)
+
+
+def _luma(arr: np.ndarray) -> np.ndarray:
+    return cv2.transform(arr, _Y_WEIGHTS_MAT).reshape(arr.shape[0], arr.shape[1])
 
 
 def _smoothstep(lo: float, hi: float, x: np.ndarray) -> np.ndarray:
@@ -71,7 +79,14 @@ def _shrink_chroma_plane(
     for sigma_px, mult in zip(sigmas, mults):
         if cancel is not None:
             cancel.raise_if_cancelled("denoise")
-        nxt = cv2.GaussianBlur(cur, (0, 0), sigma_px, borderType=cv2.BORDER_REFLECT)
+        if sigma_px >= 8.0 and min(cur.shape[0], cur.shape[1]) >= 32:
+            ds = 4 if sigma_px >= 16.0 else 2
+            h_, w_ = cur.shape
+            small = cv2.resize(cur, (max(2, w_ // ds), max(2, h_ // ds)), interpolation=cv2.INTER_AREA)
+            small = cv2.GaussianBlur(small, (0, 0), sigma_px / ds, borderType=cv2.BORDER_REFLECT)
+            nxt = cv2.resize(small, (w_, h_), interpolation=cv2.INTER_LINEAR)
+        else:
+            nxt = cv2.GaussianBlur(cur, (0, 0), sigma_px, borderType=cv2.BORDER_REFLECT)
         band = cur - nxt
         thr = np.float32(sig_noise * mult * (0.35 + 1.55 * chroma_s)) * shadow_boost
         mag = np.abs(band)
@@ -94,55 +109,51 @@ def _apply_opponent_chroma_wavelets(
     cancel: CancelToken | None = None,
 ) -> np.ndarray:
     """Combine structure/luma cleanup with 4-scale opponent-chroma Garrote wavelet cloud removal."""
+    raw_f = np.ascontiguousarray(raw_lin, dtype=np.float32)
+    oidn_f = np.ascontiguousarray(oidn_lin, dtype=np.float32)
+    if not np.isfinite(raw_f).all():
+        raw_f = np.nan_to_num(raw_f, nan=0.0, posinf=64.0, neginf=0.0)
+    if not np.isfinite(oidn_f).all():
+        oidn_f = np.nan_to_num(oidn_f, nan=0.0, posinf=64.0, neginf=0.0)
     luma_w = np.float32(0.90 * (luma_s ** 1.05))
-    y_raw = np.maximum(
-        np.float32(0.2627) * raw_lin[..., 0]
-        + np.float32(0.6780) * raw_lin[..., 1]
-        + np.float32(0.0593) * raw_lin[..., 2],
-        np.float32(1e-6),
-    )
-    y_cln = np.maximum(
-        np.float32(0.2627) * oidn_lin[..., 0]
-        + np.float32(0.6780) * oidn_lin[..., 1]
-        + np.float32(0.0593) * oidn_lin[..., 2],
-        np.float32(1e-6),
-    )
+    y_raw = _luma(raw_f)
+    np.maximum(y_raw, np.float32(1e-6), out=y_raw)
+    y_cln = _luma(oidn_f)
+    np.maximum(y_cln, np.float32(1e-6), out=y_cln)
     y_target = np.float32(1.0 - luma_w) * y_raw + luma_w * y_cln
 
     if chroma_s <= 1e-3:
-        return np.clip(raw_lin * (y_target / y_raw)[..., None], 0.0, None).astype(np.float32)
+        return np.clip(raw_f * (y_target / y_raw)[..., None], 0.0, None).astype(np.float32)
 
     if cancel is not None:
         cancel.raise_if_cancelled("denoise")
 
-    oidn_c = oidn_lin * (y_raw / y_cln)[..., None]
+    oidn_c = oidn_f * (y_raw / y_cln)[..., None]
     blend_w = np.float32(min(1.0, chroma_s * 1.15))
-    base_c = raw_lin * np.float32(1.0 - blend_w) + oidn_c * blend_w
+    base_c = raw_f * np.float32(1.0 - blend_w) + oidn_c * blend_w
     del oidn_c
 
-    p_src = np.power(np.maximum(base_c, np.float32(0.0)) + np.float32(1e-4), np.float32(1.0 / 2.2))
-    del base_c
-    yp = (
-        np.float32(0.2627) * p_src[..., 0]
-        + np.float32(0.6780) * p_src[..., 1]
-        + np.float32(0.0593) * p_src[..., 2]
-    )
+    np.maximum(base_c, np.float32(0.0), out=base_c)
+    base_c += np.float32(1e-4)
+    cv2.pow(base_c, 1.0 / 2.2, dst=base_c)
+    p_src = base_c
+    yp = _luma(p_src)
     c1 = p_src[..., 0] - yp
     c2 = p_src[..., 2] - yp
-    del p_src
+    del p_src, base_c
 
-    p_raw = np.power(np.maximum(raw_lin, np.float32(0.0)) + np.float32(1e-4), np.float32(1.0 / 2.2))
-    yp_raw = (
-        np.float32(0.2627) * p_raw[..., 0]
-        + np.float32(0.6780) * p_raw[..., 1]
-        + np.float32(0.0593) * p_raw[..., 2]
-    )
+    p_raw = np.maximum(raw_f, np.float32(0.0))
+    p_raw += np.float32(1e-4)
+    cv2.pow(p_raw, 1.0 / 2.2, dst=p_raw)
+    yp_raw = _luma(p_raw)
     proxy_gain = 1.35 if is_proxy else 1.0
     fallback_sig = max(0.0026, float(noise_sigma) * 0.65)
     fallback_sig2 = max(0.0032, fallback_sig)
-    sig1 = max(_hh1_sigma(p_raw[..., 0] - yp_raw) * proxy_gain, fallback_sig)
-    sig2 = max(_hh1_sigma(p_raw[..., 2] - yp_raw) * proxy_gain, fallback_sig2)
-    if noise_sigma > 1e-5:
+    raw_s1 = _hh1_sigma(p_raw[..., 0] - yp_raw) * proxy_gain
+    raw_s2 = _hh1_sigma(p_raw[..., 2] - yp_raw) * proxy_gain
+    sig1 = max(fallback_sig, raw_s1) if math.isfinite(raw_s1) else fallback_sig
+    sig2 = max(fallback_sig2, raw_s2) if math.isfinite(raw_s2) else fallback_sig2
+    if math.isfinite(noise_sigma) and noise_sigma > 1e-5:
         cap1 = max(fallback_sig * 2.5, float(noise_sigma) * 1.6)
         cap2 = max(fallback_sig2 * 2.5, float(noise_sigma) * 1.6)
         sig1 = min(sig1, cap1)
@@ -150,7 +161,8 @@ def _apply_opponent_chroma_wavelets(
     del p_raw, yp_raw
 
     shadow_boost = np.float32(1.0) + np.float32(0.85) * (np.float32(1.0) - _smoothstep(0.08, 0.36, yp))
-    L_clean = np.power(np.clip(y_cln, 0.0, 2.5), np.float32(1.0 / 2.2))
+    L_clean = np.clip(y_cln, 0.0, 2.5)
+    cv2.pow(L_clean, 1.0 / 2.2, dst=L_clean)
     edge_grad = np.hypot(
         cv2.Sobel(L_clean, cv2.CV_32F, 1, 0, ksize=3),
         cv2.Sobel(L_clean, cv2.CV_32F, 0, 1, ksize=3),
@@ -169,19 +181,15 @@ def _apply_opponent_chroma_wavelets(
     bp = yp + c2_clean
     gp = (yp - np.float32(0.2627) * rp - np.float32(0.0593) * bp) / np.float32(0.6780)
     del yp, c1_clean, c2_clean
-    rgb_lin = np.maximum(
-        np.power(np.maximum(np.stack([rp, gp, bp], axis=-1), np.float32(0.0)), np.float32(2.2))
-        - np.float32(1e-4),
-        np.float32(0.0),
-    )
+    rgb_lin = np.stack([rp, gp, bp], axis=-1)
     del rp, gp, bp
+    np.maximum(rgb_lin, np.float32(0.0), out=rgb_lin)
+    cv2.pow(rgb_lin, 2.2, dst=rgb_lin)
+    rgb_lin -= np.float32(1e-4)
+    np.maximum(rgb_lin, np.float32(0.0), out=rgb_lin)
 
-    y_out_rgb = np.maximum(
-        np.float32(0.2627) * rgb_lin[..., 0]
-        + np.float32(0.6780) * rgb_lin[..., 1]
-        + np.float32(0.0593) * rgb_lin[..., 2],
-        np.float32(1e-6),
-    )
+    y_out_rgb = _luma(rgb_lin)
+    np.maximum(y_out_rgb, np.float32(1e-6), out=y_out_rgb)
     return np.clip(rgb_lin * (y_target / y_out_rgb)[..., None], 0.0, None).astype(np.float32)
 
 
@@ -456,6 +464,8 @@ class OidnSubgridDenoiser:
                     out = self._run_oidn_pass(work, step, dev, dev_type, cancel)
                     if need_crop:
                         out = out[:h, :w]
+                    if not np.isfinite(out).all():
+                        out = np.nan_to_num(out, nan=0.0, posinf=64.0, neginf=0.0)
                     return np.maximum(out, np.float32(0.0)).astype(np.float32)
                 except CancelledError:
                     raise
@@ -479,6 +489,8 @@ class OidnSubgridDenoiser:
                 out = self._run_oidn_pass(work, step, cpu_dev, pyoidn.OIDN_DEVICE_TYPE_CPU, cancel)
                 if need_crop:
                     out = out[:h, :w]
+                if not np.isfinite(out).all():
+                    out = np.nan_to_num(out, nan=0.0, posinf=64.0, neginf=0.0)
                 return np.maximum(out, np.float32(0.0)).astype(np.float32)
             except CancelledError:
                 raise

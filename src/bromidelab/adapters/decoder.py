@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 from typing import Protocol
 
 import numpy as np
@@ -44,6 +47,7 @@ class DecoderPort(Protocol):
         source_path: Path,
         *,
         half_size: bool = False,
+        fast_demosaic: bool = False,
         cancel: CancelToken | None = None,
     ) -> DecodedSource: ...
 
@@ -91,11 +95,40 @@ def _read_arw_metadata_macos(path: Path) -> str:
         return "unavailable"
 
 
+_META_CACHE_MAX = 512
+_META_CACHE_LOCK = threading.Lock()
+_META_CACHE: OrderedDict[tuple[str, int, int], tuple[bytes | None, str]] = OrderedDict()
+
+
 class MetadataExtractor:
     """Extracts EXIF bytes & summary via Pillow with non-fatal macOS mdls fallback."""
 
     def extract(self, source_path: Path) -> tuple[bytes | None, str]:
         path = Path(source_path)
+        cache_key: tuple[str, int, int] | None = None
+        try:
+            st = os.stat(path)
+            cache_key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
+        except OSError:
+            cache_key = None
+
+        if cache_key is not None:
+            with _META_CACHE_LOCK:
+                cached = _META_CACHE.get(cache_key)
+                if cached is not None:
+                    _META_CACHE.move_to_end(cache_key)
+                    return cached
+
+        result = self._extract_uncached(path)
+        if cache_key is not None:
+            with _META_CACHE_LOCK:
+                _META_CACHE[cache_key] = result
+                _META_CACHE.move_to_end(cache_key)
+                while len(_META_CACHE) > _META_CACHE_MAX:
+                    _META_CACHE.popitem(last=False)
+        return result
+
+    def _extract_uncached(self, path: Path) -> tuple[bytes | None, str]:
         exif_bytes: bytes | None = None
         try:
             with Image.open(path) as im:
@@ -141,6 +174,7 @@ class RawPyDecoder:
         source_path: Path,
         *,
         half_size: bool = False,
+        fast_demosaic: bool = False,
         cancel: CancelToken | None = None,
     ) -> DecodedSource:
         path = Path(source_path)
@@ -150,6 +184,21 @@ class RawPyDecoder:
         if cancel is not None:
             cancel.raise_if_cancelled("decode")
 
+        if fast_demosaic:
+            algos = (
+                rawpy.DemosaicAlgorithm.AHD,
+                rawpy.DemosaicAlgorithm.PPG,
+                rawpy.DemosaicAlgorithm.LINEAR,
+            )
+            fbdd_mode = rawpy.FBDDNoiseReductionMode.Off
+        else:
+            algos = (
+                rawpy.DemosaicAlgorithm.DHT,
+                rawpy.DemosaicAlgorithm.DCB,
+                rawpy.DemosaicAlgorithm.AHD,
+            )
+            fbdd_mode = rawpy.FBDDNoiseReductionMode.Full
+
         with rawpy.imread(str(path)) as raw:
             dec_w = int(raw.sizes.iwidth or raw.sizes.width or 0)
             dec_h = int(raw.sizes.iheight or raw.sizes.height or 0)
@@ -157,11 +206,7 @@ class RawPyDecoder:
             if dec_flip in (5, 6, 7, 8):
                 dec_w, dec_h = dec_h, dec_w
             rgb16: np.ndarray | None = None
-            for algo in (
-                rawpy.DemosaicAlgorithm.DHT,
-                rawpy.DemosaicAlgorithm.DCB,
-                rawpy.DemosaicAlgorithm.AHD,
-            ):
+            for algo in algos:
                 if cancel is not None:
                     cancel.raise_if_cancelled("decode")
                 try:
@@ -175,7 +220,7 @@ class RawPyDecoder:
                         gamma=(1, 1),
                         output_color=rawpy.ColorSpace.Rec2020,
                         highlight_mode=rawpy.HighlightMode.Clip,
-                        fbdd_noise_reduction=rawpy.FBDDNoiseReductionMode.Full,
+                        fbdd_noise_reduction=fbdd_mode,
                     )
                     break
                 except rawpy.LibRawError:
@@ -189,13 +234,11 @@ class RawPyDecoder:
                     gamma=(1, 1),
                     output_color=rawpy.ColorSpace.Rec2020,
                     highlight_mode=rawpy.HighlightMode.Clip,
-                    fbdd_noise_reduction=rawpy.FBDDNoiseReductionMode.Full,
+                    fbdd_noise_reduction=fbdd_mode,
                 )
 
-        linear = np.ascontiguousarray(
-            rgb16.astype(np.float32) * np.float32(SCENE_LINEAR_SCALE / 65535.0),
-            dtype=np.float32,
-        )
+        linear = np.empty(rgb16.shape, dtype=np.float32)
+        np.multiply(rgb16, np.float32(SCENE_LINEAR_SCALE / 65535.0), out=linear, casting="unsafe")
         del rgb16
         out_h, out_w = int(linear.shape[0]), int(linear.shape[1])
         if not half_size:
@@ -228,8 +271,10 @@ class PillowImageDecoder:
         source_path: Path,
         *,
         half_size: bool = False,
+        fast_demosaic: bool = False,
         cancel: CancelToken | None = None,
     ) -> DecodedSource:
+        del fast_demosaic
         path = Path(source_path)
         if cancel is not None:
             cancel.raise_if_cancelled("decode")
@@ -281,6 +326,7 @@ def decode_image(
     source_path: str | Path,
     *,
     half_size: bool = False,
+    fast_demosaic: bool = False,
     cancel: CancelToken | None = None,
     metadata: MetadataPort | None = None,
 ) -> DecodedSource:
@@ -290,7 +336,7 @@ def decode_image(
     decoder: DecoderPort = (
         RawPyDecoder(meta) if path.suffix.lower() in RAW_EXTENSIONS else PillowImageDecoder(meta)
     )
-    return decoder.decode(path, half_size=half_size, cancel=cancel)
+    return decoder.decode(path, half_size=half_size, fast_demosaic=fast_demosaic, cancel=cancel)
 
 
 def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) -> bytes:

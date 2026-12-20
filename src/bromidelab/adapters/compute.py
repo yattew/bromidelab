@@ -16,25 +16,51 @@ except ImportError:  # pragma: no cover - optional dependency
 
 _THREAD_LOCK = threading.Lock()
 _DEFAULT_CV2_THREADS: int = int(cv2.getNumThreads())
+_PROCESS_DEFAULT_CV2_CAP: int | None = None
+_APPLIED_CV2_THREADS: int | None = None
+
+
+def set_default_cv2_threads(threads: int | None) -> None:
+    """Set the process-level default OpenCV thread cap for max_threads=0 jobs."""
+    global _PROCESS_DEFAULT_CV2_CAP, _APPLIED_CV2_THREADS
+    with _THREAD_LOCK:
+        _PROCESS_DEFAULT_CV2_CAP = None if threads is None else max(1, int(threads))
+        desired = (
+            _PROCESS_DEFAULT_CV2_CAP
+            if _PROCESS_DEFAULT_CV2_CAP is not None
+            else _DEFAULT_CV2_THREADS
+        )
+        target = 0 if desired <= 1 else desired
+        if target != _APPLIED_CV2_THREADS:
+            try:
+                cv2.setNumThreads(target)
+                _APPLIED_CV2_THREADS = target
+            except Exception:
+                pass
 
 
 def apply_thread_cap(profile: ComputeProfile) -> None:
     """Apply per-job thread cap to OpenCV and common BLAS/OpenMP env vars."""
+    global _APPLIED_CV2_THREADS
     n = int(profile.max_threads)
     with _THREAD_LOCK:
         if n > 0:
             val = str(n)
-            os.environ["OMP_NUM_THREADS"] = val
-            os.environ["VECLIB_MAXIMUM_THREADS"] = val
-            os.environ["OPENBLAS_NUM_THREADS"] = val
-            try:
-                cv2.setNumThreads(n)
-            except Exception:
-                pass
+            for key in ("OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS"):
+                if os.environ.get(key) != val:
+                    os.environ[key] = val
+            target = 0 if n <= 1 else n
         else:
+            desired = (
+                _PROCESS_DEFAULT_CV2_CAP
+                if _PROCESS_DEFAULT_CV2_CAP is not None
+                else _DEFAULT_CV2_THREADS
+            )
+            target = 0 if desired <= 1 else desired
+        if target != _APPLIED_CV2_THREADS:
             try:
-                if _DEFAULT_CV2_THREADS > 0:
-                    cv2.setNumThreads(_DEFAULT_CV2_THREADS)
+                cv2.setNumThreads(target)
+                _APPLIED_CV2_THREADS = target
             except Exception:
                 pass
 

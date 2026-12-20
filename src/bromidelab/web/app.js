@@ -1966,9 +1966,9 @@ async function syncTileOverlay() {
       if (!isCurrent()) return;
     }
 
-    // Step 3: fetch missing target-level visible tiles.
+    // Step 3: fetch missing target-level visible tiles (leaves HTTP/1.1 headroom for SSE + POST /state).
     if (missingTarget.length > 0) {
-      await runTilePool(missingTarget, 3, (item) => fetchAndMount(item, layout.targetLevel, "is-target-mip"));
+      await runTilePool(missingTarget, 4, (item) => fetchAndMount(item, layout.targetLevel, "is-target-mip"));
       if (!isCurrent()) return;
     }
 
