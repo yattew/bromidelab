@@ -52,7 +52,7 @@ __all__ = [
 
 OIDN_TILE_HALO = 24
 SHARP_HALO = 6
-COARSE_BH_SCALE = 6
+COARSE_BH_SCALE = 8
 
 _DEFAULT_FULL_OIDN_MAX = 4
 
@@ -154,6 +154,8 @@ class TileIntermediateCache:
 
         self._bh: OrderedDict[tuple[Any, ...], tuple[np.ndarray, int]] = OrderedDict()
         self._clarity: OrderedDict[tuple[Any, ...], tuple[np.ndarray, int, int]] = OrderedDict()
+        self._inflight_bh: dict[tuple[Any, ...], threading.Event] = {}
+        self._inflight_clarity: dict[tuple[Any, ...], threading.Event] = {}
         self._level2: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
         self._full_oidn: OrderedDict[tuple[str, str, int], np.ndarray] = OrderedDict()
         self._full_oidn_bytes = 0
@@ -217,6 +219,45 @@ class TileIntermediateCache:
     def put_dn(self, key: tuple[Any, ...], arr: np.ndarray) -> np.ndarray:
         return self._put_bytes_lru(self._dn, "_dn_bytes", self._dn_max_bytes, key, arr)
 
+    def _get_or_compute_entry(
+        self,
+        store: OrderedDict[tuple[Any, ...], Any],
+        inflight: dict[tuple[Any, ...], threading.Event],
+        max_entries: int,
+        key: tuple[Any, ...],
+        compute_fn: Callable[[], Any],
+        pack_fn: Callable[[Any], Any],
+    ) -> Any:
+        while True:
+            with self._lock:
+                val = store.get(key)
+                if val is not None:
+                    store.move_to_end(key)
+                    return val
+                evt = inflight.get(key)
+                if evt is None:
+                    evt = threading.Event()
+                    inflight[key] = evt
+                    is_leader = True
+                else:
+                    is_leader = False
+            if not is_leader:
+                evt.wait()
+                continue
+            try:
+                raw = compute_fn()
+                entry = pack_fn(raw)
+                with self._lock:
+                    store[key] = entry
+                    store.move_to_end(key)
+                    while len(store) > max_entries:
+                        store.popitem(last=False)
+                return entry
+            finally:
+                with self._lock:
+                    inflight.pop(key, None)
+                    evt.set()
+
     def get_bh(self, key: tuple[Any, ...]) -> tuple[np.ndarray, int] | None:
         with self._lock:
             val = self._bh.get(key)
@@ -235,6 +276,20 @@ class TileIntermediateCache:
                 self._bh.popitem(last=False)
         return entry
 
+    def get_or_compute_bh(
+        self,
+        key: tuple[Any, ...],
+        compute_fn: Callable[[], tuple[np.ndarray, int]],
+    ) -> tuple[np.ndarray, int]:
+        return self._get_or_compute_entry(
+            self._bh,
+            self._inflight_bh,
+            self._bh_max_entries,
+            key,
+            compute_fn,
+            lambda raw: (_make_readonly_f32(raw[0]), int(raw[1])),
+        )
+
     def get_clarity(self, key: tuple[Any, ...]) -> tuple[np.ndarray, int, int] | None:
         with self._lock:
             val = self._clarity.get(key)
@@ -252,6 +307,20 @@ class TileIntermediateCache:
             while len(self._clarity) > self._clarity_max_entries:
                 self._clarity.popitem(last=False)
         return entry
+
+    def get_or_compute_clarity(
+        self,
+        key: tuple[Any, ...],
+        compute_fn: Callable[[], tuple[np.ndarray, int, int]],
+    ) -> tuple[np.ndarray, int, int]:
+        return self._get_or_compute_entry(
+            self._clarity,
+            self._inflight_clarity,
+            self._clarity_max_entries,
+            key,
+            compute_fn,
+            lambda raw: (_make_readonly_f32(raw[0]), int(raw[1]), int(raw[2])),
+        )
 
     def get_level2(self, key: tuple[Any, ...]) -> np.ndarray | None:
         with self._lock:
@@ -475,40 +544,47 @@ def _get_or_compute_bh_delta(
         rotate_90=edits.rotate_90,
         edits=edits,
     )
-    cached = tile_cache.get_bh(bh_key) if tile_cache is not None else None
-    if cached is not None:
-        bh_delta, _ = cached
-        return bh_delta
 
-    cw = max(1, min(w, max(16, w // COARSE_BH_SCALE)))
-    ch = max(1, min(h, max(16, h // COARSE_BH_SCALE)))
-    coarse = np.ascontiguousarray(
-        cv2.resize(
-            np.ascontiguousarray(frame, dtype=np.float32),
-            (cw, ch),
-            interpolation=cv2.INTER_AREA,
-        ),
-        dtype=np.float32,
-    )
-    coarse_wb = coarse * wb_gains
-    full_box = (0.0, 0.0, 1.0, 1.0)
-    veil_c = _sample_coarse_extent(
-        veil_oriented, norm_box=full_box, target_h=ch, target_w=cw
-    )
-    t_c = _sample_coarse_extent(
-        t_oriented, norm_box=full_box, target_h=ch, target_w=cw
-    )
-    coarse_toned = apply_linear_tone_recovery_and_dehaze(
-        coarse_wb,
-        edits,
-        veil_patch=veil_c,
-        t_patch=t_c,
-        veil_scale=veil_scale,
-    )
-    bh_out = apply_bloom_and_halation(coarse_toned, spec, edits, ref_width=cw)
-    bh_delta = np.ascontiguousarray(bh_out - coarse_toned, dtype=np.float32)
+    def _compute_bh() -> tuple[np.ndarray, int]:
+        long_edge = max(w, h)
+        scale = 8 if long_edge >= 3500 else (4 if long_edge >= 1800 else (2 if long_edge >= 900 else 1))
+        cw = max(1, min(w, max(16, w // scale)))
+        ch = max(1, min(h, max(16, h // scale)))
+        if scale == 1:
+            coarse = frame if (frame.flags.c_contiguous and frame.dtype == np.float32) else np.ascontiguousarray(frame, dtype=np.float32)
+        else:
+            src = (
+                frame
+                if (frame.flags.c_contiguous and frame.dtype == np.float32)
+                else np.ascontiguousarray(frame[::2, ::2], dtype=np.float32)
+            )
+            coarse = cv2.resize(src, (cw, ch), interpolation=cv2.INTER_AREA)
+            if coarse.dtype != np.float32 or not coarse.flags.c_contiguous:
+                coarse = np.ascontiguousarray(coarse, dtype=np.float32)
+        ch, cw = int(coarse.shape[0]), int(coarse.shape[1])
+        coarse_wb = coarse * wb_gains
+        full_box = (0.0, 0.0, 1.0, 1.0)
+        veil_c = _sample_coarse_extent(
+            veil_oriented, norm_box=full_box, target_h=ch, target_w=cw
+        )
+        t_c = _sample_coarse_extent(
+            t_oriented, norm_box=full_box, target_h=ch, target_w=cw
+        )
+        coarse_toned = apply_linear_tone_recovery_and_dehaze(
+            coarse_wb,
+            edits,
+            veil_patch=veil_c,
+            t_patch=t_c,
+            veil_scale=veil_scale,
+        )
+        bh_out = apply_bloom_and_halation(coarse_toned, spec, edits, ref_width=cw)
+        bh_delta = np.ascontiguousarray(bh_out - coarse_toned, dtype=np.float32)
+        return bh_delta, scale
+
     if tile_cache is not None:
-        bh_delta, _ = tile_cache.put_bh(bh_key, bh_delta, COARSE_BH_SCALE)
+        bh_delta, _ = tile_cache.get_or_compute_bh(bh_key, _compute_bh)
+    else:
+        bh_delta, _ = _compute_bh()
     return bh_delta
 
 
@@ -589,10 +665,8 @@ def _sample_clarity_coarse_tile(
         rotate_90=edits.rotate_90,
         edits=edits,
     )
-    cached = tile_cache.get_clarity(clar_key) if tile_cache is not None else None
-    if cached is not None:
-        luma_blur_c, full_h, full_w = cached
-    else:
+
+    def _compute_clarity() -> tuple[np.ndarray, int, int]:
         # Match kernels.precompute_clarity_coarse exactly on full-frame oriented level data.
         sigma_clar = max(3.5, 0.016 * float(w))
         step = max(1, int(sigma_clar // 2.5))
@@ -647,11 +721,14 @@ def _sample_clarity_coarse_tile(
         luma_blur_c = gaussian_filter(luma_c, sigma=sigma_clar / float(step), mode="reflect").astype(
             np.float32
         )
-        full_h, full_w = h, w
-        if tile_cache is not None:
-            luma_blur_c, full_h, full_w = tile_cache.put_clarity(
-                clar_key, luma_blur_c, full_h, full_w
-            )
+        return luma_blur_c, h, w
+
+    if tile_cache is not None:
+        luma_blur_c, full_h, full_w = tile_cache.get_or_compute_clarity(
+            clar_key, _compute_clarity
+        )
+    else:
+        luma_blur_c, full_h, full_w = _compute_clarity()
 
     ch, cw = luma_blur_c.shape
     scale_x = float(cw) / float(full_w)

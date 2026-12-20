@@ -190,12 +190,12 @@ export const fetchPhotoInfo = (photoId, signal) =>
 
 export const savePhotoState = (
   photoId,
-  { edits, session_token, client_seq, gesture_id = null, commit_gesture = true },
+  { edits, session_token, client_seq, gesture_id = null, commit_gesture = true, defer_preview = false },
   signal = undefined
 ) =>
   requestJson(`/api/photos/${encodeURIComponent(photoId)}/state`, {
     method: "POST",
-    body: { edits, session_token, client_seq, gesture_id, commit_gesture },
+    body: { edits, session_token, client_seq, gesture_id, commit_gesture, defer_preview },
     signal,
   });
 

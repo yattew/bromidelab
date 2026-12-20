@@ -419,6 +419,7 @@ class EditMutation(BaseModel):
     client_seq: int = 0
     gesture_id: str | None = None
     commit_gesture: bool = True
+    defer_preview: bool = False
 
 
 class ExportStartRequest(BaseModel):

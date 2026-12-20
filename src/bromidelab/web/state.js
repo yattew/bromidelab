@@ -35,7 +35,7 @@ export function nextGestureId(prefix = "g") {
   return `${prefix}_${gestureCounter}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, onConflict, onEditQueued } = {}) {
+export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, onConflict, onEditQueued, shouldDeferPreview = () => false } = {}) {
   const state = {
     bootId: "",
     sessionToken: "",
@@ -267,7 +267,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
 
   /* ---- Versioned photo_rev Guard ---- */
 
-  function applyPhotoRevUpdate(photoId, { photoRev = null, urls = null, serverState = null, quarantined = null, error = undefined } = {}) {
+  function applyPhotoRevUpdate(photoId, { photoRev = null, urls = null, serverState = null, quarantined = null, error = undefined, clearMissingKeys = null } = {}) {
     const p = photoById(photoId);
     if (!p) return false;
     const currentRev = Number.isFinite(p.photo_rev) ? p.photo_rev : 0;
@@ -277,7 +277,13 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     }
     if (hasRev) p.photo_rev = photoRev;
     if (urls && typeof urls === "object") {
-      p.urls = { ...(p.urls || {}), ...urls };
+      const merged = { ...(p.urls || {}), ...urls };
+      if (Array.isArray(clearMissingKeys)) {
+        for (const key of clearMissingKeys) {
+          if (!urls[key]) delete merged[key];
+        }
+      }
+      p.urls = merged;
     }
     if (serverState && typeof serverState === "object") {
       p.state = serverState;
@@ -338,6 +344,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
         const gId = slot.gestureId;
         const commit = slot.commitPending;
         const reqActionSeq = actionSeq;
+        const deferPreview = Boolean(shouldDeferPreview(photoId));
 
         // Snapshot consumed before awaiting so concurrent edits keep dirty=true.
         slot.dirty = false;
@@ -351,6 +358,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
             client_seq: seq,
             gesture_id: gId,
             commit_gesture: commit,
+            defer_preview: deferPreview,
           });
           if (resp) {
             if (!resp.ignored_stale) {
@@ -360,6 +368,10 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
                   state.activeRenderJobId = resp.job_id;
                   setFgBusy("render", "Rendering…");
                   beginActionWork("render", reqActionSeq);
+                } else if (deferPreview && !slot.dirty) {
+                  state.activeRenderJobId = null;
+                  endActionWork("render", reqActionSeq);
+                  clearFgBusy("render");
                 }
               }
               // Preserve local newer edits if user kept dragging while request was in flight.
@@ -367,6 +379,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
                 photoRev: Number.isFinite(resp.photo_rev) ? resp.photo_rev : null,
                 urls: resp.urls || null,
                 serverState: slot.dirty ? null : (resp.state || null),
+                clearMissingKeys: !slot.dirty && resp.urls ? ["edited", "edited_uncropped", "switching"] : null,
               });
               if (typeof resp.can_undo === "boolean" || typeof resp.can_redo === "boolean") {
                 const cur = getUndoMeta(photoId);

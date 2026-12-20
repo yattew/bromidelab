@@ -334,7 +334,7 @@ let roiBox = null;
 let roiObjectUrl = null;
 let roiResizeObs = null;
 const TILE_SIZE = 512;
-const MAX_STALE_SIG_TILES = 24;
+const MAX_STALE_SIG_TILES = 48;
 const TILE_EXCLUDED_KEYS = new Set([
   "crop_x", "crop_y", "crop_w", "crop_h", "crop_aspect",
   "rotate_deg", "vignette", "vignette_midpoint",
@@ -376,7 +376,7 @@ const store = createStore({
     if (els.activitySpinner) els.activitySpinner.hidden = !fgBusy;
     if (els.renderTiming) els.renderTiming.textContent = text;
   },
-  onPhotoUpdated(photoId, { fromUndo, fromRedo, fromPush, actionSeq } = {}) {
+  onPhotoUpdated(photoId, { fromUndo, fromRedo, fromPush, hasMore, actionSeq } = {}) {
     const p = store.photoById(photoId);
     if (!p) return;
     if (photoId === store.state.activePhotoId) {
@@ -384,14 +384,22 @@ const store = createStore({
         syncAllDevelopControls(p);
       }
       syncUndoButtons();
-      refreshStageSources(p, cropMode);
+      const useTilesZoomed =
+        zoomLevel >= 1.15 &&
+        !cropMode &&
+        viewMode !== "side" &&
+        !beforeHeld &&
+        Math.abs(p.state?.edits?.rotate_deg || 0) < 1e-4;
+      if (!useTilesZoomed) {
+        refreshStageSources(p, cropMode);
+      }
       if ((fromPush || fromUndo || fromRedo) && zoomLevel >= 1.15 && !cropMode && viewMode !== "side" && !beforeHeld) {
         const useTiles = Math.abs(p.state?.edits?.rotate_deg || 0) < 1e-4;
         const seq = Number.isFinite(actionSeq) ? actionSeq : store.getActionSeq();
         if (fromUndo || fromRedo || tileEditSig(p.state?.edits) !== tileLayerEditSig || !useTiles) {
           store.beginActionWork(useTiles ? "tiles" : "roi", seq);
         }
-        scheduleRoiFetch(fromUndo || fromRedo ? 40 : 120);
+        scheduleRoiFetch((fromPush ? hasMore : store.hasPendingEdits(photoId)) ? 40 : 0);
       }
     }
     updateFilmstripCard(p);
@@ -422,6 +430,16 @@ const store = createStore({
       const useTiles = Math.abs(p.state?.edits?.rotate_deg || 0) < 1e-4;
       store.beginActionWork(useTiles ? "tiles" : "roi");
     }
+  },
+  shouldDeferPreview(photoId) {
+    return (
+      photoId === store.state.activePhotoId &&
+      zoomLevel >= 1.15 &&
+      !cropMode &&
+      viewMode !== "side" &&
+      !beforeHeld &&
+      Math.abs((store.photoById(photoId)?.state?.edits?.rotate_deg) || 0) < 1e-4
+    );
   },
 });
 
@@ -1014,7 +1032,7 @@ function buildStockGrid() {
       }
       syncAllDevelopControls(p);
       updateFilmstripCard(p);
-      store.queueEdit(p.photo_id, { delayMs: 10, gestureId: nextGestureId("stock"), commitGesture: true });
+      store.queueEdit(p.photo_id, { delayMs: 0, gestureId: nextGestureId("stock"), commitGesture: true });
     });
     els.stockGrid.appendChild(card);
   }
@@ -1692,11 +1710,16 @@ function removeStaleSigTiles() {
   }
 }
 
-function pruneStaleSigTiles(maxCount = MAX_STALE_SIG_TILES) {
-  const staleKeys = [];
+function pruneStaleSigTiles(maxCount = MAX_STALE_SIG_TILES, keepLevel = 0) {
+  const keepPrefix = `${keepLevel}:`;
+  const staleOther = [];
+  const staleKeep = [];
   for (const [key, el] of mountedTiles.entries()) {
-    if (el.classList.contains("is-stale-sig")) staleKeys.push(key);
+    if (!el.classList.contains("is-stale-sig")) continue;
+    if (el.dataset.coord && el.dataset.coord.startsWith(keepPrefix)) staleKeep.push(key);
+    else staleOther.push(key);
   }
+  const staleKeys = staleOther.concat(staleKeep);
   const overflow = staleKeys.length - maxCount;
   for (let i = 0; i < overflow; i += 1) {
     unmountTileKey(staleKeys[i]);
@@ -1798,7 +1821,7 @@ function mountCachedTilesForLayout(p, layout, editSig) {
       el.classList.remove("is-base-mip", "is-target-mip");
       el.classList.add("is-stale-sig");
     }
-    pruneStaleSigTiles();
+    pruneStaleSigTiles(MAX_STALE_SIG_TILES, layout.targetLevel);
     tileLayerEditSig = editSig;
   }
 
@@ -1825,18 +1848,36 @@ function mountCachedTilesForLayout(p, layout, editSig) {
   }
 
   if (layout.targetLevel === 0 && missingTarget.length > 0) {
-    for (const { tx, ty } of layout.baseVisible) {
-      const key = tileKey(myId, editSig, 1, tx, ty);
-      const coord = `1:${tx},${ty}`;
-      activeKeys.add(key);
-      const hit = mediaCache.get("tiles", key);
-      if (hit) {
-        const box = tileBoxes.get(key) || tileBoxForCoords(layout.ow, layout.oh, 1, tx, ty);
-        storeTileBox(key, box);
-        mountTileElement(key, hit, box, edits, "is-base-mip", coord);
-      } else {
-        if (mountedTiles.has(key)) unmountTileKey(key);
-        missingBase.push({ tx, ty, key });
+    const readyL0Coords = new Set();
+    for (const el of mountedTiles.values()) {
+      if (
+        el.dataset.coord &&
+        el.dataset.coord.startsWith("0:") &&
+        el.classList.contains("is-ready") &&
+        el.complete &&
+        el.naturalWidth > 0 &&
+        (el.classList.contains("is-target-mip") || el.classList.contains("is-stale-sig"))
+      ) {
+        readyL0Coords.add(el.dataset.coord);
+      }
+    }
+    const allVisibleL0Covered =
+      layout.visible.length > 0 &&
+      layout.visible.every(({ tx, ty }) => readyL0Coords.has(`0:${tx},${ty}`));
+    if (!allVisibleL0Covered) {
+      for (const { tx, ty } of layout.baseVisible) {
+        const key = tileKey(myId, editSig, 1, tx, ty);
+        const coord = `1:${tx},${ty}`;
+        activeKeys.add(key);
+        const hit = mediaCache.get("tiles", key);
+        if (hit) {
+          const box = tileBoxes.get(key) || tileBoxForCoords(layout.ow, layout.oh, 1, tx, ty);
+          storeTileBox(key, box);
+          mountTileElement(key, hit, box, edits, "is-base-mip", coord);
+        } else {
+          if (mountedTiles.has(key)) unmountTileKey(key);
+          missingBase.push({ tx, ty, key });
+        }
       }
     }
   } else if (layout.targetLevel !== 0) {
@@ -1914,7 +1955,7 @@ async function syncTileOverlay() {
   const { missingTarget, missingBase } = mountCachedTilesForLayout(p, layout, myEditSig);
 
   if (store.hasPendingEdits(myId)) {
-    roiTimer = setTimeout(() => { roiTimer = null; void syncTileOverlay(); }, 110);
+    roiTimer = setTimeout(() => { roiTimer = null; void syncTileOverlay(); }, 25);
     return;
   }
 
@@ -2151,11 +2192,14 @@ function scheduleRoiFetch(delayMs = 120) {
 
 /* ---- Stage View Modes, Split Wipe, Zoom & Pan ---- */
 
-function applyZoomTransform() {
+let wasZoomedForTiles = false;
+
+function applyZoomTransform({ refresh = true } = {}) {
   els.stagePan.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
   els.zoomReadout.textContent = Math.abs(zoomLevel - 1) < 0.02 ? "Fit" : `${Math.round(zoomLevel * 100)}%`;
   els.stage.classList.toggle("is-zoomed", zoomLevel > 1.01 && !cropMode);
-  if (zoomLevel >= 1.15 && !cropMode && viewMode !== "side" && !beforeHeld) {
+  const zoomedForTiles = zoomLevel >= 1.15 && !cropMode && viewMode !== "side" && !beforeHeld;
+  if (zoomedForTiles) {
     const p = store.activePhoto();
     if (p && Math.abs(p.state?.edits?.rotate_deg || 0) < 1e-4) {
       if (!syncTileOverlayHits()) repositionMountedTiles(p.state?.edits);
@@ -2167,7 +2211,12 @@ function applyZoomTransform() {
     }
   } else {
     clearRoiOverlay();
+    if (wasZoomedForTiles && refresh) {
+      const p = store.activePhoto();
+      if (p) refreshStageSources(p, cropMode);
+    }
   }
+  wasZoomedForTiles = zoomedForTiles;
 }
 
 function clampPan() {
@@ -2221,11 +2270,11 @@ function animateZoomStep(fn) {
   zoomAnimTimer = setTimeout(cleanup, 280);
 }
 
-function resetZoom() {
+function resetZoom({ refresh = true } = {}) {
   zoomLevel = 1.0;
   panX = 0;
   panY = 0;
-  applyZoomTransform();
+  applyZoomTransform({ refresh });
 }
 
 function setViewMode(mode, { refresh = true } = {}) {
@@ -2423,7 +2472,7 @@ function enterCropMode() {
   abortActivePhotoTileWarm();
   clearRoiOverlay();
   cropMode = true;
-  resetZoom();
+  resetZoom({ refresh: false });
   els.cropToolBtn?.setAttribute("aria-pressed", "true");
   tempCrop = { x: p.state.edits.crop_x, y: p.state.edits.crop_y, w: p.state.edits.crop_w, h: p.state.edits.crop_h };
   tempAspect = p.state.edits.crop_aspect || "free";
@@ -3128,7 +3177,7 @@ function selectPhoto(photoId) {
   }
   if (cropMode) exitCropMode(false);
   clearRoiOverlay();
-  resetZoom();
+  resetZoom({ refresh: false });
   store.state.activePhotoId = p.photo_id;
 
   const hasExactPreview = Boolean(p.urls?.edited && p.urls.edited.includes("/api/media/"));
@@ -4180,7 +4229,7 @@ function wireEvents() {
         p._manualNrOff = cNr === 0 && lNr === 0;
       }
       syncAllDevelopControls(p);
-      store.queueEdit(p.photo_id, { delayMs: 10, gestureId: nextGestureId("nr"), commitGesture: true });
+      store.queueEdit(p.photo_id, { delayMs: 0, gestureId: nextGestureId("nr"), commitGesture: true });
     });
   }
 

@@ -1029,6 +1029,7 @@ class OrchestratorService:
             "kind": spec.kind,
             "project_id": spec.project_id,
             "role": role_for_lane(spec.lane),
+            "lane": spec.lane,
             "photo_id": spec.photo_id,
             "cache_key": spec.cache_key,
             "apply_crop": spec.apply_crop,
@@ -1751,6 +1752,35 @@ class OrchestratorService:
                     "cache_hit": True,
                 },
             )
+        elif mutation.defer_preview:
+            stale_specs = self.queues.cancel_photo_jobs(
+                key,
+                photo_id,
+                lanes=("interactive", "prep"),
+                kinds=frozenset({"preview"}),
+            )
+            stale_ids = {s.job_id for s in stale_specs}
+            for jid, meta in list(self._job_meta.items()):
+                if (
+                    meta.get("project_id") == entry.project_id
+                    and meta.get("photo_id") == photo_id
+                    and meta.get("kind") == "preview"
+                    and jid not in stale_ids
+                    and self.queues.is_cancelled(jid)
+                ):
+                    self._emit_project(
+                        key,
+                        "job_cancelled",
+                        {
+                            "job_id": jid,
+                            "photo_id": photo_id,
+                            "kind": "preview",
+                            "lane": meta.get("lane", "interactive"),
+                            "reason": "superseded",
+                        },
+                    )
+            await self._kill_specs(key, stale_specs)
+            self._sweep_cancelled_job_meta()
         elif not store.is_quarantined(photo_id):
             spec = self._make_job_spec(
                 entry=entry,
@@ -1762,7 +1792,7 @@ class OrchestratorService:
             )
             job_id = await self._submit_job(key, spec)
 
-        if mutation.commit_gesture and not store.is_quarantined(photo_id):
+        if mutation.commit_gesture and not mutation.defer_preview and not store.is_quarantined(photo_id):
             thumb_ck = self._job_cache_key(entry, "thumb", state.edits, quality_edge=320)
             if not self.preview_cache.exists(thumb_ck):
                 thumb_spec = self._make_job_spec(
@@ -2368,6 +2398,21 @@ class OrchestratorService:
                 session_epoch=session_epoch,
                 apply_crop=False,
             )
+            job_id = await self._submit_job(key, spec)
+            if not prefetch and not store.is_quarantined(photo_id) and store.get_photo_rev(photo_id) == rev:
+                thumb_ck = self._job_cache_key(entry, "thumb", edits, quality_edge=320)
+                if not self.preview_cache.exists(thumb_ck):
+                    thumb_spec = self._make_job_spec(
+                        entry=entry,
+                        kind="thumb",
+                        lane="thumb",
+                        edits=edits,
+                        photo_rev=rev,
+                        session_epoch=session_epoch,
+                        quality_edge=320,
+                    )
+                    await self._submit_job(key, thumb_spec)
+            return job_id
         elif kind == "edited":
             spec = self._make_job_spec(
                 entry=entry,
@@ -2378,6 +2423,21 @@ class OrchestratorService:
                 session_epoch=session_epoch,
                 apply_crop=True,
             )
+            job_id = await self._submit_job(key, spec)
+            if not prefetch and not store.is_quarantined(photo_id) and store.get_photo_rev(photo_id) == rev:
+                thumb_ck = self._job_cache_key(entry, "thumb", edits, quality_edge=320)
+                if not self.preview_cache.exists(thumb_ck):
+                    thumb_spec = self._make_job_spec(
+                        entry=entry,
+                        kind="thumb",
+                        lane="thumb",
+                        edits=edits,
+                        photo_rev=rev,
+                        session_epoch=session_epoch,
+                        quality_edge=320,
+                    )
+                    await self._submit_job(key, thumb_spec)
+            return job_id
         else:
             return None
         return await self._submit_job(key, spec)

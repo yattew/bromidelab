@@ -368,36 +368,56 @@ class LaneQueueManager:
             in_flight_inter = pq.in_flight["interactive"]
             non_tile_in_flight = any(fspec.kind != "tile" for fspec in in_flight_inter.values())
             if pq.interactive_pending and not non_tile_in_flight:
-                non_tile_waiting_key: CoalesceKey | None = None
+                urgent_waiting_key: CoalesceKey | None = None
+                tile_waiting_key: CoalesceKey | None = None
+                preview_waiting_key: CoalesceKey | None = None
                 for ck, pending in pq.interactive_pending.items():
-                    if pending.kind != "tile":
-                        non_tile_waiting_key = ck
-                        break
+                    if pending.kind not in ("tile", "preview"):
+                        if urgent_waiting_key is None:
+                            urgent_waiting_key = ck
+                            break
+                    elif pending.kind == "tile":
+                        if tile_waiting_key is None:
+                            tile_waiting_key = ck
+                    elif preview_waiting_key is None:
+                        preview_waiting_key = ck
 
-                if non_tile_waiting_key is not None:
-                    # Stop popping new tiles while a non-tile job waits so it is never starved.
+                if urgent_waiting_key is not None:
+                    # Stop popping new tiles while an urgent non-tile job waits so it is never starved.
                     if len(in_flight_inter) == 0:
-                        spec = pq.interactive_pending[non_tile_waiting_key]
+                        spec = pq.interactive_pending[urgent_waiting_key]
                         if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
                             return None
-                        pq.interactive_pending.pop(non_tile_waiting_key, None)
+                        pq.interactive_pending.pop(urgent_waiting_key, None)
                         in_flight_inter[spec.job_id] = spec
                         return spec
-                    # Wait for in-flight tiles to drain before launching the non-tile job.
+                    # Wait for in-flight tiles to drain before launching the urgent non-tile job.
                     return None
 
-                if len(in_flight_inter) < self._tile_interactive_cap:
-                    head_key, spec = next(iter(pq.interactive_pending.items()))
-                    if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
-                        return None
-                    pq.interactive_pending.pop(head_key, None)
-                    in_flight_inter[spec.job_id] = spec
-                    return spec
+                if tile_waiting_key is not None:
+                    if len(in_flight_inter) < self._tile_interactive_cap:
+                        spec = pq.interactive_pending[tile_waiting_key]
+                        if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
+                            return None
+                        pq.interactive_pending.pop(tile_waiting_key, None)
+                        in_flight_inter[spec.job_id] = spec
+                        return spec
+                elif preview_waiting_key is not None:
+                    # Defer full-frame preview until no tile is waiting or in flight.
+                    if len(in_flight_inter) == 0:
+                        spec = pq.interactive_pending[preview_waiting_key]
+                        if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
+                            return None
+                        pq.interactive_pending.pop(preview_waiting_key, None)
+                        in_flight_inter[spec.job_id] = spec
+                        return spec
+                    return None
 
-            # 2. Thumb lane (cap 2) may run alongside 1 interactive job — fast embedded thumbs (~8ms)
-            # do not enter PriorityComputeGate.
+            # 2. Thumb lane (cap 2) waits until no interactive job is in flight — edited thumbs
+            # run half-size RAW decode and enter PriorityComputeGate, so running alongside an
+            # interactive tile/preview would contend for compute.
             if (
-                len(in_flight_inter) <= 1
+                len(in_flight_inter) == 0
                 and len(pq.in_flight["thumb"]) < self._caps["thumb"]
                 and pq.thumb_pending
             ):
