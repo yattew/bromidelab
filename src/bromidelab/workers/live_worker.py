@@ -198,6 +198,11 @@ class LiveWorkerApp:
             from bromidelab.adapters.wgpu_backend import WgpuRenderBackend
 
             self._render_backend = WgpuRenderBackend()
+            warmup = getattr(self._render_backend, "warmup", None)
+            if callable(warmup):
+                threading.Thread(
+                    target=warmup, name="wgpu-warmup", daemon=True
+                ).start()
 
         self._profile_lock = threading.Lock()
         self._profile = profile

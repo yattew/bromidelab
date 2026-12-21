@@ -18,3 +18,8 @@ samples/
 electron/node_modules/
 electron/dist/
 electron/.electron-profile/
+
+# Local benchmarks, soak runs, and code index
+.bench/
+.soak/
+.codegraph/

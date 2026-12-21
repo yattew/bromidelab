@@ -1,54 +1,114 @@
-# BromideLab
+# BromideLab (`v0.1beta`)
 
-Local, grain-free photochemical RAW darkroom built around **29 film simulations** (`Camera Neutral` + 28 researched color negative, reversal slide, cinema, creative, and B&W emulsions) with **Accurate Film** and **✦ Modern Film** modes plus a 3-stage Metal-accelerated denoising pipeline.
+> **Beta Status (`v0.1beta`, no release published yet)** — **Tested on macOS only** (developed and verified on Apple Silicon / Apple M4). Linux, Windows, and Intel Macs have not been tested yet.
 
-## Reference & Color Science Docs
+Local, grain-free photochemical RAW darkroom built around **29 calibrated film simulations** (`Camera Neutral` + 28 color negative, reversal slide, cinema, creative, and B&W stocks), **Accurate Film** and **Modern Film** modes, a pixel-blind Orchestrator with isolated worker processes, and a dual **CPU DAG / headless `wgpu` (Metal)** live tile renderer.
 
-- [docs/film_stock_simulation_spec.md](docs/film_stock_simulation_spec.md) — Datasheet sensitometry, spectral sensitivity curves, CIELab dye bias, and physical halation targets.
-- [docs/cli_image_processing_toolchain.md](docs/cli_image_processing_toolchain.md) — Headless image processing toolchain reference.
+## Features
 
-## Architecture
+- **29 Film Simulations**: C-41 color negative, E-6 slide, cinema (`Vision3`, `Double-X`, `800T`), creative (`LomoChrome Purple`), and B&W emulsions with spectral coupler mixing and H&D tone curves.
+- **Accurate vs. Modern Film**: Toggle authentic analog curves against a refined modern dynamic-range/chroma look.
+- **Non-Destructive Darkroom**: Simple and Complete editor modes, Exposure/WB, Highlights/Shadows/Whites, Clarity/Dehaze, Capture Sharpen (Richardson-Lucy), Lens Bloom & Halation, 3-stage Denoising (OIDN Metal/CPU + wavelet chroma NR), Point Curve, 8-band OKLab HSL, 3-way Color Grading, Vignette, Crop & Straighten, Undo/Redo, Copy/Paste/Sync.
+- **Comparison & Workflow**: Split Wipe and Side-by-Side (crop-aligned), Mark for Export, Batch Export (`jpeg`, `png`, `tiff`, `webp` with normalized EXIF orientation), customizable JSON themes, and a 2-pane Settings dialog.
+- **Decoupled Event-Driven Engine**: FastAPI Orchestrator stays 100% pixel-blind and supervises isolated `LiveWorker` and `ExportWorker` subprocesses over AF_UNIX IPC.
+- **Swappable Live Render Backends**:
+  - `--gpu`: Headless double-buffered `wgpu` (`0.33+`, Metal on macOS) fused compute island with `BGRA4` JPEG encode and automatic CPU fallback.
+  - `--cpu`: 8-engine static CPU DAG with selective tile-scoped ROI checkpoints (`post_dn`, `lin_core`, `post_optics`).
+  - Default (`auto`): Uses `wgpu` when available on LiveWorker; **`ExportWorker` always runs the CPU reference pipeline** for consistent exports.
 
-- `src/film_sim/models.py` — `FilmStockSpec`, `STOCK_SPECS` (29 calibrated stocks), `SceneTelemetry`, `EditParams`, and `PhotoState`.
-- `src/film_sim/raw_io.py` — Full-resolution Sony `.ARW` / DNG / image decode (`rawpy` `DHT` + `FBDD.Full` -> linear Rec.2020), EXIF extraction, OpenCV `INTER_AREA` proxy downsampling, and linear telemetry.
-- `src/film_sim/denoise.py` — 3-stage hybrid RAW denoiser combining Intel **OIDN** (`v2.5.1` Metal/CPU subgrid `3×3` / `2×2`), Anscombe noise floor estimation, and 4-scale shadow-aware Garrote wavelet chroma cloud shrinkage.
-- `src/film_sim/engine.py` — Linear WB/exposure, multi-stage denoising, noise-masked Richardson-Lucy capture sharpening, triple-scale MTF lens bloom, dual-stage Crimson→Amber halation, spectral coupler mixing, **Modern Film** dynamic-range/chroma refinement, H&D tone curves, interactive point curve, seam-free Clarity/Dehaze, 8-band OKLab HSL, 3-way Color Grading, radial vignette, and non-destructive Crop/Straighten.
-- `src/film_sim/pipeline.py` — Full-resolution single-image export (`jpeg`, `png`, `tiff`, `webp`) preserving camera EXIF.
-- `src/film_sim/server.py` & `src/film_sim/static/{index.html,styles.css,app.js}` — FastAPI backend + 2-column darkroom UI with lazy OIDN proxy caching, live RGB histogram, EXIF bar below canvas, family-filtered Film Simulation selector, **Accurate vs. Modern Film** toggle, **Presence, Detail & Noise** quick presets, Split Wipe / Side-by-Side view, Undo/Redo, Copy/Paste/Sync, and batch export.
+## Quick Start (macOS Setup)
 
-## Commands
+Full clean-Mac walkthrough and troubleshooting: [docs/setup-macos.md](docs/setup-macos.md).
+
+### Prerequisites
+
+- **macOS** (tested on Apple Silicon macOS)
+- **[uv](https://docs.astral.sh/uv/)** (manages Python `>=3.12,<3.14` and all Python dependencies automatically)
+- **Node.js 20+** and `npm` (for the Electron desktop shell)
 
 ```bash
-# List all 29 available film simulations
-uv run bromidelab stocks
-
-# Batch-render a RAW file or folder at full resolution (or --modern with auto-NR)
-uv run bromidelab render sample-raws --stock kodak_gold_200 --modern --out out/render
-
-# Launch BromideLab darkroom UI
-uv run bromidelab ui --source sample-raws
+# Install uv and Node.js if you do not already have them (Homebrew)
+brew install uv node
 ```
 
-## Desktop App (Electron)
-
-Install the Electron shell dependencies once, then launch the desktop darkroom:
+### Install
 
 ```bash
-# Install Electron dependencies (once)
-npm --prefix electron install
+git clone https://github.com/yattew/bromidelab.git
+cd bromidelab
 
-# Launch the Electron desktop darkroom (opens Select Project picker)
+# 1. Install Python dependencies (auto-fetches Python 3.12/3.13 if needed)
+uv sync
+
+# 2. Install Electron desktop shell dependencies (once)
+npm --prefix electron install
+```
+
+### Run
+
+```bash
+# Launch the Electron desktop app (opens project folder picker)
 uv run bromidelab app
 
-# Or open directly into a specific project folder
-uv run bromidelab app --source sample-raws
+# Open a folder of RAW/image files directly
+uv run bromidelab app --source /path/to/your/photos
 
-# Open DevTools on startup, or swap the loaded frontend URL (e.g., Vite dev server)
-uv run bromidelab app --dev
-uv run bromidelab app --ui-url http://localhost:5173
+# Choose live tile backend explicitly (default: auto)
+uv run bromidelab app --gpu --source /path/to/your/photos
+uv run bromidelab app --cpu --source /path/to/your/photos
 ```
 
-- Chromium remote debugging (CDP) runs on port `9222` by default (`--cdp-port 9222`, or `--cdp-port 0` to disable).
+### Web Server & Headless CLI
+
+```bash
+# Start backend Orchestrator + web UI without Electron (http://127.0.0.1:8765)
+uv run bromidelab ui --source /path/to/your/photos
+uv run bromidelab ui --gpu --source /path/to/your/photos
+uv run bromidelab ui --cpu --source /path/to/your/photos
+
+# List all 29 film simulations
+uv run bromidelab stocks
+
+# Batch-render a RAW file or folder at full resolution
+uv run bromidelab render /path/to/your/photos --stock kodak_gold_200 --modern --out out/render
+```
+
+Other helpful `app` flags: `--port 8765`, `--cdp-port 9222` (`0` disables), `--dev` (opens DevTools), `--ui-url http://localhost:5173`.
+
+## Measured Live Tile Performance (`v0.1beta`)
+
+Measured on **Apple M4 (Metal)** using a 24 MP Sony `.ARW` (`4024×6024`, 24× L0 `512×512` tiles, 4 worker threads, warm pipelines):
+
+| Scenario | Pre-DAG Baseline | CPU DAG | `wgpu` Metal (`--gpu`) |
+|---|---:|---:|---:|
+| Cached stock swap after NR | 132.6 ms | 74.4 ms | **41.7 ms** (3.18×) |
+| Contrast / vibrance / saturation | 162.9 ms | 94.3 ms | **40.9 ms** (3.98×) |
+| Kodak Gold 200 switch | 192.8 ms | 103.9 ms | **52.8 ms** (3.65×) |
+| Kodak Portra 160 switch | 176.3 ms | 104.0 ms | **58.7 ms** (3.00×) |
+| LomoChrome Purple switch | 195.9 ms | 109.8 ms | **56.7 ms** (3.45×) |
+| Bloom + Halation | 196.6 ms | 127.9 ms | **73.6 ms** (2.67×) |
+| Zoom neutral (default sharpen=25) | 158.5 ms | 130.9 ms | **104.5 ms** (1.52×) |
+| Capture Sharpen (65) | 162.1 ms | 133.6 ms | **102.1 ms** (1.59×) |
+| Exposure EV tweak | 190.1 ms | 188.0 ms | **152.2 ms** (1.25×) |
+| Dehaze + tone recovery | 216.1 ms | 211.3 ms | **193.6 ms** (1.12×) |
+
+Pre-JPEG raw parity across all tested scenarios is **52.59–63.70 dB PSNR (`max_diff = 1/255`)** against the CPU DAG.
+
+*Note:* Cold RAW decode (`~680 ms`), cold OIDN denoise (`~3.5 s`), Clarity (`~588 ms`), and non-tiled fit/crop previews (`97–139 ms`) still run on CPU/OIDN. See [docs/roadmap.md](docs/roadmap.md) for planned optimizations.
+
+## Documentation
+
+- [docs/setup-macos.md](docs/setup-macos.md) — Clean macOS setup, environment variables, testing, and troubleshooting.
+- [docs/architecture.md](docs/architecture.md) — BromideLab v5 Orchestrator, IPC workers, static engine DAG, and `wgpu` backend.
+- [docs/roadmap.md](docs/roadmap.md) — Deferred GPU/performance optimizations and known `v0.1beta` issues.
+- [docs/film_stock_simulation_spec.md](docs/film_stock_simulation_spec.md) — Datasheet sensitometry, spectral curves, CIELab dye bias, and halation targets.
+- [docs/cli_image_processing_toolchain.md](docs/cli_image_processing_toolchain.md) — Headless image processing toolchain reference.
+
+## Project Verification
+
+```bash
+uv run python -m unittest tests/test_v5_integration.py -v
+```
 
 ## Trademarks & Disclaimer
 

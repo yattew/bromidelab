@@ -249,171 +249,10 @@ fn sharp_init_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(1) var<storage, read> b_blur_in: array<f32>;
 @group(0) @binding(2) var<storage, read_write> b_blur_out: array<f32>;
 
-var<workgroup> wg_h_tile: array<f32, 160>;
+var<workgroup> wg_h_tile: array<f32, 96>;
 var<workgroup> wg_v_tile: array<f32, 736>;
-// Shared SRAM for single-dispatch separable 2D blur with r <= 4 (24x24 = 576, 24x16 = 384 -> 3.8 KB total).
-var<workgroup> wg_2d_src: array<f32, 576>;
-var<workgroup> wg_2d_tmp: array<f32, 384>;
 
-@compute @workgroup_size(16, 16)
-fn sep_blur_2d_r4_pass(
-    @builtin(workgroup_id) wid: vec3<u32>,
-    @builtin(local_invocation_id) lid: vec3<u32>,
-) {
-    let w = u_blur.dims.x;
-    let h = u_blur.dims.y;
-    let r = i32(u_blur.dims.z);
-    let wi = i32(w);
-    let hi = i32(h);
-    let side = 16 + 2 * r;
-    let base_x = i32(wid.x) * 16;
-    let base_y = i32(wid.y) * 16;
-    let tid = i32(lid.y * 16u + lid.x);
-    let total = side * side;
-    for (var i = tid; i < total; i = i + 256) {
-        let ry = i / side;
-        let rx = i - ry * side;
-        let gx = reflect_index(base_x + rx - r, wi);
-        let gy = reflect_index(base_y + ry - r, hi);
-        wg_2d_src[u32(i)] = b_blur_in[gy * w + gx];
-    }
-    workgroupBarrier();
-
-    // Horizontal pass into wg_2d_tmp (side rows x 16 cols)
-    let w0 = kernel_weight(u_blur, 0u);
-    let cx = i32(lid.x) + r;
-    for (var ry = i32(lid.y); ry < side; ry = ry + 16) {
-        let row_off = ry * side;
-        var acc = wg_2d_src[u32(row_off + cx)] * w0;
-        for (var k = 1; k <= r; k = k + 1) {
-            let wt = kernel_weight(u_blur, u32(k));
-            acc += (wg_2d_src[u32(row_off + cx - k)] + wg_2d_src[u32(row_off + cx + k)]) * wt;
-        }
-        wg_2d_tmp[u32(ry * 16 + i32(lid.x))] = acc;
-    }
-    workgroupBarrier();
-
-    let gx = base_x + i32(lid.x);
-    let gy = base_y + i32(lid.y);
-    if (gx >= wi || gy >= hi) {
-        return;
-    }
-    let cy = i32(lid.y) + r;
-    var v_acc = wg_2d_tmp[u32(cy * 16 + i32(lid.x))] * w0;
-    for (var k = 1; k <= r; k = k + 1) {
-        let wt = kernel_weight(u_blur, u32(k));
-        v_acc += (wg_2d_tmp[u32((cy - k) * 16 + i32(lid.x))] + wg_2d_tmp[u32((cy + k) * 16 + i32(lid.x))]) * wt;
-    }
-    b_blur_out[u32(gy) * w + u32(gx)] = v_acc;
-}
-
-@compute @workgroup_size(16, 16)
-fn rl_2d_ratio_pass(
-    @builtin(workgroup_id) wid: vec3<u32>,
-    @builtin(local_invocation_id) lid: vec3<u32>,
-) {
-    let w = u_rlvr.dims.x;
-    let h = u_rlvr.dims.y;
-    let r = i32(u_rlvr.dims.z);
-    let wi = i32(w);
-    let hi = i32(h);
-    let side = 16 + 2 * r;
-    let base_x = i32(wid.x) * 16;
-    let base_y = i32(wid.y) * 16;
-    let tid = i32(lid.y * 16u + lid.x);
-    let total = side * side;
-    for (var i = tid; i < total; i = i + 256) {
-        let ry = i / side;
-        let rx = i - ry * side;
-        let gx = reflect_index(base_x + rx - r, wi);
-        let gy = reflect_index(base_y + ry - r, hi);
-        wg_2d_src[u32(i)] = b_rlvr_tmp[gy * w + gx];
-    }
-    workgroupBarrier();
-
-    let w0 = kernel_weight(u_rlvr, 0u);
-    let cx = i32(lid.x) + r;
-    for (var ry = i32(lid.y); ry < side; ry = ry + 16) {
-        let row_off = ry * side;
-        var acc = wg_2d_src[u32(row_off + cx)] * w0;
-        for (var k = 1; k <= r; k = k + 1) {
-            let wt = kernel_weight(u_rlvr, u32(k));
-            acc += (wg_2d_src[u32(row_off + cx - k)] + wg_2d_src[u32(row_off + cx + k)]) * wt;
-        }
-        wg_2d_tmp[u32(ry * 16 + i32(lid.x))] = acc;
-    }
-    workgroupBarrier();
-
-    let gx = base_x + i32(lid.x);
-    let gy = base_y + i32(lid.y);
-    if (gx >= wi || gy >= hi) {
-        return;
-    }
-    let cy = i32(lid.y) + r;
-    var conv = wg_2d_tmp[u32(cy * 16 + i32(lid.x))] * w0;
-    for (var k = 1; k <= r; k = k + 1) {
-        let wt = kernel_weight(u_rlvr, u32(k));
-        conv += (wg_2d_tmp[u32((cy - k) * 16 + i32(lid.x))] + wg_2d_tmp[u32((cy + k) * 16 + i32(lid.x))]) * wt;
-    }
-    let idx = u32(gy) * w + u32(gx);
-    b_rlvr_rel[idx] = b_rlvr_y[idx] / max(conv, u_rlvr_sp.cfg0.y);
-}
-
-@compute @workgroup_size(16, 16)
-fn rl_2d_update_pass(
-    @builtin(workgroup_id) wid: vec3<u32>,
-    @builtin(local_invocation_id) lid: vec3<u32>,
-) {
-    let w = u_rlvu.dims.x;
-    let h = u_rlvu.dims.y;
-    let r = i32(u_rlvu.dims.z);
-    let wi = i32(w);
-    let hi = i32(h);
-    let side = 16 + 2 * r;
-    let base_x = i32(wid.x) * 16;
-    let base_y = i32(wid.y) * 16;
-    let tid = i32(lid.y * 16u + lid.x);
-    let total = side * side;
-    for (var i = tid; i < total; i = i + 256) {
-        let ry = i / side;
-        let rx = i - ry * side;
-        let gx = reflect_index(base_x + rx - r, wi);
-        let gy = reflect_index(base_y + ry - r, hi);
-        wg_2d_src[u32(i)] = b_rlvu_tmp[gy * w + gx];
-    }
-    workgroupBarrier();
-
-    let w0 = kernel_weight(u_rlvu, 0u);
-    let cx = i32(lid.x) + r;
-    for (var ry = i32(lid.y); ry < side; ry = ry + 16) {
-        let row_off = ry * side;
-        var acc = wg_2d_src[u32(row_off + cx)] * w0;
-        for (var k = 1; k <= r; k = k + 1) {
-            let wt = kernel_weight(u_rlvu, u32(k));
-            acc += (wg_2d_src[u32(row_off + cx - k)] + wg_2d_src[u32(row_off + cx + k)]) * wt;
-        }
-        wg_2d_tmp[u32(ry * 16 + i32(lid.x))] = acc;
-    }
-    workgroupBarrier();
-
-    let gx = base_x + i32(lid.x);
-    let gy = base_y + i32(lid.y);
-    if (gx >= wi || gy >= hi) {
-        return;
-    }
-    let cy = i32(lid.y) + r;
-    var err_val = wg_2d_tmp[u32(cy * 16 + i32(lid.x))] * w0;
-    for (var k = 1; k <= r; k = k + 1) {
-        let wt = kernel_weight(u_rlvu, u32(k));
-        err_val += (wg_2d_tmp[u32((cy - k) * 16 + i32(lid.x))] + wg_2d_tmp[u32((cy + k) * 16 + i32(lid.x))]) * wt;
-    }
-    let idx = u32(gy) * w + u32(gx);
-    let err = clamp(err_val, 0.86, 1.16);
-    let factor = 1.0 + b_rlvu_mask[idx] * (err - 1.0);
-    b_rlvu_est[idx] = max(b_rlvu_est[idx] * factor, 1e-5);
-}
-
-@compute @workgroup_size(128, 1)
+@compute @workgroup_size(64, 1)
 fn sep_blur_h_pass(
     @builtin(workgroup_id) wid: vec3<u32>,
     @builtin(local_invocation_id) lid: vec3<u32>,
@@ -424,18 +263,18 @@ fn sep_blur_h_pass(
     let wi = i32(w);
     let y = wid.y;
     let row = y * w;
-    let base_x = i32(wid.x) * 128;
+    let base_x = i32(wid.x) * 64;
     let lx = i32(lid.x);
     let valid_row = y < h;
 
-    // Load 128 + 2*r floats coalesced into workgroup SRAM (max r=15 -> 158 <= 160).
-    let tile_w = 128 + 2 * r;
+    // Load 64 + 2*r floats coalesced into workgroup SRAM (max r=15 -> 94 <= 96).
+    let tile_w = 64 + 2 * r;
     if (valid_row) {
         let sx = reflect_index(base_x + lx - r, wi);
         wg_h_tile[lid.x] = b_blur_in[row + sx];
-        if (lx + 128 < tile_w) {
-            let sx2 = reflect_index(base_x + lx + 128 - r, wi);
-            wg_h_tile[lid.x + 128u] = b_blur_in[row + sx2];
+        if (lx + 64 < tile_w) {
+            let sx2 = reflect_index(base_x + lx + 64 - r, wi);
+            wg_h_tile[lid.x + 64u] = b_blur_in[row + sx2];
         }
     }
     workgroupBarrier();
