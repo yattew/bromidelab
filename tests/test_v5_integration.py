@@ -692,7 +692,10 @@ class TestCropCompareAndSteakLunchE2E(unittest.TestCase):
                     lambda d: d.get("photo_id") == pid and d.get("kind") == "preview" and d.get("photo_rev", 0) >= rev,
                     timeout=20.0,
                 )
-                self.assertIsNotNone(ev_ed)
+                self.assertIsNotNone(
+                    ev_ed,
+                    f"Timed out waiting for preview render_done (rev>={rev}); events={sse.events!r}",
+                )
                 ed_url = (ev_ed[2].get("urls") or {}).get("edited") or f"/api/media/{ev_ed[2]['cache_key']}"
                 st_ed, ed_bytes, _ = _http_bytes(base_url, ed_url)
                 self.assertEqual(st_ed, 200)
