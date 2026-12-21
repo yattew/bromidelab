@@ -40,11 +40,13 @@ class GpuSlotAllocator:
         self,
         *,
         preferred_device: ComputeDeviceMode = "auto",
+        render_backend: Literal["auto", "cpu", "wgpu"] = "auto",
         live_max_threads: int = 0,
         export_max_threads: int | None = None,
         gpu_slots: int = 1,
     ) -> None:
         self._preferred_device: ComputeDeviceMode = preferred_device
+        self._render_backend: Literal["auto", "cpu", "wgpu"] = render_backend
         self._live_max_threads = max(0, int(live_max_threads))
         default_export_threads = max(2, (os.cpu_count() or 4) // 2)
         self._export_max_threads = (
@@ -61,22 +63,34 @@ class GpuSlotAllocator:
     def acquire(self, project_key: ProjectKey, role: WorkerRole) -> ComputeProfile:
         slot_id = (project_key, role)
         if role == "live":
-            if self._preferred_device == "cpu":
-                return ComputeProfile(device="cpu", max_threads=self._live_max_threads)
+            if self._preferred_device == "cpu" or self._render_backend == "cpu":
+                return ComputeProfile(
+                    device="cpu" if self._preferred_device == "cpu" else self._preferred_device,
+                    max_threads=self._live_max_threads,
+                    render_backend="cpu",
+                )
             # LiveWorker always owns the primary GPU slot; if saturated by another project on single-GPU,
             # prefer live cleanly when slot is free.
             if slot_id in self._holders or len(self._holders) < self._total_gpu_slots:
                 self._holders.add(slot_id)
-                return ComputeProfile(device=self._preferred_device, max_threads=self._live_max_threads)
-            return ComputeProfile(device="cpu", max_threads=self._live_max_threads or self._export_max_threads)
+                return ComputeProfile(
+                    device=self._preferred_device,
+                    max_threads=self._live_max_threads,
+                    render_backend=self._render_backend,
+                )
+            return ComputeProfile(
+                device="cpu",
+                max_threads=self._live_max_threads or self._export_max_threads,
+                render_backend="cpu",
+            )
 
         # ExportWorker: on single-GPU/macOS hosts or whenever LiveWorker exists, force CPU half-core budget.
         is_single_gpu_host = sys.platform == "darwin" or self._total_gpu_slots <= 1
         live_active = any(r == "live" for _, r in self._holders)
         if is_single_gpu_host or live_active or not self._can_use_gpu():
-            return ComputeProfile(device="cpu", max_threads=self._export_max_threads)
+            return ComputeProfile(device="cpu", max_threads=self._export_max_threads, render_backend="cpu")
         self._holders.add(slot_id)
-        return ComputeProfile(device=self._preferred_device, max_threads=self._export_max_threads)
+        return ComputeProfile(device=self._preferred_device, max_threads=self._export_max_threads, render_backend="cpu")
 
     def release(self, project_key: ProjectKey, role: WorkerRole) -> None:
         self._holders.discard((project_key, role))
@@ -179,6 +193,7 @@ class WorkerSupervisor:
         in_flight_peek: InFlightPeek | None = None,
         on_worker_failed: WorkerFailedCallback | None = None,
         preferred_device: ComputeDeviceMode = "auto",
+        render_backend: Literal["auto", "cpu", "wgpu"] = "auto",
         live_max_threads: int = 0,
         export_max_threads: int | None = None,
         startup_timeout_s: float = 20.0,
@@ -196,6 +211,7 @@ class WorkerSupervisor:
         self._on_worker_failed = on_worker_failed
         self.gpu_allocator = GpuSlotAllocator(
             preferred_device=preferred_device,
+            render_backend=render_backend,
             live_max_threads=live_max_threads,
             export_max_threads=export_max_threads,
         )
@@ -305,6 +321,8 @@ class WorkerSupervisor:
             "--max-threads",
             str(compute.max_threads),
         ]
+        if role == "live":
+            cmd.extend(["--render-backend", compute.render_backend])
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -702,6 +720,7 @@ class WorkerSupervisor:
                 "ready": bool(h is not None and h.ready.is_set()),
                 "worker_epoch": h.worker_epoch if h is not None else self.current_epoch(key, role),
                 "device": h.compute.device if h is not None else None,
+                "render_backend": h.compute.render_backend if h is not None else None,
                 "max_threads": h.compute.max_threads if h is not None else None,
             }
         return out

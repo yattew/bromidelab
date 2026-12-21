@@ -191,6 +191,13 @@ class LiveWorkerApp:
         self._render_tile = render_tile
         self._codec = PillowCodec()
         self._denoiser = make_denoiser("oidn_subgrid")
+        self._render_backend: Any = None
+        if profile.render_backend == "wgpu" or (
+            profile.render_backend == "auto" and profile.device != "cpu"
+        ):
+            from bromidelab.adapters.wgpu_backend import WgpuRenderBackend
+
+            self._render_backend = WgpuRenderBackend()
 
         self._profile_lock = threading.Lock()
         self._profile = profile
@@ -224,6 +231,18 @@ class LiveWorkerApp:
                 self._denoiser.release_device()
             except Exception:
                 pass
+        if profile.render_backend == "cpu" or (
+            profile.render_backend == "auto" and profile.device == "cpu"
+        ):
+            if self._render_backend is not None:
+                try:
+                    self._render_backend.release_device()
+                except Exception:
+                    pass
+        elif self._render_backend is None:
+            from bromidelab.adapters.wgpu_backend import WgpuRenderBackend
+
+            self._render_backend = WgpuRenderBackend()
 
     def _enqueue_threadsafe(self, env: IpcEnvelope) -> None:
         loop = self._loop
@@ -430,6 +449,8 @@ class LiveWorkerApp:
             if job.force_reanalyze:
                 self._frame_cache.invalidate_photo(job.photo_id)
                 self._tile_cache.invalidate_photo(job.photo_id)
+                if self._render_backend is not None:
+                    self._render_backend.invalidate_photo(job.photo_id)
 
             # CRITICAL: Acquire FrameCache strictly OUTSIDE PriorityComputeGate to prevent deadlock.
             with self._frame_cache.acquire(frame_key, _load_frame, cancel=cancel) as lease:
@@ -532,6 +553,11 @@ class LiveWorkerApp:
                             codec=self._codec,
                             tile_cache=self._tile_cache,
                             cancel=cancel,
+                            render_backend=(
+                                self._render_backend
+                                if profile.render_backend != "cpu"
+                                else None
+                            ),
                         )
                     else:
                         out = self._render_job(
@@ -763,6 +789,11 @@ class LiveWorkerApp:
             self._denoiser.release_device()
         except Exception:
             pass
+        if self._render_backend is not None:
+            try:
+                self._render_backend.release_device()
+            except Exception:
+                pass
         await conn.close()
         return 0
 
@@ -781,13 +812,20 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--session-epoch", type=int, default=0)
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--device", choices=("auto", "metal", "cpu"), default="auto")
+    parser.add_argument(
+        "--render-backend", choices=("auto", "cpu", "wgpu"), default="auto"
+    )
     parser.add_argument("--max-threads", type=int, default=0)
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    profile = ComputeProfile(device=args.device, max_threads=max(0, int(args.max_threads)))
+    profile = ComputeProfile(
+        device=args.device,
+        max_threads=max(0, int(args.max_threads)),
+        render_backend=args.render_backend,
+    )
     worker = LiveWorkerApp(
         socket_path=args.socket,
         worker_epoch=args.worker_epoch,

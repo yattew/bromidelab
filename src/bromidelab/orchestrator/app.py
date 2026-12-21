@@ -185,6 +185,7 @@ def create_app(
     export_dir: Path = Path("out/ui"),
     cache_dir: Path | None = Path(".cache/ui"),
     device: ComputeDeviceMode = "auto",
+    render_backend: str = "auto",
     max_threads: int = 0,
 ) -> FastAPI:
     resolved_cache_dir = cache_dir if cache_dir is not None else Path(".cache/ui")
@@ -193,6 +194,7 @@ def create_app(
         export_dir=export_dir,
         cache_dir=resolved_cache_dir,
         device=device,
+        render_backend=render_backend,
         max_threads=max_threads,
     )
 

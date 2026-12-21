@@ -344,17 +344,21 @@ def apply_linear_tone_recovery_and_dehaze(
     veil_patch: np.ndarray | None = None,
     t_patch: np.ndarray | None = None,
     veil_scale: float = 1.0,
+    apply_recovery: bool = True,
+    apply_dehaze: bool = True,
 ) -> np.ndarray:
     """Scene-referred Highlights/Shadows/Whites recovery & atmospheric Dehaze.
 
     When full-frame veil_patch/t_patch are provided (already oriented & sampled to img.shape[:2]),
     dehaze uses them directly so ROI tiles match full-frame renders seamlessly.
     """
-    mod_w = modern_weight(edits)
-    eff_hi = edits.highlights
-    eff_sh = edits.shadows + 32.0 * mod_w
-    eff_wh = edits.whites - 14.0 * mod_w
-    has_recovery = abs(eff_hi) > 1e-3 or abs(eff_sh) > 1e-3 or abs(eff_wh) > 1e-3
+    mod_w = modern_weight(edits) if apply_recovery else 0.0
+    eff_hi = edits.highlights if apply_recovery else 0.0
+    eff_sh = (edits.shadows + 32.0 * mod_w) if apply_recovery else 0.0
+    eff_wh = (edits.whites - 14.0 * mod_w) if apply_recovery else 0.0
+    has_recovery = apply_recovery and (
+        abs(eff_hi) > 1e-3 or abs(eff_sh) > 1e-3 or abs(eff_wh) > 1e-3
+    )
 
     out = img
     if has_recovery:
@@ -376,7 +380,7 @@ def apply_linear_tone_recovery_and_dehaze(
             scale_log += np.float32(eff_wh / 100.0 * 0.95) * w_wh
         out = out * (np.float32(2.0) ** scale_log[..., None])
 
-    if abs(edits.dehaze) > 1e-3:
+    if apply_dehaze and abs(edits.dehaze) > 1e-3:
         d = edits.dehaze / 100.0
         if d > 0:
             h, w, _ = out.shape

@@ -41,6 +41,31 @@ def normalize_exif_orientation(exif_bytes: bytes | None) -> bytes | None:
 class PillowCodec:
     """Encodes uint8 RGB arrays to jpeg, png, tiff, or webp with normalized EXIF orientation."""
 
+    def encode_bgra_jpeg(
+        self, bgra_u8: np.ndarray, *, quality: int
+    ) -> tuple[bytes, str, int, int] | None:
+        """Zero-copy fast JPEG encode directly from little-endian BGRA8 GPU staging view."""
+        try:
+            import cv2
+
+            q = max(1, min(100, int(quality)))
+            ok, encoded = cv2.imencode(
+                ".jpg",
+                bgra_u8,
+                [
+                    cv2.IMWRITE_JPEG_QUALITY,
+                    q,
+                    cv2.IMWRITE_JPEG_SAMPLING_FACTOR,
+                    cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444,
+                ],
+            )
+            if ok:
+                h, w = int(bgra_u8.shape[0]), int(bgra_u8.shape[1])
+                return encoded.tobytes(), "image/jpeg", w, h
+        except Exception:
+            pass
+        return None
+
     def encode(
         self,
         rgb_u8: np.ndarray,

@@ -50,6 +50,19 @@ def stocks() -> None:
         typer.echo(f"{s.stock_id:22s} | {s.category:13s} | {s.display_name} — {s.tagline}")
 
 
+def _resolve_render_backend(gpu: bool, cpu: bool) -> Literal["auto", "cpu", "wgpu"]:
+    if gpu and cpu:
+        raise typer.BadParameter("Cannot specify both --gpu and --cpu.")
+    if gpu:
+        return "wgpu"
+    if cpu:
+        return "cpu"
+    env_val = os.environ.get("BROMIDELAB_RENDER_BACKEND", "").strip().lower()
+    if env_val in ("cpu", "wgpu", "auto"):
+        return env_val  # type: ignore[return-value]
+    return "auto"
+
+
 @app.command()
 def render(
     source: Path = typer.Argument(..., help="Input RAW or image file, or folder of images."),
@@ -64,6 +77,8 @@ def render(
     luma_nr: float | None = typer.Option(None, "--luma-nr", help="Luminance noise reduction (0-100)."),
     auto_nr: bool = typer.Option(False, "--auto-nr/--no-auto-nr", help="Auto-enable noise-calibrated OIDN + wavelet NR."),
     device: ComputeDeviceMode = typer.Option("auto", "--device", help="Compute device mode: auto, metal, cpu."),
+    gpu: bool = typer.Option(False, "--gpu", help="Force WebGPU (wgpu) render backend when supported."),
+    cpu: bool = typer.Option(False, "--cpu", help="Force CPU render backend."),
     max_threads: int = typer.Option(0, "--max-threads", help="Thread cap (0 = default)."),
 ) -> None:
     """Render a file or folder through the BromideLab v5 aligned 9-stage pipeline."""
@@ -83,8 +98,13 @@ def render(
     from bromidelab.caches.export_store import ExportOutputStore
     from bromidelab.pipeline.runner import analyze_full_frame, decode_source, render_job
 
+    render_backend = _resolve_render_backend(gpu, cpu)
     export_store = ExportOutputStore(out)
-    compute = ComputeProfile(device=device, max_threads=max(0, int(max_threads)))
+    compute = ComputeProfile(
+        device="cpu" if cpu else device,
+        max_threads=max(0, int(max_threads)),
+        render_backend=render_backend,
+    )
     use_auto_nr = auto_nr or (modern and chroma_nr is None and luma_nr is None)
     base_dir = source.parent if source.is_file() else source
     project_id = make_project_id(base_dir)
@@ -171,16 +191,20 @@ def ui(
     export_dir: Path = typer.Option(Path("out/ui"), "--export-dir", help="Default export folder."),
     no_warm: bool = typer.Option(False, "--no-warm", help="Skip queuing thumbnail/prep warm jobs when --source is set."),
     device: ComputeDeviceMode = typer.Option("auto", "--device", help="Preferred LiveWorker device: auto, metal, cpu."),
+    gpu: bool = typer.Option(False, "--gpu", help="Force WebGPU (wgpu) tile render backend for LiveWorker."),
+    cpu: bool = typer.Option(False, "--cpu", help="Force CPU tile render backend for LiveWorker."),
     max_threads: int = typer.Option(0, "--max-threads", help="LiveWorker thread cap (0 = default)."),
 ) -> None:
     """Start the BromideLab v5 pixel-blind Orchestrator server."""
+    render_backend = _resolve_render_backend(gpu, cpu)
     env_cache = os.environ.get("BROMIDELAB_CACHE_DIR", "").strip()
     cache_dir_path = Path(env_cache) if env_cache else Path(".cache/ui")
     app_asgi = create_app(
         raw_dir=source,
         export_dir=export_dir,
         cache_dir=cache_dir_path,
-        device=device,
+        device="cpu" if cpu else device,
+        render_backend=render_backend,
         max_threads=max_threads,
     )
     if source is not None and not no_warm:
@@ -232,8 +256,11 @@ def desktop_app(
     cdp_port: int = typer.Option(9222, "--cdp-port", help="Chromium remote debugging (CDP) port (0 disables)."),
     ui_url: str | None = typer.Option(None, "--ui-url", help="Override frontend URL loaded inside Electron."),
     dev: bool = typer.Option(False, "--dev", help="Open Chromium DevTools automatically on startup."),
+    gpu: bool = typer.Option(False, "--gpu", help="Force WebGPU (wgpu) tile render backend for LiveWorker."),
+    cpu: bool = typer.Option(False, "--cpu", help="Force CPU tile render backend for LiveWorker."),
 ) -> None:
     """Launch the BromideLab Electron desktop darkroom."""
+    render_backend = _resolve_render_backend(gpu, cpu)
     electron_dir = Path(__file__).resolve().parents[2] / "electron"
     _brand_macos_electron_bundle(electron_dir)
     bin_dir = electron_dir / "node_modules" / ".bin"
@@ -260,6 +287,12 @@ def desktop_app(
         cmd.append("--dev")
     if ui_url:
         cmd.append(f"--ui-url={ui_url}")
+    if render_backend == "wgpu":
+        cmd.append("--gpu")
+        env["BROMIDELAB_RENDER_BACKEND"] = "wgpu"
+    elif render_backend == "cpu":
+        cmd.append("--cpu")
+        env["BROMIDELAB_RENDER_BACKEND"] = "cpu"
 
     child = subprocess.Popen(cmd, cwd=electron_dir, env=env)
     prev_sigterm = signal.getsignal(signal.SIGTERM)

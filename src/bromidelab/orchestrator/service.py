@@ -475,6 +475,7 @@ class OrchestratorService:
         cache_dir: Path | None = Path(".cache/ui"),
         preview_cache_max_bytes: int = 1_500_000_000,
         device: ComputeDeviceMode = "auto",
+        render_backend: str = "auto",
         max_threads: int = 0,
         user_id: str = DEFAULT_USER_ID,
     ) -> None:
@@ -509,6 +510,7 @@ class OrchestratorService:
             in_flight_peek=lambda key, role: bool(self.queues.in_flight_specs(key, role)),
             on_worker_failed=self._on_worker_failed,
             preferred_device=device,
+            render_backend=render_backend,  # type: ignore[arg-type]
             live_max_threads=max_threads,
             uds_tag=self.boot_id[:6],
         )

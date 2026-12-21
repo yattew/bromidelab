@@ -38,6 +38,8 @@ class HardwareProfile:
     full_oidn_max_bytes: int
     oidn_tile_max_bytes: int
     dn_tile_max_bytes: int
+    lin_core_max_bytes: int
+    post_optics_max_bytes: int
     bh_max_entries: int
     clarity_max_entries: int
     level2_max_entries: int
@@ -111,6 +113,8 @@ def compute_hardware_profile(
     full_oidn_max_bytes = int(max(1.2, min(6.0, ram_gb * 0.12)) * 1_000_000_000)
     oidn_tile_max_bytes = int(max(0.8, min(3.0, ram_gb * 0.06)) * 1_000_000_000)
     dn_tile_max_bytes = int(max(0.6, min(2.5, ram_gb * 0.05)) * 1_000_000_000)
+    lin_core_max_bytes = int(max(0.256, min(1.0, ram_gb * 0.016)) * 1_000_000_000)
+    post_optics_max_bytes = int(max(0.256, min(1.0, ram_gb * 0.016)) * 1_000_000_000)
     bh_max_entries = max(16, min(48, int(ram_gb)))
     clarity_max_entries = max(16, min(48, int(ram_gb)))
     level2_max_entries = max(6, min(16, int(ram_gb * 0.4)))
@@ -125,6 +129,8 @@ def compute_hardware_profile(
         full_oidn_max_bytes=full_oidn_max_bytes,
         oidn_tile_max_bytes=oidn_tile_max_bytes,
         dn_tile_max_bytes=dn_tile_max_bytes,
+        lin_core_max_bytes=lin_core_max_bytes,
+        post_optics_max_bytes=post_optics_max_bytes,
         bh_max_entries=bh_max_entries,
         clarity_max_entries=clarity_max_entries,
         level2_max_entries=level2_max_entries,

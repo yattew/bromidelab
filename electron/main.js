@@ -355,6 +355,12 @@ async function ensureBackendRunning({ host, port, sourceDir }) {
   }
 
   const uiArgs = ["run", "bromidelab", "ui", "--host", host, "--port", String(port), "--no-warm"];
+  const envBackend = (process.env.BROMIDELAB_RENDER_BACKEND || "").trim().toLowerCase();
+  if (process.argv.includes("--cpu") || envBackend === "cpu") {
+    uiArgs.push("--cpu");
+  } else if (process.argv.includes("--gpu") || envBackend === "wgpu") {
+    uiArgs.push("--gpu");
+  }
   if (sourceDir) {
     uiArgs.push("--source", sourceDir);
     sendSplash("Opening project (warming 1280 px cache in background)…", 0.52);

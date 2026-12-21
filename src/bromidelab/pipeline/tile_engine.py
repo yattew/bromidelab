@@ -25,13 +25,12 @@ from bromidelab.pipeline.context import (
     FullFrameAnalysis,
     StageOutput,
 )
-from bromidelab.pipeline.fast_lut import fast_film_sim
+from bromidelab.pipeline.dag import CheckpointName, FrameRef, GraphCompiler, TileCtx
+from bromidelab.pipeline.engines import build_tile_dag
 from bromidelab.pipeline.kernels import (
     apply_bloom_and_halation,
-    apply_color_and_grading,
     apply_display_tone_presence,
     apply_hd_tone_curve,
-    apply_linear_capture_sharpen,
     apply_linear_tone_recovery_and_dehaze,
     apply_stock_channel_mix,
     compute_wb_exposure_gains,
@@ -55,9 +54,12 @@ SHARP_HALO = 6
 COARSE_BH_SCALE = 8
 
 _DEFAULT_FULL_OIDN_MAX = 4
+_DEFAULT_LIN_CORE_MAX_BYTES = 256 * 1024 * 1024
+_DEFAULT_POST_OPTICS_MAX_BYTES = 256 * 1024 * 1024
 
 _DEFAULT_DENOISER: DenoiserPort | None = None
 _DEFAULT_CODEC = PillowCodec()
+_TILE_COMPILER = GraphCompiler(build_tile_dag())
 
 
 def _norm_rot90(rotate_90: int | float) -> int:
@@ -102,6 +104,8 @@ class TileIntermediateCache:
         *,
         oidn_max_bytes: int | None = None,
         dn_max_bytes: int | None = None,
+        lin_core_max_bytes: int | None = None,
+        post_optics_max_bytes: int | None = None,
         bh_max_entries: int | None = None,
         clarity_max_entries: int | None = None,
         level2_max_entries: int | None = None,
@@ -113,6 +117,8 @@ class TileIntermediateCache:
             if (
                 oidn_max_bytes is None
                 or dn_max_bytes is None
+                or lin_core_max_bytes is None
+                or post_optics_max_bytes is None
                 or bh_max_entries is None
                 or clarity_max_entries is None
                 or level2_max_entries is None
@@ -151,6 +157,28 @@ class TileIntermediateCache:
 
         self._dn: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
         self._dn_bytes = 0
+
+        self._lin_core_max_bytes = max(
+            0,
+            int(
+                hw.lin_core_max_bytes
+                if lin_core_max_bytes is None
+                else lin_core_max_bytes
+            ),
+        )
+        self._lin_core: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
+        self._lin_core_bytes = 0
+
+        self._post_optics_max_bytes = max(
+            0,
+            int(
+                hw.post_optics_max_bytes
+                if post_optics_max_bytes is None
+                else post_optics_max_bytes
+            ),
+        )
+        self._post_optics: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
+        self._post_optics_bytes = 0
 
         self._bh: OrderedDict[tuple[Any, ...], tuple[np.ndarray, int]] = OrderedDict()
         self._clarity: OrderedDict[tuple[Any, ...], tuple[np.ndarray, int, int]] = OrderedDict()
@@ -218,6 +246,30 @@ class TileIntermediateCache:
 
     def put_dn(self, key: tuple[Any, ...], arr: np.ndarray) -> np.ndarray:
         return self._put_bytes_lru(self._dn, "_dn_bytes", self._dn_max_bytes, key, arr)
+
+    def get_lin_core(
+        self, key: tuple[Any, ...], *, expected_shape: tuple[int, ...] | None = None
+    ) -> np.ndarray | None:
+        return self._get_bytes_lru(self._lin_core, key, expected_shape=expected_shape)
+
+    def put_lin_core(self, key: tuple[Any, ...], arr: np.ndarray) -> np.ndarray:
+        return self._put_bytes_lru(
+            self._lin_core, "_lin_core_bytes", self._lin_core_max_bytes, key, arr
+        )
+
+    def get_post_optics(
+        self, key: tuple[Any, ...], *, expected_shape: tuple[int, ...] | None = None
+    ) -> np.ndarray | None:
+        return self._get_bytes_lru(self._post_optics, key, expected_shape=expected_shape)
+
+    def put_post_optics(self, key: tuple[Any, ...], arr: np.ndarray) -> np.ndarray:
+        return self._put_bytes_lru(
+            self._post_optics,
+            "_post_optics_bytes",
+            self._post_optics_max_bytes,
+            key,
+            arr,
+        )
 
     def _get_or_compute_entry(
         self,
@@ -377,6 +429,10 @@ class TileIntermediateCache:
             self._oidn_bytes = 0
             self._dn.clear()
             self._dn_bytes = 0
+            self._lin_core.clear()
+            self._lin_core_bytes = 0
+            self._post_optics.clear()
+            self._post_optics_bytes = 0
             self._bh.clear()
             self._clarity.clear()
             self._level2.clear()
@@ -392,6 +448,12 @@ class TileIntermediateCache:
             for k in [k for k in self._dn if k[0] == photo_id]:
                 evicted = self._dn.pop(k)
                 self._dn_bytes -= int(evicted.nbytes)
+            for k in [k for k in self._lin_core if k[0] == photo_id]:
+                evicted = self._lin_core.pop(k)
+                self._lin_core_bytes -= int(evicted.nbytes)
+            for k in [k for k in self._post_optics if k[0] == photo_id]:
+                evicted = self._post_optics.pop(k)
+                self._post_optics_bytes -= int(evicted.nbytes)
             for k in [k for k in self._bh if k[0] == photo_id]:
                 del self._bh[k]
             for k in [k for k in self._clarity if k[0] == photo_id]:
@@ -750,6 +812,57 @@ def _sample_clarity_coarse_tile(
     return np.ascontiguousarray(luma_blur_tile, dtype=np.float32), th, tw
 
 
+def _make_lin_core_key(
+    *,
+    photo_id: str,
+    src_fp_token: str,
+    level: int,
+    flip_h: bool,
+    norm_rot90: int,
+    tile_size: int,
+    tx: int,
+    ty: int,
+    wb_gains: np.ndarray,
+    mod_w: float,
+    edits: Any,
+) -> tuple[Any, ...]:
+    """Checkpoint key for trimmed linear core tile after NR/EV/WB/tone/dehaze/sharpen."""
+    return (
+        photo_id,
+        src_fp_token,
+        int(level),
+        bool(flip_h),
+        int(norm_rot90),
+        int(tile_size),
+        int(tx),
+        int(ty),
+        round(float(edits.chroma_nr), 4),
+        round(float(edits.luma_nr), 4),
+        (
+            round(float(wb_gains[0]), 6),
+            round(float(wb_gains[1]), 6),
+            round(float(wb_gains[2]), 6),
+        ),
+        round(float(edits.highlights), 4),
+        round(float(edits.shadows), 4),
+        round(float(edits.whites), 4),
+        round(float(mod_w), 4),
+        round(float(edits.dehaze), 4),
+        round(float(edits.sharpening), 4),
+    )
+
+
+def _make_post_optics_key(lin_core_key: tuple[Any, ...], edits: Any) -> tuple[Any, ...]:
+    """Checkpoint key for linear core tile after global bloom/halation delta."""
+    return lin_core_key + (
+        round(float(edits.bloom), 4),
+        round(float(edits.bloom_radius), 4),
+        round(float(edits.halation), 4),
+        round(float(edits.halation_threshold), 4),
+        round(float(edits.halation_spread), 4),
+    )
+
+
 def render_tile(
     job: JobSpec,
     *,
@@ -760,6 +873,7 @@ def render_tile(
     tile_cache: TileIntermediateCache | None = None,
     cancel: CancelToken | None = None,
     on_progress: Callable[[float, str], None] | None = None,
+    render_backend: Any = None,
 ) -> StageOutput:
     """Render one uncropped world-space mipmap tile (no vignette, crop, or rotate_deg)."""
     if job.tile is None:
@@ -774,7 +888,14 @@ def render_tile(
     mod_w = modern_weight(edits)
     noise_sigma = float(analysis.noise_sigma)
     src_fp_token = job.source_fp.token()
-    stage_ms: dict[str, float] = {}
+    stage_ms: dict[str, float] = {
+        "roi_quality": 0.0,
+        "denoise": 0.0,
+        "tone_color": 0.0,
+        "optics": 0.0,
+        "film_sim": 0.0,
+        "encode": 0.0,
+    }
 
     norm_rot90 = _norm_rot90(edits.rotate_90)
     orig_w = int(analysis.orig_w or decoded.native_width or decoded.width)
@@ -803,253 +924,324 @@ def render_tile(
     sy0 = max(0, y0 - SHARP_HALO)
     sx1 = min(w, x1 + SHARP_HALO)
     sy1 = min(h, y1 + SHARP_HALO)
-    expected_s_shape = (sy1 - sy0, sx1 - sx0, 3)
+    cy0 = y0 - sy0
+    cx0 = x0 - sx0
     actual_roi_box = (
         float(x0) / float(w),
         float(y0) / float(h),
         float(x1) / float(w),
         float(y1) / float(h),
     )
-    stage_ms["roi_quality"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    # ---- Stage 4: denoise (dn_cache -> oidn_cache + wavelets -> full OIDN + wavelets) ----
-    t0 = time.perf_counter()
-    _check_cancel(cancel, "denoise")
-    _emit_progress(on_progress, 0.30, "denoise")
-    has_nr = edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3
-    if not has_nr:
-        dn_s = np.ascontiguousarray(frame[sy0:sy1, sx0:sx1], dtype=np.float32)
-    else:
-        ox0 = max(0, sx0 - OIDN_TILE_HALO)
-        oy0 = max(0, sy0 - OIDN_TILE_HALO)
-        ox1 = min(w, sx1 + OIDN_TILE_HALO)
-        oy1 = min(h, sy1 + OIDN_TILE_HALO)
-        expected_o_shape = (oy1 - oy0, ox1 - ox0, 3)
-
-        oidn_key = (
-            job.photo_id,
-            src_fp_token,
-            int(tile.level),
-            bool(edits.flip_h),
-            norm_rot90,
-            int(tile.tile_size),
-            int(tile.tx),
-            int(tile.ty),
-        )
-        dn_key = oidn_key + (round(float(edits.chroma_nr), 2), round(float(edits.luma_nr), 2))
-
-        dn_cached = (
-            tile_cache.get_dn(dn_key, expected_shape=expected_s_shape)
-            if tile_cache is not None
-            else None
-        )
-        if dn_cached is not None:
-            dn_s = dn_cached
-        else:
-            run_oidn_only = getattr(active_denoiser, "run_oidn_only", None)
-            apply_wavelets = getattr(active_denoiser, "apply_wavelets", None)
-            can_split = callable(run_oidn_only) and callable(apply_wavelets)
-
-            oidn_pad = (
-                tile_cache.get_oidn(oidn_key, expected_shape=expected_o_shape)
-                if (tile_cache is not None and can_split)
-                else None
-            )
-            if oidn_pad is None and tile_cache is not None and can_split:
-                full_oidn = tile_cache.get_full_oidn(
-                    job.photo_id, src_fp_token, int(tile.level)
-                )
-                if full_oidn is not None:
-                    oriented_oidn = _orient_2d_or_3d(full_oidn, edits.flip_h, norm_rot90)
-                    if oriented_oidn.shape == (h, w, 3):
-                        oidn_pad = np.ascontiguousarray(
-                            oriented_oidn[oy0:oy1, ox0:ox1], dtype=np.float32
-                        )
-            pad_patch = np.ascontiguousarray(frame[oy0:oy1, ox0:ox1], dtype=np.float32)
-
-            if can_split and oidn_pad is not None:
-                dn_pad = apply_wavelets(
-                    pad_patch,
-                    oidn_pad,
-                    chroma_nr=edits.chroma_nr,
-                    luma_nr=edits.luma_nr,
-                    noise_sigma=noise_sigma,
-                    is_proxy=is_proxy,
-                    cancel=cancel,
-                )
-            else:
-                if can_split:
-                    oidn_pad = run_oidn_only(
-                        pad_patch,
-                        is_proxy=is_proxy,
-                        compute=job.compute,
-                        cancel=cancel,
-                    )
-
-                if can_split and oidn_pad is not None:
-                    if tile_cache is not None:
-                        oidn_pad = tile_cache.put_oidn(oidn_key, oidn_pad)
-                    dn_pad = apply_wavelets(
-                        pad_patch,
-                        oidn_pad,
-                        chroma_nr=edits.chroma_nr,
-                        luma_nr=edits.luma_nr,
-                        noise_sigma=noise_sigma,
-                        is_proxy=is_proxy,
-                        cancel=cancel,
-                    )
-                else:
-                    dn_pad = active_denoiser.denoise(
-                        pad_patch,
-                        chroma_nr=edits.chroma_nr,
-                        luma_nr=edits.luma_nr,
-                        noise_sigma=noise_sigma,
-                        is_proxy=is_proxy,
-                        compute=job.compute,
-                        cancel=cancel,
-                    )
-
-            dn_s = np.ascontiguousarray(
-                dn_pad[sy0 - oy0 : sy1 - oy0, sx0 - ox0 : sx1 - ox0],
-                dtype=np.float32,
-            )
-            if tile_cache is not None:
-                dn_s = tile_cache.put_dn(dn_key, dn_s)
-    stage_ms["denoise"] = round((time.perf_counter() - t0) * 1000.0, 2)
-
-    # ---- Stage 5: tone_color (WB/exposure + linear tone recovery + dehaze) ----
-    t0 = time.perf_counter()
-    _check_cancel(cancel, "tone_color")
-    _emit_progress(on_progress, 0.48, "tone_color")
     wb_gains = compute_wb_exposure_gains(spec, edits)
-    patch = dn_s * wb_gains
     veil_scale = float(np.min(wb_gains))
+    has_bh = edits.bloom > 1e-3 or edits.halation > 1e-3
+    lin_core_key = _make_lin_core_key(
+        photo_id=job.photo_id,
+        src_fp_token=src_fp_token,
+        level=tile.level,
+        flip_h=edits.flip_h,
+        norm_rot90=norm_rot90,
+        tile_size=tile.tile_size,
+        tx=tile.tx,
+        ty=tile.ty,
+        wb_gains=wb_gains,
+        mod_w=mod_w,
+        edits=edits,
+    )
+    post_optics_key = _make_post_optics_key(lin_core_key, edits)
+
+    needs_dehaze_maps = (
+        abs(edits.dehaze) > 1e-3 or has_bh or abs(effective_clarity(edits)) >= 1e-3
+    )
     veil_oriented = (
         _orient_2d_or_3d(analysis.dehaze_veil, edits.flip_h, edits.rotate_90)
-        if analysis.dehaze_veil is not None
+        if (needs_dehaze_maps and analysis.dehaze_veil is not None)
         else None
     )
     t_oriented = (
         _orient_2d_or_3d(analysis.dehaze_t_coarse, edits.flip_h, edits.rotate_90)
-        if analysis.dehaze_t_coarse is not None
+        if (needs_dehaze_maps and analysis.dehaze_t_coarse is not None)
         else None
     )
-    norm_box = (
-        float(sx0) / float(w),
-        float(sy0) / float(h),
-        float(sx1) / float(w),
-        float(sy1) / float(h),
-    )
-    veil_patch = _sample_coarse_extent(
-        veil_oriented, norm_box=norm_box, target_h=sy1 - sy0, target_w=sx1 - sx0
-    )
-    t_patch = _sample_coarse_extent(
-        t_oriented, norm_box=norm_box, target_h=sy1 - sy0, target_w=sx1 - sx0
-    )
-    patch = apply_linear_tone_recovery_and_dehaze(
-        patch,
-        edits,
-        veil_patch=veil_patch,
-        t_patch=t_patch,
-        veil_scale=veil_scale,
-    )
-    del veil_patch, t_patch
-    stage_ms["tone_color"] = round((time.perf_counter() - t0) * 1000.0, 2)
+    stage_ms["roi_quality"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    # ---- Stage 7: linear capture sharpen + trim SHARP_HALO + coarse global bloom/halation ----
-    t0 = time.perf_counter()
-    _check_cancel(cancel, "optics")
-    _emit_progress(on_progress, 0.62, "optics")
-    patch = apply_linear_capture_sharpen(
-        patch,
-        edits.sharpening,
-        is_proxy=is_proxy,
-        modern_w=mod_w,
-        noise_sigma=noise_sigma,
-        fast_mode=True,
-    )
-    cy0 = y0 - sy0
-    cx0 = x0 - sx0
-    lin_core = np.ascontiguousarray(patch[cy0 : cy0 + th, cx0 : cx0 + tw], dtype=np.float32)
-    del patch
-
-    if edits.bloom > 1e-3 or edits.halation > 1e-3:
-        delta_tile = _sample_bh_delta(
-            frame,
-            photo_id=job.photo_id,
-            src_fp_token=src_fp_token,
-            level=tile.level,
-            edits=edits,
-            spec=spec,
-            wb_gains=wb_gains,
-            veil_oriented=veil_oriented,
-            t_oriented=t_oriented,
-            veil_scale=veil_scale,
-            x0=x0,
-            y0=y0,
-            x1=x1,
-            y1=y1,
-            tile_cache=tile_cache,
+    # ---- Optional fused WebGPU (wgpu) Island C path ----
+    clarity_inactive = abs(effective_clarity(edits)) < 1e-3
+    if (
+        render_backend is not None
+        and job.compute.render_backend != "cpu"
+        and clarity_inactive
+        and getattr(render_backend, "is_available", lambda: False)()
+    ):
+        has_nr = edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3
+        vram_hit = bool(
+            getattr(render_backend, "has_checkpoint", lambda *a, **kw: False)(
+                lin_core_key, post_optics_key, has_bh=has_bh
+            )
         )
-        lin_core = np.maximum(lin_core + delta_tile, np.float32(0.0))
-    stage_ms["optics"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        dn_s: np.ndarray | None = None
+        if not vram_hit:
+            if has_nr:
+                dn_ref = _TILE_COMPILER.engines[0].run(
+                    FrameRef(location="cpu", data=frame, shape=frame.shape, stage="input"),
+                    edits,
+                    TileCtx(
+                        job=job,
+                        spec=spec,
+                        mod_w=mod_w,
+                        noise_sigma=noise_sigma,
+                        is_proxy=is_proxy,
+                        frame=frame,
+                        h=h,
+                        w=w,
+                        x0=x0,
+                        y0=y0,
+                        x1=x1,
+                        y1=y1,
+                        sx0=sx0,
+                        sy0=sy0,
+                        sx1=sx1,
+                        sy1=sy1,
+                        cx0=cx0,
+                        cy0=cy0,
+                        th=th,
+                        tw=tw,
+                        norm_rot90=norm_rot90,
+                        src_fp_token=src_fp_token,
+                        wb_gains=wb_gains,
+                        veil_oriented=veil_oriented,
+                        t_oriented=t_oriented,
+                        veil_scale=veil_scale,
+                        tile_cache=tile_cache,
+                        denoiser=active_denoiser,
+                        codec=active_codec,
+                        cancel=cancel,
+                        on_progress=on_progress,
+                        stage_ms=stage_ms,
+                        render_backend=render_backend,
+                        lin_core_key=lin_core_key,
+                        post_optics_key=post_optics_key,
+                    ),
+                )
+                dn_s = dn_ref.data
+            else:
+                t_dn = time.perf_counter()
+                _check_cancel(cancel, "denoise")
+                _emit_progress(on_progress, 0.30, "denoise")
+                dn_s = np.ascontiguousarray(frame[sy0:sy1, sx0:sx1], dtype=np.float32)
+                stage_ms["denoise"] = (time.perf_counter() - t_dn) * 1000.0
 
-    # ---- Stage 6: film_sim (fast LUT when |effective_clarity| < 1e-3, else exact float32) ----
-    t0 = time.perf_counter()
-    _check_cancel(cancel, "film_sim")
-    _emit_progress(on_progress, 0.78, "film_sim")
-    if abs(effective_clarity(edits)) < 1e-3:
-        tile_u8 = fast_film_sim(lin_core, spec, edits, modern_w=mod_w)
-    else:
-        clarity_coarse = _sample_clarity_coarse_tile(
-            frame,
+        _check_cancel(cancel, "film_sim")
+        _emit_progress(on_progress, 0.78, "film_sim")
+        bh_key = (
+            _make_bh_key(
+                photo_id=job.photo_id,
+                src_fp_token=src_fp_token,
+                level=tile.level,
+                flip_h=edits.flip_h,
+                rotate_90=norm_rot90,
+                edits=edits,
+            )
+            if has_bh
+            else None
+        )
+        t_gpu = time.perf_counter()
+        bgra_kwargs = dict(
             photo_id=job.photo_id,
-            src_fp_token=src_fp_token,
-            level=tile.level,
-            edits=edits,
+            dn_s=dn_s,
+            lin_core_key=lin_core_key,
+            post_optics_key=post_optics_key,
             spec=spec,
+            edits=edits,
             mod_w=mod_w,
+            noise_sigma=noise_sigma,
+            is_proxy=is_proxy,
             wb_gains=wb_gains,
             veil_oriented=veil_oriented,
             t_oriented=t_oriented,
             veil_scale=veil_scale,
+            bh_key=bh_key,
+            bh_delta_fn=lambda: _get_or_compute_bh_delta(
+                frame,
+                photo_id=job.photo_id,
+                src_fp_token=src_fp_token,
+                level=tile.level,
+                edits=edits,
+                spec=spec,
+                wb_gains=wb_gains,
+                veil_oriented=veil_oriented,
+                t_oriented=t_oriented,
+                veil_scale=veil_scale,
+                tile_cache=tile_cache,
+            ),
+            full_w=w,
+            full_h=h,
+            sx0=sx0,
+            sy0=sy0,
+            sx1=sx1,
+            sy1=sy1,
             x0=x0,
             y0=y0,
-            x1=x1,
-            y1=y1,
-            tile_cache=tile_cache,
+            cx0=cx0,
+            cy0=cy0,
+            tw=tw,
+            th=th,
+            src_fp_token=src_fp_token,
+            flip_h=bool(edits.flip_h),
+            norm_rot90=norm_rot90,
         )
-        srgb_lin = apply_stock_channel_mix(
-            rec2020_to_soft_srgb_linear(lin_core), spec, edits.stock_strength
+        encode_bgra_fn = (
+            getattr(active_codec, "encode_bgra_jpeg", None)
+            if job.fmt.lower() in ("jpg", "jpeg")
+            else None
         )
-        srgb_curve = apply_hd_tone_curve(srgb_lin, spec, edits.stock_strength, modern_w=mod_w)
-        srgb_toned = apply_display_tone_presence(
-            srgb_curve,
-            edits,
-            clarity_coarse=clarity_coarse,
-            strip_y0=0,
-        )
-        srgb_graded = apply_color_and_grading(srgb_toned, spec, edits)
-        tile_u8 = np.clip(
-            srgb_graded * np.float32(255.0) + np.float32(0.5),
-            0.0,
-            255.0,
-        ).astype(np.uint8)
-    del lin_core
-    stage_ms["film_sim"] = round((time.perf_counter() - t0) * 1000.0, 2)
+        render_bgra_fn = getattr(render_backend, "render_tile_bgra", None)
+        if callable(encode_bgra_fn) and callable(render_bgra_fn):
+            bgra = render_bgra_fn(consume_fn=None, **bgra_kwargs)
+            if bgra is not None:
+                stage_ms["film_sim"] = (time.perf_counter() - t_gpu) * 1000.0
+                t_enc = time.perf_counter()
+                _check_cancel(cancel, "encode")
+                _emit_progress(on_progress, 0.94, "encode")
+                enc_res = encode_bgra_fn(bgra, quality=job.fmt_quality)
+                if enc_res is not None:
+                    encoded_bytes, mime, enc_w, enc_h = enc_res
+                    stage_ms["encode"] = (time.perf_counter() - t_enc) * 1000.0
+                    stage_ms = {k: round(float(v), 2) for k, v in stage_ms.items()}
+                    _emit_progress(on_progress, 1.0, "done")
+                    return StageOutput(
+                        encoded_bytes=encoded_bytes,
+                        mime=mime,
+                        width=enc_w,
+                        height=enc_h,
+                        actual_roi_box=actual_roi_box,
+                        full_crop_w=native_w,
+                        full_crop_h=native_h,
+                        native_dims=(orig_w, orig_h),
+                        telemetry=analysis.telemetry,
+                        stage_ms=stage_ms,
+                    )
 
-    # ---- Stage 9: encode (no EXIF, no vignette/crop/rotate_deg on tiles) ----
-    t0 = time.perf_counter()
-    _check_cancel(cancel, "encode")
-    _emit_progress(on_progress, 0.94, "encode")
-    encoded_bytes, mime, enc_w, enc_h = active_codec.encode(
-        tile_u8,
-        fmt=job.fmt,
-        quality=job.fmt_quality,
-        exif_bytes=None,
-        max_edge=None,
+        tile_u8 = render_backend.render_tile_u8(**bgra_kwargs)
+        if tile_u8 is not None:
+            stage_ms["film_sim"] = (time.perf_counter() - t_gpu) * 1000.0
+            t_enc = time.perf_counter()
+            _check_cancel(cancel, "encode")
+            _emit_progress(on_progress, 0.94, "encode")
+            encoded_bytes, mime, enc_w, enc_h = active_codec.encode(
+                tile_u8,
+                fmt=job.fmt,
+                quality=job.fmt_quality,
+                exif_bytes=None,
+                max_edge=None,
+            )
+            stage_ms["encode"] = (time.perf_counter() - t_enc) * 1000.0
+            stage_ms = {k: round(float(v), 2) for k, v in stage_ms.items()}
+            _emit_progress(on_progress, 1.0, "done")
+            return StageOutput(
+                encoded_bytes=encoded_bytes,
+                mime=mime,
+                width=enc_w,
+                height=enc_h,
+                actual_roi_box=actual_roi_box,
+                full_crop_w=native_w,
+                full_crop_h=native_h,
+                native_dims=(orig_w, orig_h),
+                telemetry=analysis.telemetry,
+                stage_ms=stage_ms,
+            )
+
+    # ---- Selective ROI checkpoint resume (deepest-first: post_optics -> lin_core -> start) ----
+    expected_core_shape = (th, tw, 3)
+    resume_from: CheckpointName = "none"
+    initial_frame: FrameRef | None = None
+
+    if tile_cache is not None:
+        if has_bh:
+            cached_po = tile_cache.get_post_optics(
+                post_optics_key, expected_shape=expected_core_shape
+            )
+            if cached_po is not None:
+                resume_from = "post_optics"
+                initial_frame = FrameRef(
+                    location="cpu",
+                    data=cached_po,
+                    shape=cached_po.shape,
+                    stage="optics_apply",
+                )
+        if initial_frame is None:
+            cached_lc = tile_cache.get_lin_core(
+                lin_core_key, expected_shape=expected_core_shape
+            )
+            if cached_lc is not None:
+                resume_from = "lin_core"
+                initial_frame = FrameRef(
+                    location="cpu",
+                    data=cached_lc,
+                    shape=cached_lc.shape,
+                    stage="sharpen",
+                )
+
+    if initial_frame is None:
+        has_nr = edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3
+        if has_nr:
+            initial_frame = FrameRef(
+                location="cpu", data=frame, shape=frame.shape, stage="input"
+            )
+        else:
+            t_dn = time.perf_counter()
+            _check_cancel(cancel, "denoise")
+            _emit_progress(on_progress, 0.30, "denoise")
+            dn_s = np.ascontiguousarray(frame[sy0:sy1, sx0:sx1], dtype=np.float32)
+            stage_ms["denoise"] = (time.perf_counter() - t_dn) * 1000.0
+            initial_frame = FrameRef(
+                location="cpu", data=dn_s, shape=dn_s.shape, stage="wavelet_nr"
+            )
+
+    ctx = TileCtx(
+        job=job,
+        spec=spec,
+        mod_w=mod_w,
+        noise_sigma=noise_sigma,
+        is_proxy=is_proxy,
+        frame=frame,
+        h=h,
+        w=w,
+        x0=x0,
+        y0=y0,
+        x1=x1,
+        y1=y1,
+        sx0=sx0,
+        sy0=sy0,
+        sx1=sx1,
+        sy1=sy1,
+        cx0=cx0,
+        cy0=cy0,
+        th=th,
+        tw=tw,
+        norm_rot90=norm_rot90,
+        src_fp_token=src_fp_token,
+        wb_gains=wb_gains,
+        veil_oriented=veil_oriented,
+        t_oriented=t_oriented,
+        veil_scale=veil_scale,
+        tile_cache=tile_cache,
+        denoiser=active_denoiser,
+        codec=active_codec,
+        cancel=cancel,
+        on_progress=on_progress,
+        stage_ms=stage_ms,
+        render_backend=render_backend,
+        lin_core_key=lin_core_key,
+        post_optics_key=post_optics_key,
     )
-    stage_ms["encode"] = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    out_ref = _TILE_COMPILER.execute(
+        initial_frame, edits, ctx, resume_from=resume_from
+    )
+    encoded_bytes, mime, enc_w, enc_h = out_ref.data
+    stage_ms = {k: round(float(v), 2) for k, v in ctx.stage_ms.items()}
     _emit_progress(on_progress, 1.0, "done")
 
     return StageOutput(

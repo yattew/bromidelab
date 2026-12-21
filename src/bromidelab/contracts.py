@@ -340,6 +340,7 @@ class ComputeProfile(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     device: ComputeDeviceMode = "auto"
+    render_backend: Literal["auto", "cpu", "wgpu"] = "auto"
     max_threads: int = Field(default=0, ge=0, le=64)  # 0 = library default
 
 
