@@ -3,6 +3,7 @@
 const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
 const { spawn } = require("child_process");
 const http = require("http");
+const net = require("net");
 const path = require("path");
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -199,9 +200,31 @@ function probeHealth(url) {
     };
 
     const req = http.get(url, (res) => {
-      const ok = res.statusCode === 200;
-      res.resume();
-      finish(ok);
+      if (res.statusCode !== 200) {
+        res.resume();
+        finish(false);
+        return;
+      }
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => {
+        if (body.length < 4096) body += chunk;
+      });
+      res.on("end", () => {
+        try {
+          const data = JSON.parse(body);
+          finish(
+            Boolean(
+              data &&
+                data.ok === true &&
+                typeof data.version === "string" &&
+                data.version.startsWith("5.")
+            )
+          );
+        } catch {
+          finish(false);
+        }
+      });
     });
 
     req.setTimeout(HEALTH_TIMEOUT_MS, () => {
@@ -209,6 +232,30 @@ function probeHealth(url) {
       finish(false);
     });
     req.on("error", () => finish(false));
+  });
+}
+
+function isPortFree(host, port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.once("error", () => resolve(false));
+    srv.once("listening", () => {
+      srv.close(() => resolve(true));
+    });
+    srv.listen(port, host);
+  });
+}
+
+function findFreePort(host) {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once("error", reject);
+    srv.once("listening", () => {
+      const addr = srv.address();
+      const chosen = typeof addr === "object" && addr ? addr.port : 0;
+      srv.close(() => resolve(chosen));
+    });
+    srv.listen(0, host);
   });
 }
 
@@ -231,10 +278,7 @@ function attachLineReader(stream, onLine) {
 }
 
 async function probeBackendReady(host, port) {
-  const healthUrl = `http://${host}:${port}/api/health`;
-  if (await probeHealth(healthUrl)) return true;
-  // Fallback for older backends lacking /api/health
-  return probeHealth(`http://${host}:${port}/api/config`);
+  return probeHealth(`http://${host}:${port}/api/health`);
 }
 
 function waitForBackendReady(proc, host, port, recentLogs) {
@@ -1008,6 +1052,18 @@ app
     }
 
     buildAppMenu();
+    const hasExplicitUiUrl = Boolean(getCliArg("ui-url") || process.env.BROMIDELAB_UI_URL);
+    if (!hasExplicitUiUrl && !(await probeBackendReady(options.host, options.port))) {
+      const free = await isPortFree(options.host, options.port);
+      if (!free) {
+        const altPort = await findFreePort(options.host);
+        if (altPort > 0) {
+          options.port = altPort;
+          options.uiUrl = `http://${options.host}:${altPort}/`;
+          options.uiOrigin = `http://${options.host}:${altPort}`;
+        }
+      }
+    }
     registerIpcHandlers(options);
     createSplashWindow();
     await ensureBackendRunning(options);

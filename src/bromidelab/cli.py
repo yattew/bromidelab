@@ -249,11 +249,32 @@ def _brand_macos_electron_bundle(electron_dir: Path) -> None:
         pass
 
 
+def _sanitize_electron_env(base_env: dict[str, str]) -> dict[str, str]:
+    """Remove Node.js flags rejected by Electron (e.g. --use-openssl-ca)."""
+    env = base_env.copy()
+    env.pop("ELECTRON_RUN_AS_NODE", None)
+    raw_opts = env.get("NODE_OPTIONS", "")
+    if raw_opts:
+        import shlex
+
+        try:
+            tokens = shlex.split(raw_opts)
+        except ValueError:
+            tokens = raw_opts.split()
+        blocked = {"--use-openssl-ca", "--use-bundled-ca"}
+        filtered = [t for t in tokens if t not in blocked]
+        if filtered:
+            env["NODE_OPTIONS"] = " ".join(shlex.quote(t) for t in filtered)
+        else:
+            env.pop("NODE_OPTIONS", None)
+    return env
+
+
 @app.command(name="app")
 def desktop_app(
     source: Path | None = typer.Option(None, "--source", "-s", help="Optional project folder to open directly."),
     port: int = typer.Option(8765, "--port", help="Local BromideLab backend port."),
-    cdp_port: int = typer.Option(9222, "--cdp-port", help="Chromium remote debugging (CDP) port (0 disables)."),
+    cdp_port: int | None = typer.Option(None, "--cdp-port", help="Chromium remote debugging (CDP) port (default: 9222 with --dev, else 0/disabled)."),
     ui_url: str | None = typer.Option(None, "--ui-url", help="Override frontend URL loaded inside Electron."),
     dev: bool = typer.Option(False, "--dev", help="Open Chromium DevTools automatically on startup."),
     gpu: bool = typer.Option(False, "--gpu", help="Force WebGPU (wgpu) tile render backend for LiveWorker."),
@@ -273,13 +294,13 @@ def desktop_app(
         )
         raise typer.Exit(code=1)
 
-    env = os.environ.copy()
-    env.pop("ELECTRON_RUN_AS_NODE", None)
+    env = _sanitize_electron_env(os.environ)
+    effective_cdp = cdp_port if cdp_port is not None else (9222 if dev else 0)
     cmd = [
         str(electron_bin),
         ".",
         f"--port={port}",
-        f"--cdp-port={cdp_port}",
+        f"--cdp-port={effective_cdp}",
     ]
     if source is not None:
         cmd.append(f"--source={source.expanduser().resolve()}")
