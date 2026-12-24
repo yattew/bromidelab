@@ -36,11 +36,14 @@ echo "==> Building BromideLab ${VERSION} standalone zip (macos-${ARCH})"
 rm -rf "$STAGE_ROOT" "$ZIP_PATH"
 mkdir -p "$PKG_DIR/app/src" "$PKG_DIR/app/electron" "$PKG_DIR/runtime/python" "$PKG_DIR/runtime/site-packages" "$PKG_DIR/runtime/electron"
 
-# 1. License & metadata (verbatim MIT-CC v1.0 required by LICENSE)
+# 1. License, metadata & install/uninstall scripts (verbatim MIT-CC v1.0 required by LICENSE)
 cp "$ROOT/VERSION" "$PKG_DIR/VERSION"
 cp "$ROOT/LICENSE" "$PKG_DIR/LICENSE"
 cp "$ROOT/ROBOTS.md" "$PKG_DIR/ROBOTS.md"
 cp "$ROOT/robots.txt" "$PKG_DIR/robots.txt"
+cp "$ROOT/scripts/install.sh" "$PKG_DIR/install.sh"
+cp "$ROOT/scripts/uninstall.sh" "$PKG_DIR/uninstall.sh"
+chmod +x "$PKG_DIR/install.sh" "$PKG_DIR/uninstall.sh"
 
 # 2. App source & Electron shell code (no node_modules needed at runtime)
 rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/src/bromidelab" "$PKG_DIR/app/src/"
@@ -93,7 +96,14 @@ cat > "$PKG_DIR/bromidelab" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
 
-SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve symlinks so ~/.local/bin/bromidelab -> ~/Applications/.bromidelab-runtime/bromidelab works.
+SOURCE="${BASH_SOURCE[0]}"
+while [[ -L "$SOURCE" ]]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SELF_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
 PY_HOME="$SELF_DIR/runtime/python"
 PY_BIN="$PY_HOME/bin/python3"
 if [[ ! -x "$PY_BIN" ]]; then
@@ -108,7 +118,7 @@ export BROMIDELAB_PYTHON="$PY_BIN"
 export BROMIDELAB_CWD="$SELF_DIR"
 export BROMIDELAB_ELECTRON_BIN="$SELF_DIR/runtime/electron/Electron.app/Contents/MacOS/Electron"
 export BROMIDELAB_ELECTRON_APP_DIR="$SELF_DIR/app/electron"
-export BROMIDELAB_CACHE_DIR="${BROMIDELAB_CACHE_DIR:-$SELF_DIR/.cache/ui}"
+export BROMIDELAB_CACHE_DIR="${BROMIDELAB_CACHE_DIR:-$HOME/Library/Application Support/BromideLab}"
 export BROMIDELAB_VERSION="$(tr -d '[:space:]' < "$SELF_DIR/VERSION")"
 export BROMIDELAB_RENDER_BACKEND="${BROMIDELAB_RENDER_BACKEND:-wgpu}"
 
@@ -186,7 +196,10 @@ License: MIT + Common Creator License (MIT-CC v1.0) — see LICENSE
 
 Tested on macOS Apple Silicon only. No Python, Node.js, uv, or npm required.
 
-Quick Start:
+Quick Start (Install to ~/Applications + Spotlight + CLI):
+  ./install.sh
+
+Portable Run (without installing):
   1. If macOS Gatekeeper blocks the unsigned bundle on first run:
        xattr -dr com.apple.quarantine .
 
@@ -200,6 +213,10 @@ Quick Start:
        ./bromidelab stocks
        ./bromidelab --version
        ./bromidelab render /path/to/raws --stock kodak_gold_200 --out out/
+
+Uninstall:
+  ./uninstall.sh           # keeps edits/cache in ~/Library/Application Support/BromideLab
+  ./uninstall.sh --purge   # removes edits/cache too
 README
 
 # 7. Strip quarantine/DS_Store and create zip (preserving symlinks for Electron frameworks!)

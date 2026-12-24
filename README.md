@@ -16,7 +16,36 @@ Local, grain-free photochemical RAW darkroom built around **29 calibrated film s
   - `--cpu`: 8-engine static CPU DAG with selective tile-scoped ROI checkpoints (`post_dn`, `lin_core`, `post_optics`).
   - Default (`auto`): Uses `wgpu` when available on LiveWorker; **`ExportWorker` always runs the CPU reference pipeline** for consistent exports.
 
-## Quick Start (macOS Setup)
+## Install on macOS (`v0.1-beta`, Apple Silicon)
+
+No Python, Node.js, `uv`, or `npm` required. Installs `BromideLab.app` to `~/Applications` (Spotlight / Launchpad / Finder) and symlinks the `bromidelab` CLI to `~/.local/bin/bromidelab`. No `sudo` required.
+
+### Option 1 — 1-Line Install (Recommended)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yattew/bromidelab/main/scripts/install.sh | bash
+```
+
+### Option 2 — Manual `.zip` Download
+
+1. Download `bromidelab-v0.1-beta-macos-arm64.zip` from [GitHub Releases](https://github.com/yattew/bromidelab/releases/tag/v0.1-beta) and unzip it.
+2. Open Terminal in the unzipped `bromidelab/` folder and run:
+
+```bash
+./install.sh
+```
+
+`install.sh` moves the runtime to `~/Applications/.bromidelab-runtime/`, creates `~/Applications/BromideLab.app` with the custom `BETA` icon, clears macOS quarantine (`xattr -dr com.apple.quarantine`), and symlinks `~/.local/bin/bromidelab`. Edits and caches are stored in `~/Library/Application Support/BromideLab`.
+
+### Uninstall
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yattew/bromidelab/main/scripts/uninstall.sh | bash
+```
+
+Pass `--purge` (or run `./uninstall.sh --purge`) to also delete `~/Library/Application Support/BromideLab`.
+
+## Quick Start (From Source)
 
 Full clean-Mac walkthrough and troubleshooting: [docs/setup-macos.md](docs/setup-macos.md).
 
