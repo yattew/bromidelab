@@ -1,6 +1,6 @@
 # BromideLab v5 Architecture
 
-BromideLab v5 separates UI responsiveness, scheduling, and pixel computation across isolated processes communicating over AF_UNIX IPC.
+BromideLab separates UI responsiveness, scheduling, and pixel computation across isolated processes communicating over local IPC (`AF_UNIX` on macOS). For project state, history, design rationale, and cross-machine workflow, see [context.md](./context.md).
 
 ## High-Level Flow
 
@@ -23,7 +23,7 @@ Electron Shell (electron/main.js)
 
 ## Key Invariants
 
-- **Pixel-blind Orchestrator & Caches**: `orchestrator/`, `caches/`, `contracts.py`, and `hardware.py` never import pixel libraries (`numpy`, `cv2`, `PIL`, `rawpy`, `pyoidn`, `scipy`, `colour`, `wgpu`) or `pipeline`/`adapters`.
+- **Pixel-blind Orchestrator & Caches**: `orchestrator/`, `caches/`, `contracts.py`, `hardware.py`, and `version.py` never import pixel libraries (`numpy`, `cv2`, `PIL`, `rawpy`, `pyoidn`, `scipy`, `colour`, `wgpu`) or `pipeline`/`adapters`.
 - **No legacy imports**: `src/bromidelab/` has zero imports from `src/film_sim/`.
 - **Deterministic Exports**: `ExportWorker` always runs on the CPU reference pipeline regardless of `--gpu` / `--cpu`.
 - **Graceful Fallback**: Any `wgpu` initialization, shader validation, or runtime error trips a circuit breaker and falls back to the CPU DAG automatically.
@@ -48,7 +48,7 @@ Checkpoints resume deepest-first (`post_optics` → `lin_core` → `post_dn` →
 
 - Pure **storage-buffer WGSL compute shaders** ([tile_film_island.wgsl](../src/bromidelab/adapters/shaders/tile_film_island.wgsl)) with explicit bilinear/trilinear interpolation — no optional WebGPU features (like `float32-filterable`) required.
 - Uses **2-slot double-buffering (`_TileSlot`)**: short lock around cache lookup, uniform writes, encoder build, and `queue.submit()`; `map_sync()` runs outside the lock; `BGRA8` output feeds OpenCV `cv2.imencode` directly on parallel worker threads outside all GPU locks.
-- Runs a background `64×64` `warmup()` pass on `LiveWorker` startup so pipelines JIT-compile before the first zoom.
+- Initializes **lazily** on the first GPU render request in `LiveWorker` (eager startup warmup was removed in `e4343bb` to avoid cold-preview races).
 - Bounded VRAM LRUs mirror `lin_core`, `post_optics`, `bh_delta`, `dehaze` maps, and baked float32 1D/3D LUT pairs.
 - `has_checkpoint(...)` skips running `WaveletNREngine` on CPU whenever the tile's `lin_core` or `post_optics` checkpoint is already resident in VRAM.
 - Clarity (`abs(effective_clarity(edits)) >= 1e-3`) currently falls back to the CPU DAG path.
@@ -64,6 +64,7 @@ Automatically probes CPU cores and RAM to size tile workers, OpenCV thread caps,
 | `src/bromidelab/cli.py` | Typer CLI (`app`, `ui`, `render`, `stocks`) with `--gpu` / `--cpu` flags |
 | `src/bromidelab/contracts.py` | Shared Pydantic schemas, `ComputeProfile`, `EditParams`, cache keys |
 | `src/bromidelab/hardware.py` | Core/RAM auto-scaling profile |
+| `src/bromidelab/version.py` | Runtime version reader from repo-root `VERSION` |
 | `src/bromidelab/orchestrator/` | FastAPI app, service, lane queues, supervisor, settings, projects |
 | `src/bromidelab/workers/` | Isolated `live_worker`, `export_worker`, `frame_cache` |
 | `src/bromidelab/pipeline/` | `dag.py`, `engines.py`, `tile_engine.py`, `runner.py`, `kernels.py`, `fast_lut.py` |

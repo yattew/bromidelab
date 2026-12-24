@@ -1,6 +1,6 @@
 # BromideLab Roadmap & Deferred Optimizations
 
-Captured at **`v0.1beta`** (macOS Apple Silicon verified). Items below are intentionally deferred so `v0.1beta` stays clean and testable across Macs first.
+Captured at **`v0.1-beta`** (macOS Apple Silicon verified). Items below are intentionally deferred so `v0.1-beta` stays clean and testable across platforms first.
 
 ## Deferred Performance / GPU Optimizations
 
@@ -23,8 +23,8 @@ Why current `wgpu` speedups are `1.2–4.0×` instead of `10×+`: cached tile sh
 - **Linux support**: Validate `wgpu` (Vulkan), `pyoidn`, `rawpy`, and non-`osascript` folder picker.
 - **Linux one-click generic install**: Generic installer script creating `.desktop` launcher + CLI symlink.
 
-## Known `v0.1beta` Issues
+## Known `v0.1-beta` Issues
 
 - **`fgBusy` spinner can get stuck**: Observed in an earlier 39.7-minute automated soak test after heavy export/reload sequences; unrelated to the CPU DAG / `wgpu` migration.
-- **macOS only**: Tested on Apple Silicon (Apple M4). Needs validation on Intel Macs, Linux (Vulkan), and Windows (DX12/Vulkan), including non-`osascript` folder picker alternatives for Linux/Windows.
-- **No release artifacts / installers yet**: `v0.1beta` runs from source via `uv` and `npm`.
+- **macOS only**: Tested on Apple Silicon (Apple M4). Needs validation on Intel Macs, Linux (Vulkan), and Windows (DX12/Vulkan), including non-`osascript` folder picker alternatives and Windows IPC transport verification. See [context.md](./context.md#7-windows-deployment--release-agent-checklist).
+- **Windows / Linux installers pending**: Standalone `macos-arm64` zip + `install.sh`/`uninstall.sh` are live under `v0.1-beta`; Windows and Linux packages are not built yet.
