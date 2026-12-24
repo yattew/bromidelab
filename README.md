@@ -1,6 +1,6 @@
 # BromideLab (`v0.1beta`)
 
-> **Beta Status (`v0.1beta`, no release published yet)** — **Tested on macOS only** (developed and verified on Apple Silicon / Apple M4). Linux, Windows, and Intel Macs have not been tested yet.
+> **Beta Status (`v0.1-beta`)** — **Tested on macOS (Apple Silicon / M4) and Windows x64.** Linux and Intel Macs have not been tested yet.
 
 Local, grain-free photochemical RAW darkroom built around **29 calibrated film simulations** (`Camera Neutral` + 28 color negative, reversal slide, cinema, creative, and B&W stocks), **Accurate Film** and **Modern Film** modes, a pixel-blind Orchestrator with isolated worker processes, and a dual **CPU DAG / headless `wgpu` (Metal)** live tile renderer.
 
@@ -121,7 +121,6 @@ Upcoming items tracked for future beta builds (full details & GPU optimization n
 - **Launch-time hardware & capability detection**: Resolve OS/runtime capabilities once at startup in `hardware.py` (keeping it pixel-blind) and probe GPU adapter capabilities once on lazy `wgpu` init in `wgpu_backend.py`, eliminating repeated runtime platform/GPU checks.
 - **HEIC / HEIF support**: Import (and optional export) via `pillow-heif`, JPEG thumbnails for Chromium, and Display P3 → sRGB ICC conversion.
 - **macOS close-to-Dock lifecycle**: Clicking the red close button closes the current project window while keeping the app alive in the Dock; clicking the Dock icon opens a fresh **Select Project** launcher window (`Cmd+Q` quits completely).
-- **Windows support** (DX12/Vulkan via `wgpu` + native folder picker).
 - **Windows `.zip` download** (standalone bundle, no Python/Node required).
 - **Windows 1-line install** (PowerShell installer + Start Menu shortcut + CLI on `PATH`).
 - **Linux support** (Vulkan via `wgpu` + native folder picker).
