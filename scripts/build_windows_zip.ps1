@@ -1,4 +1,4 @@
-﻿# Build a self-contained, relocatable Windows x64 standalone zip for BromideLab.
+# Build a self-contained, relocatable Windows x64 standalone zip for BromideLab.
 # Runs locally using the current repo's .venv (CPython base + site-packages)
 # and electron/node_modules/electron/dist.
 #

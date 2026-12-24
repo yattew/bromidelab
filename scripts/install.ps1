@@ -1,4 +1,4 @@
-﻿# BromideLab Windows (x64) installer.
+# BromideLab Windows (x64) installer.
 # Works both:
 #   1) From inside an unzipped release folder:   .\install.ps1  (or double-click "Install BromideLab.cmd")
 #   2) As a 1-line remote installer:             irm https://raw.githubusercontent.com/yattew/bromidelab/main/scripts/install.ps1 | iex
@@ -52,7 +52,21 @@ try {
         }
 
         Write-Host "==> Downloading BromideLab $Version (Windows x64)..." -ForegroundColor Cyan
-        Invoke-WebRequest -Uri $ZipUrl -OutFile $ZipPath -UseBasicParsing
+        $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+        if ($curl) {
+            & $curl.Source -fL --progress-bar $ZipUrl -o $ZipPath
+            if ($LASTEXITCODE -ne 0) {
+                throw "Download failed (curl exit $LASTEXITCODE)."
+            }
+        } else {
+            $prevProgress = $ProgressPreference
+            try {
+                $ProgressPreference = "SilentlyContinue"
+                Invoke-WebRequest -Uri $ZipUrl -OutFile $ZipPath -UseBasicParsing
+            } finally {
+                $ProgressPreference = $prevProgress
+            }
+        }
         Write-Host "==> Extracting..." -ForegroundColor Cyan
         Expand-Archive -LiteralPath $ZipPath -DestinationPath $TmpDir -Force
         $SrcDir = Join-Path $TmpDir "bromidelab"
