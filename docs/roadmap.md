@@ -12,6 +12,7 @@ Why current `wgpu` speedups are `1.2–4.0×` instead of `10×+`: cached tile sh
 4. **Skip CPU JPEG encode for live viewport** — stream raw BGRA/RGB (e.g., binary WebSocket or shared canvas) when rendering interactively to cut `~21 ms` per 24 tiles.
 5. **Pre-cache `decode` + `OIDN` base on disk/memory** — addresses the two largest remaining cold costs: full RAW decode (`~680 ms`) and cold OIDN denoising (`~3.5 s`).
 6. **Tune `defer` destruction for evicted VRAM checkpoints** — guard against destroying an evicted `lin_core`/`post_optics` buffer while another slot's in-flight command buffer still references it under extreme LRU pressure.
+7. **Benchmark tiling vs full-frame single-pass everywhere in export** — measure fidelity (`PSNR`/edge seams/halo accuracy), peak VRAM, and wall-clock speed for tiling vs single-pass across every export stage (`pipeline/export_gpu.py` `512×512` film/optics tiles and `adapters/gpu_demosaic.py` buffer-limit fallback tiling, including 24–61 MP+ RAWs and 16 GB unified-memory hosts).
 
 ## Backlog / TODO
 

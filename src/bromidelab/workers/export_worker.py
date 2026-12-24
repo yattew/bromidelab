@@ -366,18 +366,26 @@ class ExportWorkerApp:
                 raise ValueError(f"Export job {job.job_id} missing artifact_path")
 
             job_profile = self._job_compute_profile(job)
-            self._apply_thread_cap(job_profile)
+            wgpu_backend = self._get_wgpu_backend(export_mode=job.export_mode, profile=job_profile)
+            if wgpu_backend is not None and not wgpu_backend.is_available():
+                wgpu_backend = None
+            if wgpu_backend is not None and job_profile.render_backend == "auto":
+                job_profile = job_profile.model_copy(update={"render_backend": "wgpu"})
+            elif wgpu_backend is None and job_profile.render_backend != "cpu":
+                job_profile = job_profile.model_copy(update={"render_backend": "cpu"})
 
             self._emit_result(
                 MsgType.PROGRESS,
                 self._make_base_result(job, "progress", progress=0.05, message="decode"),
             )
-            decoded = self._decode_source(
-                job.source_path,
-                compute=job_profile,
-                cancel=cancel,
-                half_size=False,
-            )
+            decode_kwargs: dict[str, Any] = {
+                "compute": job_profile,
+                "cancel": cancel,
+                "half_size": False,
+            }
+            if wgpu_backend is not None:
+                decode_kwargs["wgpu_backend"] = wgpu_backend
+            decoded = self._decode_source(job.source_path, **decode_kwargs)
 
             cancel.raise_if_cancelled("analyze")
             self._emit_result(
@@ -424,7 +432,10 @@ class ExportWorkerApp:
 
         try:
             cancel.raise_if_cancelled("pre_render")
+            job_profile = self._job_compute_profile(job)
             wgpu_backend = self._get_wgpu_backend(export_mode=job.export_mode, profile=job_profile)
+            if wgpu_backend is not None and not wgpu_backend.is_available():
+                wgpu_backend = None
             if wgpu_backend is not None and job_profile.render_backend == "auto":
                 job_profile = job_profile.model_copy(update={"render_backend": "wgpu"})
             elif wgpu_backend is None and job_profile.render_backend != "cpu":
@@ -626,7 +637,7 @@ class ExportWorkerApp:
 
         for pool in (self._decode_pool, self._render_pool, self._encode_pool):
             try:
-                pool.shutdown(wait=False, cancel_futures=True)
+                pool.shutdown(wait=True, cancel_futures=True)
             except Exception:
                 pass
 
@@ -664,12 +675,22 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--device", choices=("auto", "metal", "cpu"), default="auto")
     parser.add_argument("--max-threads", type=int, default=0)
+    parser.add_argument(
+        "--render-backend",
+        choices=("auto", "cpu", "wgpu"),
+        default="auto",
+        help="Preferred render backend.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    profile = ComputeProfile(device=args.device, max_threads=max(0, int(args.max_threads)))
+    profile = ComputeProfile(
+        device=args.device,
+        max_threads=max(0, int(args.max_threads)),
+        render_backend=args.render_backend,
+    )
     worker = ExportWorkerApp(
         socket_path=args.socket,
         worker_epoch=args.worker_epoch,

@@ -33,6 +33,7 @@ class DenoiserPort(Protocol):
         is_proxy: bool,
         compute: ComputeProfile,
         cancel: CancelToken | None = None,
+        wgpu_backend: Any | None = None,
     ) -> np.ndarray: ...
 
     def release_device(self) -> None: ...
@@ -215,6 +216,7 @@ class WaveletChromaDenoiser:
         is_proxy: bool,
         compute: ComputeProfile,
         cancel: CancelToken | None = None,
+        wgpu_backend: Any | None = None,
     ) -> np.ndarray:
         chroma_s = max(0.0, min(1.0, float(chroma_nr) / 100.0))
         luma_s = max(0.0, min(1.0, float(luma_nr) / 100.0))
@@ -260,6 +262,7 @@ class NoopDenoiser:
         is_proxy: bool,
         compute: ComputeProfile,
         cancel: CancelToken | None = None,
+        wgpu_backend: Any | None = None,
     ) -> np.ndarray:
         if cancel is not None:
             cancel.raise_if_cancelled("denoise")
@@ -538,12 +541,40 @@ class OidnSubgridDenoiser:
         luma_nr: float,
         noise_sigma: float,
         is_proxy: bool,
+        compute: ComputeProfile | None = None,
+        wgpu_backend: Any | None = None,
         cancel: CancelToken | None = None,
     ) -> np.ndarray:
         chroma_s = max(0.0, min(1.0, float(chroma_nr) / 100.0))
         luma_s = max(0.0, min(1.0, float(luma_nr) / 100.0))
         if chroma_s <= 1e-3 and luma_s <= 1e-3:
             return raw_lin
+        if (
+            chroma_s > 1e-3
+            and compute is not None
+            and compute.device != "cpu"
+            and compute.render_backend != "cpu"
+            and min(raw_lin.shape[0], raw_lin.shape[1]) >= 32
+        ):
+            try:
+                from bromidelab.adapters.gpu_wavelets import try_apply_wavelets_gpu
+
+                gpu_out = try_apply_wavelets_gpu(
+                    raw_lin,
+                    oidn_lin,
+                    chroma_s=chroma_s,
+                    luma_s=luma_s,
+                    is_proxy=is_proxy,
+                    noise_sigma=noise_sigma,
+                    wgpu_backend=wgpu_backend,
+                    cancel=cancel,
+                )
+                if gpu_out is not None:
+                    return gpu_out
+            except CancelledError:
+                raise
+            except Exception:
+                pass
         return _apply_opponent_chroma_wavelets(
             raw_lin,
             oidn_lin,
@@ -564,6 +595,7 @@ class OidnSubgridDenoiser:
         is_proxy: bool,
         compute: ComputeProfile,
         cancel: CancelToken | None = None,
+        wgpu_backend: Any | None = None,
     ) -> np.ndarray:
         chroma_s = max(0.0, min(1.0, float(chroma_nr) / 100.0))
         luma_s = max(0.0, min(1.0, float(luma_nr) / 100.0))
@@ -595,6 +627,8 @@ class OidnSubgridDenoiser:
             luma_nr=luma_nr,
             noise_sigma=noise_sigma,
             is_proxy=is_proxy,
+            compute=compute,
+            wgpu_backend=wgpu_backend,
             cancel=cancel,
         )
 

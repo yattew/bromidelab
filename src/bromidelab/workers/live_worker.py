@@ -440,6 +440,8 @@ class LiveWorkerApp:
                     half_size=half_size,
                     cancel=cancel,
                     fast_demosaic=True,
+                    use_gpu_demosaic=(profile.render_backend == "wgpu" and not half_size),
+                    wgpu_backend=self._render_backend if profile.render_backend == "wgpu" else None,
                 )
                 cancel.raise_if_cancelled("analyze")
                 analysis = self._analyze_full_frame(

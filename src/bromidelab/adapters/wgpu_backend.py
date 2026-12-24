@@ -23,6 +23,7 @@ import numpy as np
 from bromidelab.models import EditParams, FilmStockSpec
 from bromidelab.pipeline.fast_lut import _make_cache_key as _make_lut_cache_key
 from bromidelab.pipeline.fast_lut import get_float_luts
+from bromidelab.pipeline.kernels import effective_clarity
 
 log = logging.getLogger("bromidelab.wgpu")
 
@@ -35,7 +36,7 @@ _TONE_STRUCT = struct.Struct("<12f12I")
 _BLUR_STRUCT = struct.Struct("<4I16f")
 _SHARP_STRUCT = struct.Struct("<4f8I")
 _OPTICS_STRUCT = struct.Struct("<8I")
-_FILM_STRUCT = struct.Struct("<12f4I")
+_FILM_STRUCT = struct.Struct("<12f4I4f8I")
 
 _UNIFORM_SIZES: tuple[tuple[str, int], ...] = (
     ("tone", _TONE_STRUCT.size),
@@ -234,9 +235,11 @@ class WgpuRenderBackend:
         self._post_optics = _GpuBufferLRU(half_vram)
         self._bh_bufs = _GpuBufferLRU(64_000_000)
         self._dehaze_bufs = _GpuBufferLRU(32_000_000)
+        self._clarity_bufs = _GpuBufferLRU(16_000_000)
         self._lut_pairs: OrderedDict[tuple[Any, ...], tuple[Any, Any]] = OrderedDict()
 
         self._dummy_f32: Any = None
+        self._dummy_clarity_buf: Any = None
         self._all_slots: list[_TileSlot] = []
         self._free_slots: queue.Queue[_TileSlot] = queue.Queue()
 
@@ -290,7 +293,23 @@ class WgpuRenderBackend:
             dev_label = str(info.get("device") or "unknown")
             backend_label = str(info.get("backend_type") or "wgpu")
             self._adapter_name = f"{dev_label} ({backend_label})"
-            device = adapter.request_device_sync()
+            alims = getattr(adapter, "limits", {}) or {}
+            req_limits: dict[str, int] = {}
+            for k, target in (
+                ("max-storage-buffer-binding-size", 1024 * 1024 * 1024),
+                ("max-buffer-size", 1024 * 1024 * 1024),
+            ):
+                avail = int(alims.get(k, 0) or 0)
+                if avail > 0:
+                    req_limits[k] = min(avail, target)
+            try:
+                device = (
+                    adapter.request_device_sync(required_limits=req_limits)
+                    if req_limits
+                    else adapter.request_device_sync()
+                )
+            except Exception:
+                device = adapter.request_device_sync()
             code = _SHADER_PATH.read_text(encoding="utf-8")
             shader = device.create_shader_module(code=code, label="bromidelab_tile_island")
 
@@ -330,6 +349,12 @@ class WgpuRenderBackend:
                 label="dummy_f32",
             )
             device.queue.write_buffer(self._dummy_f32, 0, b"\x00" * 16)
+            self._dummy_clarity_buf = device.create_buffer(
+                size=16,
+                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
+                label="dummy_clarity_buf",
+            )
+            device.queue.write_buffer(self._dummy_clarity_buf, 0, b"\x00" * 16)
 
             self._all_slots = [
                 _TileSlot(device, wgpu, i) for i in range(self._slot_count)
@@ -532,6 +557,8 @@ class WgpuRenderBackend:
         src_fp_token: str,
         flip_h: bool,
         norm_rot90: int,
+        clarity_key: tuple[Any, ...] | None = None,
+        clarity_grid_fn: Any = None,
     ) -> Any:
         if tw <= 0 or th <= 0:
             return None
@@ -685,6 +712,17 @@ class WgpuRenderBackend:
                     mr = (1.0, 0.0, 0.0)
                     mg = (0.0, 1.0, 0.0)
                     mb = (0.0, 0.0, 1.0)
+                eff_clar = effective_clarity(edits)
+                clarity_buf = self._dummy_clarity_buf
+                clarity_amt = 0.0
+                clarity_cw = clarity_ch = 1
+                if abs(eff_clar) > 1e-3 and clarity_key is not None and callable(clarity_grid_fn):
+                    c_grid = clarity_grid_fn()
+                    c_arr = c_grid[0] if isinstance(c_grid, tuple) else c_grid
+                    if c_arr is not None and getattr(c_arr, "size", 0) > 0:
+                        clarity_ch, clarity_cw = int(c_arr.shape[0]), int(c_arr.shape[1])
+                        clarity_buf = self._get_or_upload_f32_locked(self._clarity_bufs, clarity_key, c_arr)
+                        clarity_amt = eff_clar / 100.0 * 0.55
                 q.write_buffer(
                     slot.uniforms["film"],
                     0,
@@ -693,6 +731,9 @@ class WgpuRenderBackend:
                         float(mg[0]), float(mg[1]), float(mg[2]), 0.0,
                         float(mb[0]), float(mb[1]), float(mb[2]), 0.0,
                         tw, th, has_mix, 0,
+                        float(clarity_amt), float(mod_w), 1.0 if edits.clarity >= 0.0 else 0.0, 0.0,
+                        int(x0), int(y0), int(full_w), int(full_h),
+                        int(clarity_cw), int(clarity_ch), 0, 0,
                     ),
                 )
 
@@ -796,7 +837,13 @@ class WgpuRenderBackend:
 
                 film_in_buf = post_opt_buf if has_bh else lin_core_buf
                 p.set_pipeline(self._pipelines["film_lut_pack_pass"])
-                p.set_bind_group(0, self._bg("film_lut_pack_pass", [slot.uniforms["film"], film_in_buf, lut1d_buf, lut3d_buf, out_rgba_buf]))
+                p.set_bind_group(
+                    0,
+                    self._bg(
+                        "film_lut_pack_pass",
+                        [slot.uniforms["film"], film_in_buf, lut1d_buf, lut3d_buf, out_rgba_buf, clarity_buf],
+                    ),
+                )
                 p.dispatch_workgroups(cgx, cgy, 1)
                 p.end()
 
@@ -824,7 +871,9 @@ class WgpuRenderBackend:
                 self._trip_breaker_locked("runtime error during tile render", exc)
             return None
         finally:
-            if self._gen == my_gen:
+            with self._lock:
+                same_gen = self._gen == my_gen
+            if same_gen:
                 slot_pool.put(slot)
 
     def invalidate_photo(self, photo_id: str) -> None:
@@ -833,14 +882,28 @@ class WgpuRenderBackend:
             self._post_optics.invalidate_photo(photo_id)
             self._bh_bufs.invalidate_photo(photo_id)
             self._dehaze_bufs.invalidate_photo(photo_id)
+            self._clarity_bufs.invalidate_photo(photo_id)
 
     def _release_locked(self) -> None:
         self._gen += 1
         self._warmed = False
+        try:
+            from bromidelab.adapters.gpu_demosaic import release_gpu_demosaic
+
+            release_gpu_demosaic(self, _locked=True)
+        except Exception:
+            pass
+        try:
+            from bromidelab.adapters.gpu_wavelets import release_gpu_wavelets
+
+            release_gpu_wavelets(self, _locked=True)
+        except Exception:
+            pass
         self._lin_core.clear()
         self._post_optics.clear()
         self._bh_bufs.clear()
         self._dehaze_bufs.clear()
+        self._clarity_bufs.clear()
         while self._lut_pairs:
             _, (b1, b3) = self._lut_pairs.popitem(last=False)
             _safe_destroy(b1)
@@ -855,6 +918,8 @@ class WgpuRenderBackend:
                 break
         _safe_destroy(self._dummy_f32)
         self._dummy_f32 = None
+        _safe_destroy(self._dummy_clarity_buf)
+        self._dummy_clarity_buf = None
         self._pipelines.clear()
         self._bgls.clear()
         self._device = None

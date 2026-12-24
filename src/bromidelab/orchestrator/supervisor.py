@@ -342,7 +342,7 @@ class WorkerSupervisor:
             "--max-threads",
             str(compute.max_threads),
         ]
-        if role == "live":
+        if role in ("live", "export"):
             cmd.extend(["--render-backend", compute.render_backend])
         try:
             proc = await asyncio.create_subprocess_exec(

@@ -55,6 +55,8 @@ class DecoderPort(Protocol):
         *,
         half_size: bool = False,
         fast_demosaic: bool = False,
+        use_gpu_demosaic: bool = False,
+        wgpu_backend: object | None = None,
         cancel: CancelToken | None = None,
     ) -> DecodedSource: ...
 
@@ -182,6 +184,8 @@ class RawPyDecoder:
         *,
         half_size: bool = False,
         fast_demosaic: bool = False,
+        use_gpu_demosaic: bool = False,
+        wgpu_backend: object | None = None,
         cancel: CancelToken | None = None,
     ) -> DecodedSource:
         path = Path(source_path)
@@ -210,8 +214,38 @@ class RawPyDecoder:
             dec_w = int(raw.sizes.iwidth or raw.sizes.width or 0)
             dec_h = int(raw.sizes.iheight or raw.sizes.height or 0)
             dec_flip = int(raw.sizes.flip or 0)
-            if dec_flip in (5, 6, 7, 8):
+            if dec_flip in (4, 5, 6, 7):
                 dec_w, dec_h = dec_h, dec_w
+
+            if use_gpu_demosaic and not half_size:
+                try:
+                    from bromidelab.adapters.gpu_demosaic import try_decode_bayer_gpu
+
+                    gpu_linear = try_decode_bayer_gpu(
+                        raw,
+                        scene_linear_scale=SCENE_LINEAR_SCALE,
+                        wgpu_backend=wgpu_backend,
+                        cancel=cancel,
+                        source_path=path,
+                    )
+                except Exception as exc:
+                    if exc.__class__.__name__ == "CancelledError":
+                        raise
+                    gpu_linear = None
+                if gpu_linear is not None:
+                    out_h, out_w = int(gpu_linear.shape[0]), int(gpu_linear.shape[1])
+                    return DecodedSource(
+                        linear_rec2020=gpu_linear,
+                        width=out_w,
+                        height=out_h,
+                        exif_bytes=exif_bytes,
+                        exif_summary=exif_summary,
+                        is_raw=True,
+                        half_size=False,
+                        native_width=out_w,
+                        native_height=out_h,
+                    )
+
             rgb16: np.ndarray | None = None
             for algo in algos:
                 if cancel is not None:
@@ -315,9 +349,11 @@ class PillowImageDecoder:
         *,
         half_size: bool = False,
         fast_demosaic: bool = False,
+        use_gpu_demosaic: bool = False,
+        wgpu_backend: object | None = None,
         cancel: CancelToken | None = None,
     ) -> DecodedSource:
-        del fast_demosaic
+        del fast_demosaic, use_gpu_demosaic, wgpu_backend
         path = Path(source_path)
         if cancel is not None:
             cancel.raise_if_cancelled("decode")
@@ -370,6 +406,8 @@ def decode_image(
     *,
     half_size: bool = False,
     fast_demosaic: bool = False,
+    use_gpu_demosaic: bool = False,
+    wgpu_backend: object | None = None,
     cancel: CancelToken | None = None,
     metadata: MetadataPort | None = None,
 ) -> DecodedSource:
@@ -379,7 +417,14 @@ def decode_image(
     decoder: DecoderPort = (
         RawPyDecoder(meta) if path.suffix.lower() in RAW_EXTENSIONS else PillowImageDecoder(meta)
     )
-    return decoder.decode(path, half_size=half_size, fast_demosaic=fast_demosaic, cancel=cancel)
+    return decoder.decode(
+        path,
+        half_size=half_size,
+        fast_demosaic=fast_demosaic,
+        use_gpu_demosaic=use_gpu_demosaic,
+        wgpu_backend=wgpu_backend,
+        cancel=cancel,
+    )
 
 
 def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) -> bytes:

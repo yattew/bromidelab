@@ -9,6 +9,7 @@ from typing import Any
 
 import cv2
 import numpy as np
+from scipy.ndimage import gaussian_filter
 
 from bromidelab.adapters.codec import CodecPort, PillowCodec
 from bromidelab.adapters.compute import apply_thread_cap
@@ -28,11 +29,15 @@ from bromidelab.pipeline.context import (
 )
 from bromidelab.pipeline.kernels import (
     apply_bloom_and_halation,
+    apply_display_tone_presence,
+    apply_hd_tone_curve,
     apply_linear_tone_recovery_and_dehaze,
+    apply_stock_channel_mix,
     apply_vignette,
     compute_wb_exposure_gains,
     effective_clarity,
     modern_weight,
+    rec2020_to_soft_srgb_linear,
 )
 
 __all__ = ["EXPORT_TILE_SIZE", "EXPORT_SHARP_HALO", "render_export_gpu"]
@@ -109,6 +114,64 @@ def _compute_coarse_bh_delta_for_patch(
     return np.ascontiguousarray(bh_out - coarse_toned, dtype=np.float32)
 
 
+def _compute_clarity_coarse_for_patch(
+    patch: np.ndarray,
+    *,
+    edits: Any,
+    spec: Any,
+    wb_gains: np.ndarray,
+    veil_oriented: np.ndarray | None,
+    t_oriented: np.ndarray | None,
+    veil_scale: float,
+    ref_width: int,
+    sample_coarse_fn: Callable[..., np.ndarray | None],
+    bh_delta: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """Compute seam-free coarse low-pass luminance grid for midtone Clarity without 24MP copies."""
+    if abs(effective_clarity(edits)) <= 1e-3:
+        return None
+    _, pw = int(patch.shape[0]), int(patch.shape[1])
+    ref_w = int(ref_width) if ref_width else pw
+    mod_w = modern_weight(edits)
+    sigma_clar = max(3.5, 0.016 * ref_w)
+    step = max(1, int(sigma_clar // 2.5))
+    sub = np.ascontiguousarray(patch[::step, ::step], dtype=np.float32)
+    ch, cw = int(sub.shape[0]), int(sub.shape[1])
+    sub_wb = sub * wb_gains
+    full_box = (0.0, 0.0, 1.0, 1.0)
+    veil_c = sample_coarse_fn(veil_oriented, norm_box=full_box, target_h=ch, target_w=cw)
+    t_c = sample_coarse_fn(t_oriented, norm_box=full_box, target_h=ch, target_w=cw)
+    sub_toned = apply_linear_tone_recovery_and_dehaze(
+        sub_wb,
+        edits,
+        veil_patch=veil_c,
+        t_patch=t_c,
+        veil_scale=veil_scale,
+    )
+    if bh_delta is not None:
+        bh_c = cv2.resize(bh_delta, (cw, ch), interpolation=cv2.INTER_LINEAR)
+        sub_toned = np.maximum(sub_toned + bh_c, 0.0)
+    coarse_lin = apply_stock_channel_mix(
+        rec2020_to_soft_srgb_linear(sub_toned), spec, edits.stock_strength
+    )
+    coarse_curve = apply_hd_tone_curve(coarse_lin, spec, edits.stock_strength, modern_w=mod_w)
+    coarse_toned = apply_display_tone_presence(
+        coarse_curve,
+        edits,
+        clarity_coarse=None,
+        skip_clarity=True,
+    )
+    luma_c = (
+        np.float32(0.2126) * coarse_toned[..., 0]
+        + np.float32(0.7152) * coarse_toned[..., 1]
+        + np.float32(0.0722) * coarse_toned[..., 2]
+    )
+    return np.ascontiguousarray(
+        gaussian_filter(luma_c, sigma=sigma_clar / float(step), mode="reflect"),
+        dtype=np.float32,
+    )
+
+
 def render_export_gpu(
     job: JobSpec,
     *,
@@ -124,8 +187,7 @@ def render_export_gpu(
     """Render a full-resolution export job on wgpu using overlapping tiles.
 
     Returns ``None`` cleanly so callers can fall back to the CPU reference path when
-    ``wgpu_backend`` is unavailable, clarity is active (spatial op not in the GPU LUT),
-    or a GPU tile dispatch returns ``None``.
+    ``wgpu_backend`` is unavailable or a GPU tile dispatch returns ``None``.
     """
     from bromidelab.pipeline.runner import (
         _build_inverse_affine_out_to_patch,
@@ -145,8 +207,6 @@ def render_export_gpu(
         return None
 
     edits = job.edits
-    if abs(effective_clarity(edits)) >= 1e-3:
-        return None
 
     apply_thread_cap(job.compute)
     active_denoiser = denoiser or _get_default_denoiser()
@@ -247,6 +307,7 @@ def render_export_gpu(
             or edits.bloom > 1e-3
             or edits.halation > 1e-3
             or abs(edits.dehaze) > 1e-3
+            or abs(effective_clarity(edits)) > 1e-3
         )
         if has_spatial_ops:
             halo_scaled = min(192, max(24, int(round(0.03 * max(1, wo, ho) * quality_scale))))
@@ -339,6 +400,7 @@ def render_export_gpu(
             is_proxy=is_proxy,
             compute=job.compute,
             cancel=cancel,
+            wgpu_backend=wgpu_backend,
         )
     stage_ms["denoise"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
@@ -362,6 +424,21 @@ def render_export_gpu(
             ref_width=ref_width,
             sample_coarse_fn=_sample_coarse_extent,
         )
+    has_clarity = abs(effective_clarity(edits)) > 1e-3
+    clarity_grid: np.ndarray | None = None
+    if has_clarity:
+        clarity_grid = _compute_clarity_coarse_for_patch(
+            patch,
+            edits=edits,
+            spec=spec,
+            wb_gains=wb_gains,
+            veil_oriented=veil_oriented,
+            t_oriented=t_oriented,
+            veil_scale=veil_scale,
+            ref_width=ref_width,
+            sample_coarse_fn=_sample_coarse_extent,
+            bh_delta=bh_delta,
+        )
     stage_ms["optics"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ---- Tiled GPU Island C (tone/dehaze/sharpen/optics/LUT/pack) ----
@@ -379,6 +456,7 @@ def render_export_gpu(
     export_token = f"__export__:{job.photo_id}:{time.monotonic_ns()}"
     src_fp_token = job.source_fp.token()
     bh_key = (export_token, src_fp_token, "bh") if has_bh else None
+    clarity_key = (export_token, src_fp_token, "clar") if has_clarity and clarity_grid is not None else None
 
     try:
         done_tiles = 0
@@ -434,6 +512,8 @@ def render_export_gpu(
                     src_fp_token=src_fp_token,
                     flip_h=bool(edits.flip_h),
                     norm_rot90=norm_rot90,
+                    clarity_key=clarity_key,
+                    clarity_grid_fn=(lambda c=clarity_grid: c) if clarity_grid is not None else None,
                 )
                 if bgra is None:
                     return None
@@ -451,7 +531,7 @@ def render_export_gpu(
                 inv_fn(export_token)
             except Exception:
                 pass
-    del patch, bh_delta
+    del patch, bh_delta, clarity_grid
     stage_ms["film_sim"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ---- Stage 8: final_crop (unified warpAffine/slice + post-crop Vignette) ----

@@ -124,11 +124,18 @@ def decode_source(
     compute: ComputeProfile,
     cancel: CancelToken | None = None,
     half_size: bool = False,
+    wgpu_backend: Any | None = None,
 ) -> DecodedSource:
     """Decode a RAW or raster image into an immutable Orientation=1 linear Rec.2020 frame."""
     apply_thread_cap(compute)
     _check_cancel(cancel, "decode")
-    return decode_image(source_path, half_size=half_size, cancel=cancel)
+    return decode_image(
+        source_path,
+        half_size=half_size,
+        cancel=cancel,
+        use_gpu_demosaic=(compute.render_backend == "wgpu"),
+        wgpu_backend=wgpu_backend,
+    )
 
 
 def analyze_full_frame(
@@ -490,6 +497,7 @@ def render_job(
             is_proxy=is_proxy,
             compute=job.compute,
             cancel=cancel,
+            wgpu_backend=wgpu_backend,
         )
     stage_ms["denoise"] = round((time.perf_counter() - t0) * 1000.0, 2)
 

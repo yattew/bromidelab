@@ -32,6 +32,9 @@ struct FilmParams {
     mix_g: vec4<f32>,         // xyz = row 1 of mix matrix
     mix_b: vec4<f32>,         // xyz = row 2 of mix matrix
     dims: vec4<u32>,          // x = tw, y = th, z = has_mix, w = unused
+    clarity_cfg: vec4<f32>,   // x = amt, y = mod_w, z = edits_clarity_nonneg, w = unused
+    clarity_tile: vec4<u32>,  // x = tile_x0, y = tile_y0, z = full_w, w = full_h
+    clarity_grid: vec4<u32>,  // x = cw, y = ch, z = unused, w = unused
 };
 
 // ---------------------------------------------------------------------------
@@ -103,6 +106,30 @@ fn sample_bilinear_tmap(
     let v10 = b_tmap[y0 * cw + x1];
     let v01 = b_tmap[y1 * cw + x0];
     let v11 = b_tmap[y1 * cw + x1];
+    return mix(mix(v00, v10, fx), mix(v01, v11, fx), fy);
+}
+
+fn sample_bilinear_clarity(
+    cw: u32,
+    ch: u32,
+    full_x: f32,
+    full_y: f32,
+    full_w: u32,
+    full_h: u32,
+) -> f32 {
+    let u = clamp((full_x + 0.5) * (f32(cw) / f32(full_w)) - 0.5, 0.0, f32(cw - 1u));
+    let v = clamp((full_y + 0.5) * (f32(ch) / f32(full_h)) - 0.5, 0.0, f32(ch - 1u));
+    let x0 = u32(floor(u));
+    let y0 = u32(floor(v));
+    let x1 = min(x0 + 1u, cw - 1u);
+    let y1 = min(y0 + 1u, ch - 1u);
+    let fx = u - f32(x0);
+    let fy = v - f32(y0);
+
+    let v00 = b_clarity[y0 * cw + x0];
+    let v10 = b_clarity[y0 * cw + x1];
+    let v01 = b_clarity[y1 * cw + x0];
+    let v11 = b_clarity[y1 * cw + x1];
     return mix(mix(v00, v10, fx), mix(v01, v11, fx), fy);
 }
 
@@ -557,6 +584,7 @@ fn optics_apply_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(2) var<storage, read> b_lut1d: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> b_lut3d: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> b_out_rgba: array<u32>;
+@group(0) @binding(5) var<storage, read> b_clarity: array<f32>;
 
 fn lut1d_sample(x: f32, ch: u32) -> f32 {
     let pos = clamp(x, 0.0, 32.0);
@@ -638,8 +666,8 @@ fn film_lut_pack_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
         srgb = max(srgb, vec3<f32>(0.0));
     }
 
-    // Fused 1D sqrt-shaper + 17^3 3D LUT
-    let toned = clamp(
+    // Fused 1D sqrt-shaper + midtone Clarity + 17^3 3D LUT
+    var toned = clamp(
         vec3<f32>(
             lut1d_sample(srgb.r, 0u),
             lut1d_sample(srgb.g, 1u),
@@ -648,6 +676,27 @@ fn film_lut_pack_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
         vec3<f32>(0.0),
         vec3<f32>(1.0),
     );
+
+    // Optional seam-free midtone Clarity using coarse low-pass luma grid
+    if (abs(u_film.clarity_cfg.x) > 1e-6) {
+        let luma = dot(vec3<f32>(0.2126, 0.7152, 0.0722), toned);
+        let luma_blur = sample_bilinear_clarity(
+            u_film.clarity_grid.x,
+            u_film.clarity_grid.y,
+            f32(u_film.clarity_tile.x + gid.x),
+            f32(u_film.clarity_tile.y + gid.y),
+            u_film.clarity_tile.z,
+            u_film.clarity_tile.w,
+        );
+        var w_mid = 4.0 * luma * (1.0 - luma);
+        if (u_film.clarity_cfg.y > 1e-4 && u_film.clarity_cfg.z > 0.5) {
+            w_mid = w_mid * ((1.0 - u_film.clarity_cfg.y) + u_film.clarity_cfg.y * smoothstep_clamped(0.06, 0.22, luma));
+        }
+        let luma_out = clamp(luma + u_film.clarity_cfg.x * w_mid * (luma - luma_blur), 0.0, 1.0);
+        let ratio = luma_out / max(luma, 1e-4);
+        toned = clamp(toned * ratio, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+
     let graded = lut3d_sample(toned);
 
     // Quantize & pack BGRA8 (direct zero-copy input to OpenCV JPEG encoder)
