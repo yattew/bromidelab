@@ -18,6 +18,7 @@ from uuid import uuid4
 from bromidelab.caches.export_store import ExportOutputStore
 from bromidelab.caches.preview_cache import PreviewCache
 from bromidelab.caches.state_store import ProjectStateStore
+from bromidelab.version import APP_VERSION
 from bromidelab.contracts import (
     HSL_BANDS,
     PREVIEW_QUALITY_EDGES,
@@ -773,7 +774,8 @@ class OrchestratorService:
         return {
             "ok": True,
             "status": "ok",
-            "version": "5.0.0",
+            "product": "BromideLab",
+            "version": APP_VERSION,
             "boot_id": self.boot_id,
             "project_id": proj.project_id if proj else None,
             "workers": self.supervisor.status(key) if key else {},

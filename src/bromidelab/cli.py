@@ -30,17 +30,33 @@ from bromidelab.contracts import (
 )
 from bromidelab.orchestrator.app import create_app
 from bromidelab.orchestrator.projects import list_supported_images
+from bromidelab.version import APP_VERSION
 
 app = typer.Typer(
     name="bromidelab",
-    help="BromideLab v5 · Pixel-blind Orchestrator + isolated workers darkroom RAW editor.",
+    help=f"BromideLab {APP_VERSION} · Photochemical darkroom RAW editor.",
     no_args_is_help=True,
 )
 
 
+def _version_callback(value: bool) -> None:
+    if value:
+        typer.echo(f"BromideLab {APP_VERSION}")
+        raise typer.Exit()
+
+
 @app.callback()
-def main() -> None:
-    """BromideLab v5 · Photochemical darkroom RAW photo editor with calibrated film simulations."""
+def main(
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        help="Show BromideLab version and exit.",
+        callback=_version_callback,
+        is_eager=True,
+    ),
+) -> None:
+    """BromideLab · Photochemical darkroom RAW photo editor with calibrated film simulations."""
 
 
 @app.command()
@@ -81,7 +97,7 @@ def render(
     cpu: bool = typer.Option(False, "--cpu", help="Force CPU render backend."),
     max_threads: int = typer.Option(0, "--max-threads", help="Thread cap (0 = default)."),
 ) -> None:
-    """Render a file or folder through the BromideLab v5 aligned 9-stage pipeline."""
+    """Render a file or folder through the BromideLab aligned 9-stage pipeline."""
     if not source.exists():
         typer.echo(f"Error: {source} not found.", err=True)
         raise typer.Exit(code=1)
@@ -195,7 +211,7 @@ def ui(
     cpu: bool = typer.Option(False, "--cpu", help="Force CPU tile render backend for LiveWorker."),
     max_threads: int = typer.Option(0, "--max-threads", help="LiveWorker thread cap (0 = default)."),
 ) -> None:
-    """Start the BromideLab v5 pixel-blind Orchestrator server."""
+    """Start the BromideLab pixel-blind Orchestrator server."""
     render_backend = _resolve_render_backend(gpu, cpu)
     env_cache = os.environ.get("BROMIDELAB_CACHE_DIR", "").strip()
     cache_dir_path = Path(env_cache) if env_cache else Path(".cache/ui")
@@ -239,11 +255,25 @@ def _brand_macos_electron_bundle(electron_dir: Path) -> None:
             "CFBundleName": "BromideLab",
             "CFBundleDisplayName": "BromideLab",
             "CFBundleIdentifier": "com.bromidelab.desktop",
+            "CFBundleIconFile": "bromidelab",
         }
+        changed = False
         if any(plist.get(k) != v for k, v in desired.items()):
             plist.update(desired)
             with plist_path.open("wb") as f:
                 plistlib.dump(plist, f, sort_keys=False)
+            changed = True
+        icon_src = electron_dir / "assets" / "icon.icns"
+        res_dir = bundle / "Contents" / "Resources"
+        if icon_src.is_file() and res_dir.is_dir():
+            import shutil
+
+            for target_name in ("bromidelab.icns", "electron.icns"):
+                dst = res_dir / target_name
+                if not dst.is_file() or dst.stat().st_size != icon_src.stat().st_size:
+                    shutil.copy2(icon_src, dst)
+                    changed = True
+        if changed:
             os.utime(bundle, None)
     except OSError:
         pass

@@ -20,6 +20,7 @@ const desired = {
   CFBundleName: "BromideLab",
   CFBundleDisplayName: "BromideLab",
   CFBundleIdentifier: "com.bromidelab.desktop",
+  CFBundleIconFile: "bromidelab",
 };
 
 function readPlistKey(key) {
@@ -37,6 +38,18 @@ for (const [key, val] of Object.entries(desired)) {
   if (readPlistKey(key) !== val) {
     execFileSync("/usr/bin/plutil", ["-replace", key, "-string", val, plistPath]);
     changed = true;
+  }
+}
+
+const iconSrc = path.resolve(__dirname, "..", "assets", "icon.icns");
+const resDir = path.join(appBundle, "Contents", "Resources");
+if (fs.existsSync(iconSrc) && fs.existsSync(resDir)) {
+  try {
+    fs.copyFileSync(iconSrc, path.join(resDir, "bromidelab.icns"));
+    fs.copyFileSync(iconSrc, path.join(resDir, "electron.icns"));
+    changed = true;
+  } catch {
+    // Non-fatal if icon cannot be copied
   }
 }
 

@@ -806,7 +806,7 @@ def _jpeg_dims(data: bytes) -> tuple[int, int]:
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="BromideLab v5 LiveWorker subprocess")
+    parser = argparse.ArgumentParser(description="BromideLab LiveWorker subprocess")
     parser.add_argument("--socket", required=True, help="AF_UNIX control socket path")
     parser.add_argument("--worker-epoch", type=int, required=True)
     parser.add_argument("--session-epoch", type=int, default=0)

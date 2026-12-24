@@ -539,7 +539,7 @@ class ExportWorkerApp:
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="BromideLab v5 ExportWorker subprocess")
+    parser = argparse.ArgumentParser(description="BromideLab ExportWorker subprocess")
     parser.add_argument("--socket", required=True, help="AF_UNIX control socket path")
     parser.add_argument("--worker-epoch", type=int, required=True)
     parser.add_argument("--session-epoch", type=int, default=0)

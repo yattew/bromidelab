@@ -2,9 +2,33 @@
 
 const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
 const { spawn } = require("child_process");
+const fs = require("fs");
 const http = require("http");
 const net = require("net");
 const path = require("path");
+
+function readAppVersion() {
+  if (process.env.BROMIDELAB_VERSION && process.env.BROMIDELAB_VERSION.trim()) {
+    return process.env.BROMIDELAB_VERSION.trim();
+  }
+  const candidates = [
+    path.resolve(__dirname, "..", "VERSION"),
+    path.resolve(__dirname, "..", "..", "VERSION"),
+  ];
+  for (const p of candidates) {
+    try {
+      const val = fs.readFileSync(p, "utf8").trim();
+      if (val) return val;
+    } catch {
+      // ignore missing file
+    }
+  }
+  return "v0.1-beta";
+}
+
+const APP_VERSION = readAppVersion();
+const ICON_PNG = path.join(__dirname, "assets", "icon.png");
+const HAS_ICON_PNG = fs.existsSync(ICON_PNG);
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
@@ -124,8 +148,8 @@ app.setName("BromideLab");
 if (typeof app.setAboutPanelOptions === "function") {
   app.setAboutPanelOptions({
     applicationName: "BromideLab",
-    applicationVersion: "2.0.0",
-    copyright: "Photochemical RAW & Film Simulation Darkroom",
+    applicationVersion: APP_VERSION,
+    copyright: "Photochemical RAW & Film Simulation Darkroom · MIT-CC v1.0",
   });
 }
 
@@ -148,6 +172,7 @@ function createSplashWindow() {
     center: true,
     resizable: false,
     backgroundColor: "#0f0f0e",
+    ...(HAS_ICON_PNG ? { icon: ICON_PNG } : {}),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "splash-preload.js"),
@@ -217,8 +242,9 @@ function probeHealth(url) {
             Boolean(
               data &&
                 data.ok === true &&
-                typeof data.version === "string" &&
-                data.version.startsWith("5.")
+                (data.product === "BromideLab" ||
+                  (typeof data.version === "string" &&
+                    (data.version.startsWith("v0.") || data.version.startsWith("5."))))
             )
           );
         } catch {
@@ -398,7 +424,7 @@ async function ensureBackendRunning({ host, port, sourceDir }) {
     env.PYTHONUNBUFFERED = "1";
   }
 
-  const uiArgs = ["run", "bromidelab", "ui", "--host", host, "--port", String(port), "--no-warm"];
+  const uiArgs = ["ui", "--host", host, "--port", String(port), "--no-warm"];
   const envBackend = (process.env.BROMIDELAB_RENDER_BACKEND || "").trim().toLowerCase();
   if (process.argv.includes("--cpu") || envBackend === "cpu") {
     uiArgs.push("--cpu");
@@ -412,11 +438,24 @@ async function ensureBackendRunning({ host, port, sourceDir }) {
     sendSplash("Preparing project launcher…", 0.52);
   }
 
+  // Standalone zip mode: use bundled Python runtime when provided (no `uv` needed).
+  const bundledPython = process.env.BROMIDELAB_PYTHON
+    ? process.env.BROMIDELAB_PYTHON.trim()
+    : "";
+  const hasBundledPython = Boolean(bundledPython && fs.existsSync(bundledPython));
+  const spawnCmd = hasBundledPython ? bundledPython : "uv";
+  const spawnArgs = hasBundledPython
+    ? ["-m", "bromidelab.cli", ...uiArgs]
+    : ["run", "bromidelab", ...uiArgs];
+  const spawnCwd = hasBundledPython && process.env.BROMIDELAB_CWD
+    ? process.env.BROMIDELAB_CWD
+    : projectRoot;
+
   const proc = spawn(
-    "uv",
-    uiArgs,
+    spawnCmd,
+    spawnArgs,
     {
-      cwd: projectRoot,
+      cwd: spawnCwd,
       env,
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
@@ -708,6 +747,7 @@ async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initia
     show: false,
     transparent: true,
     backgroundColor: "#00000000",
+    ...(HAS_ICON_PNG ? { icon: ICON_PNG } : {}),
     hasShadow: true,
     ...(process.platform === "darwin"
       ? {
@@ -1052,6 +1092,13 @@ app
     }
 
     buildAppMenu();
+    if (process.platform === "darwin" && HAS_ICON_PNG && app.dock && typeof app.dock.setIcon === "function") {
+      try {
+        app.dock.setIcon(ICON_PNG);
+      } catch {
+        // Non-fatal if dock icon cannot be set
+      }
+    }
     const hasExplicitUiUrl = Boolean(getCliArg("ui-url") || process.env.BROMIDELAB_UI_URL);
     if (!hasExplicitUiUrl && !(await probeBackendReady(options.host, options.port))) {
       const free = await isPortFree(options.host, options.port);

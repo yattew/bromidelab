@@ -206,7 +206,7 @@ def create_app(
         finally:
             await svc.shutdown()
 
-    app = FastAPI(title="BromideLab v5 Orchestrator", lifespan=_lifespan)
+    app = FastAPI(title="BromideLab Orchestrator", lifespan=_lifespan)
     app.state.svc = svc
 
     # --- Static Frontend ---
@@ -215,7 +215,7 @@ def create_app(
     def index() -> Response:
         index_path = WEB_DIR / "index.html"
         if not index_path.is_file():
-            return HTMLResponse("<h1>BromideLab v5 web UI not installed</h1>", status_code=503, headers=_NO_STORE_HEADERS)
+            return HTMLResponse("<h1>BromideLab web UI not installed</h1>", status_code=503, headers=_NO_STORE_HEADERS)
         return FileResponse(index_path, media_type="text/html; charset=utf-8", headers=_NO_STORE_HEADERS)
 
     @app.get("/static/{asset}")
