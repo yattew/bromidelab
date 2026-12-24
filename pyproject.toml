@@ -3,6 +3,7 @@ name = "bromidelab"
 version = "0.1.0b0"
 description = "BromideLab — Photochemical darkroom RAW photo editor with film simulations at its core"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "colour-science>=0.4.6",

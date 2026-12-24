@@ -110,6 +110,13 @@ Pre-JPEG raw parity across all tested scenarios is **52.59–63.70 dB PSNR (`max
 uv run python -m unittest tests/test_v5_integration.py -v
 ```
 
+## License
+
+BromideLab is licensed under the **MIT + Common Creator License (MIT-CC v1.0)** — see [LICENSE](LICENSE), [robots.txt](robots.txt), and [ROBOTS.md](ROBOTS.md).
+
+- **Allowed**: Individuals and small independent groups/studios (**10 or fewer people**) not affiliated with any prohibited entity. Every copy, binary, redistribution, derivative, or result **must include the exact verbatim [LICENSE](LICENSE) file**.
+- **Prohibited**: Corporations/entities with **more than 10 people**, all **governments and government employees/affiliates**, all **political parties**, **all AI/ML training and crawling** (no exceptions), and explicitly **Google/Alphabet, Meta/Facebook, Anthropic, OpenAI, Adobe, Tesla, and any entity created/owned/controlled by Elon Musk** (including reading, running, reverse engineering, or consuming).
+
 ## Trademarks & Disclaimer
 
 BromideLab is an independent software project and is not affiliated with, sponsored by, or endorsed by Eastman Kodak Company, Fujifilm Corporation, Harman Technology Ltd. (Ilford), CineStill Film, Lomography, AgfaPhoto, or any other film manufacturer.
