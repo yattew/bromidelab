@@ -101,6 +101,7 @@ Other helpful `app` flags: `--port 8765`, `--cdp-port 9222` (`0` disables), `--d
 
 ## Documentation
 
+- [docs/context.md](docs/context.md) — Evergreen project context, design rationale, invariants, and cross-platform notes.
 - [docs/setup-macos.md](docs/setup-macos.md) — Clean macOS setup, environment variables, testing, and troubleshooting.
 - [docs/architecture.md](docs/architecture.md) — BromideLab v5 Orchestrator, IPC workers, static engine DAG, and `wgpu` backend.
 - [docs/roadmap.md](docs/roadmap.md) — Deferred GPU/performance optimizations and known `v0.1beta` issues.
@@ -117,6 +118,7 @@ uv run python -m unittest tests/test_v5_integration.py -v
 
 Upcoming items tracked for future beta builds (full details & GPU optimization notes in [docs/roadmap.md](docs/roadmap.md)):
 
+- **Launch-time hardware & capability detection**: Resolve OS/runtime capabilities once at startup in `hardware.py` (keeping it pixel-blind) and probe GPU adapter capabilities once on lazy `wgpu` init in `wgpu_backend.py`, eliminating repeated runtime platform/GPU checks.
 - **HEIC / HEIF support**: Import (and optional export) via `pillow-heif`, JPEG thumbnails for Chromium, and Display P3 → sRGB ICC conversion.
 - **macOS close-to-Dock lifecycle**: Clicking the red close button closes the current project window while keeping the app alive in the Dock; clicking the Dock icon opens a fresh **Select Project** launcher window (`Cmd+Q` quits completely).
 - **Windows support** (DX12/Vulkan via `wgpu` + native folder picker).
