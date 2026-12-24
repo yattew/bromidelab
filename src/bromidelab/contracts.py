@@ -12,6 +12,8 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
+import tempfile
 from typing import Any, Literal
 import unicodedata
 
@@ -453,12 +455,16 @@ class SseEvent:
 def make_uds_dir(tag: str = "") -> Path:
     """Create a short 0o700 AF_UNIX runtime dir under /tmp (stays under macOS 104B sun_path).
 
+    On Windows, creates a temp dir for loopback TCP endpoint files.
     IMPORTANT: Do NOT call Path.resolve() because macOS /tmp -> /private/tmp adds 8 bytes.
     """
     uid = os.getuid() if hasattr(os, "getuid") else 0
     raw = f"{uid}:{os.getpid()}:{tag}".encode("utf-8")
     short = hashlib.sha1(raw).hexdigest()[:8]
-    path = Path(f"/tmp/blab-{uid}-{short}")
+    if sys.platform == "win32":
+        path = Path(tempfile.gettempdir()) / f"blab-{uid}-{short}"
+    else:
+        path = Path(f"/tmp/blab-{uid}-{short}")
     path.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(path, 0o700)
@@ -470,6 +476,8 @@ def make_uds_dir(tag: str = "") -> Path:
 def make_socket_path(uds_dir: Path, role: str, worker_epoch: int) -> str:
     """Build an epoch-stamped AF_UNIX socket path guaranteed <= 103 UTF-8 bytes."""
     r = role[:1].lower()
+    if sys.platform == "win32":
+        return str(uds_dir / f"{r}-{worker_epoch}.addr")
     path = f"{uds_dir}/{r}-{worker_epoch}.sock"
     if len(path.encode("utf-8")) > 103:
         raise ValueError(f"AF_UNIX socket path exceeds macOS 104-byte limit: {path!r}")

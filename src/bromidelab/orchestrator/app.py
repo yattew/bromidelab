@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -356,18 +357,35 @@ def create_app(
             pass
 
         try:
-            chosen = await asyncio.to_thread(
-                lambda: subprocess.check_output(
-                    [
-                        "osascript",
-                        "-e",
-                        'POSIX path of (choose folder with prompt "Select Project Folder (Folder of Images)")',
-                    ],
-                    text=True,
-                    stderr=subprocess.PIPE,
-                    timeout=120.0,
-                ).strip()
-            )
+            if sys.platform == "win32":
+                ps_script = (
+                    "Add-Type -AssemblyName System.Windows.Forms; "
+                    "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                    "$f.Description = 'Select Project Folder (Folder of Images)'; "
+                    "$f.ShowNewFolderButton = $false; "
+                    "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
+                )
+                chosen = await asyncio.to_thread(
+                    lambda: subprocess.check_output(
+                        ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                        text=True,
+                        stderr=subprocess.PIPE,
+                        timeout=120.0,
+                    ).strip()
+                )
+            else:
+                chosen = await asyncio.to_thread(
+                    lambda: subprocess.check_output(
+                        [
+                            "osascript",
+                            "-e",
+                            'POSIX path of (choose folder with prompt "Select Project Folder (Folder of Images)")',
+                        ],
+                        text=True,
+                        stderr=subprocess.PIPE,
+                        timeout=120.0,
+                    ).strip()
+                )
         except subprocess.CalledProcessError:
             return _json_no_store({"cancelled": True})
         except Exception as exc:

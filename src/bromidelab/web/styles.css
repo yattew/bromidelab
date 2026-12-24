@@ -189,12 +189,23 @@ html.is-electron-mac .topbar {
   min-block-size: 44px;
   -webkit-app-region: drag;
 }
+html.is-electron-win .topbar {
+  padding-inline-end: 146px;
+  min-block-size: 44px;
+  -webkit-app-region: drag;
+}
 html.is-electron-mac .topbar button,
 html.is-electron-mac .topbar input,
 html.is-electron-mac .topbar select,
 html.is-electron-mac .topbar a,
 html.is-electron-mac .topbar .folder-pill,
-html.is-electron-mac .topbar .activity-pill {
+html.is-electron-mac .topbar .activity-pill,
+html.is-electron-win .topbar button,
+html.is-electron-win .topbar input,
+html.is-electron-win .topbar select,
+html.is-electron-win .topbar a,
+html.is-electron-win .topbar .folder-pill,
+html.is-electron-win .topbar .activity-pill {
   -webkit-app-region: no-drag;
 }
 
@@ -3119,6 +3130,10 @@ html[data-transparent="true"] dialog[open] {
 }
 .setting-select-field select {
   width: 100%;
+}
+html.is-electron-win select option {
+  background: var(--bg-input-solid, #1e1e1c);
+  color: var(--text, #ece9e3);
 }
 
 /* Native <input type="checkbox" switch> + Progressive Fallback */

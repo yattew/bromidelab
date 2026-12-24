@@ -5,13 +5,14 @@
   "private": true,
   "main": "main.js",
   "scripts": {
-    "postinstall": "node scripts/brand-macos.js",
-    "prestart": "node scripts/brand-macos.js",
-    "predev": "node scripts/brand-macos.js",
+    "postinstall": "node scripts/brand-macos.js && node scripts/brand-windows.js",
+    "prestart": "node scripts/brand-macos.js && node scripts/brand-windows.js",
+    "predev": "node scripts/brand-macos.js && node scripts/brand-windows.js",
     "start": "electron .",
     "dev": "electron . --dev"
   },
   "devDependencies": {
-    "electron": "^45.8.2"
+    "electron": "^45.8.2",
+    "rcedit": "^5.0.2"
   }
 }

@@ -20,7 +20,10 @@ from collections import OrderedDict
 from dataclasses import dataclass
 import os
 from pathlib import Path
-import resource
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None  # type: ignore[assignment]
 import secrets
 import sys
 import threading
@@ -61,6 +64,8 @@ class _CancelTombstones:
 
 
 def _rss_mb() -> float:
+    if resource is None:
+        return 0.0
     raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
     return round(float(raw) / divisor, 1)

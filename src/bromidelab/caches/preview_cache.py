@@ -201,7 +201,7 @@ class PreviewCache:
             target = entry.path if entry is not None else (self.root / entry_key)
 
             try:
-                fd = os.open(target, os.O_RDONLY)
+                fd = os.open(target, os.O_RDONLY | getattr(os, "O_BINARY", 0))
             except OSError:
                 if entry is not None and entry.refcount == 0:
                     self._remove_entry_locked(entry_key)
