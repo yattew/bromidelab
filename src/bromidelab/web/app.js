@@ -86,7 +86,7 @@ const VALID_STRIP_POS = new Set(["bottom", "left", "right", "hidden"]);
 const VALID_RAIL_POS = new Set(["right", "left"]);
 const VALID_EDITOR_MODES = new Set(["complete", "simple"]);
 const VALID_PREVIEW_QUALITIES = new Set(["low", "medium", "high"]);
-const VALID_BLUR_TYPES = new Set(["under-window", "hud", "sidebar", "popover", "fullscreen-ui", "header", "menu", "css-only"]);
+const VALID_BLUR_TYPES = new Set(["under-window", "hud", "sidebar", "popover", "fullscreen-ui", "header", "menu", "acrylic", "mica", "tabbed"]);
 
 const THEME_COLOR_VAR_MAP = {
   bg: "--bg-solid",
@@ -791,8 +791,24 @@ async function openSettingsModal(tab = null) {
         const caps = await window.bromideDesktop.getAppearanceCapabilities();
         els.transparencyCapHint.textContent = caps.supportsVibrancy
           ? "macOS Native Vibrancy + Frost"
-          : "Desktop Transparency Enabled";
-        els.transparencyCapHint.classList.toggle("is-native", Boolean(caps.supportsVibrancy));
+          : caps.supportsBackgroundMaterial
+            ? "Windows 11 Native Glass (Acrylic / Mica)"
+            : "Desktop Transparency Enabled";
+        els.transparencyCapHint.classList.toggle(
+          "is-native",
+          Boolean(caps.supportsVibrancy || caps.supportsBackgroundMaterial)
+        );
+        if (els.setBlurTypeSelect && Array.isArray(caps.blurTypes) && caps.blurTypes.length) {
+          const allowed = new Set(caps.blurTypes);
+          for (const opt of els.setBlurTypeSelect.options) {
+            const ok = allowed.has(opt.value);
+            opt.hidden = !ok;
+            opt.disabled = !ok;
+          }
+          if (!allowed.has(els.setBlurTypeSelect.value)) {
+            els.setBlurTypeSelect.value = caps.blurTypes[0];
+          }
+        }
       } catch {
         els.transparencyCapHint.textContent = "CSS Backdrop Blur";
       }

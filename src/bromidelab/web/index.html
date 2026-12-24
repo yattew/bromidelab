@@ -30,6 +30,11 @@ try {
   if (isElectronMac) {
     root.classList.add("is-electron-mac");
   }
+  var isElectronWin = (window.bromideDesktop && window.bromideDesktop.isElectron && window.bromideDesktop.platform === "win32") ||
+    (/Electron\//i.test(navigator.userAgent) && /Windows/i.test(navigator.userAgent));
+  if (isElectronWin) {
+    root.classList.add("is-electron-win");
+  }
   root.dataset.theme = theme;
   root.dataset.colorScheme = cs;
   root.dataset.stripPos = stripPos;
@@ -762,7 +767,9 @@ try {
                   <option value="fullscreen-ui">macOS Fullscreen UI</option>
                   <option value="header">macOS Header</option>
                   <option value="menu">macOS Menu</option>
-                  <option value="css-only">CSS Frost Only</option>
+                  <option value="acrylic">Windows 11 Acrylic Glass</option>
+                  <option value="mica">Windows 11 Mica</option>
+                  <option value="tabbed">Windows 11 Tabbed Mica</option>
                 </select>
               </label>
             </div>

@@ -1500,7 +1500,9 @@ class AppSettings(BaseModel):
         "fullscreen-ui",
         "header",
         "menu",
-        "css-only",
+        "acrylic",
+        "mica",
+        "tabbed",
     ] = "under-window"
     enabled_stocks: list[str] | None = None
     preview_quality: Literal["low", "medium", "high"] = "medium"

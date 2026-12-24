@@ -5,6 +5,7 @@ const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
 const net = require("net");
+const os = require("os");
 const path = require("path");
 
 function readAppVersion() {
@@ -53,9 +54,27 @@ const BLUR_TYPES = [
   "fullscreen-ui",
   "header",
   "menu",
-  "css-only",
+  "acrylic",
+  "mica",
+  "tabbed",
 ];
-const MACOS_VIBRANCY_MATERIALS = new Set(BLUR_TYPES.filter((type) => type !== "css-only"));
+const MACOS_VIBRANCY_MATERIALS = new Set([
+  "under-window",
+  "hud",
+  "sidebar",
+  "popover",
+  "fullscreen-ui",
+  "header",
+  "menu",
+]);
+const WINDOWS_BACKGROUND_MATERIALS = new Set(["acrylic", "mica", "tabbed"]);
+
+function isWin11MaterialSupported() {
+  if (process.platform !== "win32") return false;
+  const parts = String(os.release() || "").split(".");
+  const build = Number.parseInt(parts[2] || "0", 10);
+  return Number.isInteger(build) && build >= 22621;
+}
 
 let splashWin = null;
 let mainWin = null;
@@ -145,6 +164,9 @@ if (!hasCdpSwitch && cdpPortForSwitch !== "0") {
 }
 
 app.setName("BromideLab");
+if (process.platform === "win32" && typeof app.setAppUserModelId === "function") {
+  app.setAppUserModelId("com.bromidelab.desktop");
+}
 if (typeof app.setAboutPanelOptions === "function") {
   app.setAboutPanelOptions({
     applicationName: "BromideLab",
@@ -561,6 +583,8 @@ function applyWindowAppearance(win, appearance) {
   currentAppearance = normalized;
 
   const isMac = process.platform === "darwin";
+  const isWin = process.platform === "win32";
+  const winGlassSupported = isWin11MaterialSupported() && Boolean(win && typeof win.setBackgroundMaterial === "function");
   const targetVibrancy =
     isMac &&
     normalized.transparentMode &&
@@ -568,18 +592,28 @@ function applyWindowAppearance(win, appearance) {
     MACOS_VIBRANCY_MATERIALS.has(normalized.blurType)
       ? normalized.blurType
       : null;
+  const targetWinMaterial =
+    winGlassSupported &&
+    normalized.transparentMode &&
+    normalized.blurEnabled
+      ? WINDOWS_BACKGROUND_MATERIALS.has(normalized.blurType)
+        ? normalized.blurType
+        : "acrylic"
+      : null;
 
   if (!win || win.isDestroyed()) {
     return {
       ok: false,
       appliedVibrancy: null,
+      appliedMaterial: null,
       supportsVibrancy: isMac,
-      transparentWindow: true,
+      supportsBackgroundMaterial: winGlassSupported,
+      transparentWindow: isMac || winGlassSupported,
     };
   }
 
   try {
-    win.setBackgroundColor("#00000000");
+    win.setBackgroundColor(isMac || targetWinMaterial ? "#00000000" : "#0f0f0e");
   } catch {
     // Ignore if platform rejects transparent hex background
   }
@@ -600,11 +634,32 @@ function applyWindowAppearance(win, appearance) {
     }
   }
 
+  if (isWin && winGlassSupported) {
+    try {
+      win.setBackgroundMaterial(targetWinMaterial || "none");
+    } catch {
+      // Ignore if Windows rejects background material
+    }
+    if (typeof win.setTitleBarOverlay === "function") {
+      try {
+        win.setTitleBarOverlay({
+          color: targetWinMaterial ? "#00000000" : "#161615",
+          symbolColor: "#d6d3cd",
+          height: 44,
+        });
+      } catch {
+        // Ignore overlay update errors
+      }
+    }
+  }
+
   return {
     ok: true,
     appliedVibrancy: targetVibrancy,
+    appliedMaterial: targetWinMaterial,
     supportsVibrancy: isMac,
-    transparentWindow: true,
+    supportsBackgroundMaterial: winGlassSupported,
+    transparentWindow: isMac || winGlassSupported,
   };
 }
 
@@ -739,21 +794,34 @@ function buildAppMenu() {
 }
 
 async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initialSettings = {}) {
+  const isMac = process.platform === "darwin";
+  const isWin = process.platform === "win32";
   const win = new BrowserWindow({
     width: 1480,
     height: 940,
     minWidth: 1120,
     minHeight: 720,
     show: false,
-    transparent: true,
-    backgroundColor: "#00000000",
+    transparent: isMac,
+    backgroundColor: isMac ? "#00000000" : "#0f0f0e",
     ...(HAS_ICON_PNG ? { icon: ICON_PNG } : {}),
     hasShadow: true,
-    ...(process.platform === "darwin"
+    ...(isMac
       ? {
           titleBarStyle: "hiddenInset",
           trafficLightPosition: { x: 14, y: 14 },
           visualEffectState: "active",
+        }
+      : {}),
+    ...(isWin
+      ? {
+          titleBarStyle: "hidden",
+          titleBarOverlay: {
+            color: "#161615",
+            symbolColor: "#d6d3cd",
+            height: 44,
+          },
+          autoHideMenuBar: true,
         }
       : {}),
     title: "BromideLab · Film Simulation Darkroom",
@@ -764,6 +832,10 @@ async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initia
       sandbox: true,
     },
   });
+
+  if (isWin && typeof win.setMenuBarVisibility === "function") {
+    win.setMenuBarVisibility(false);
+  }
 
   mainWin = win;
   applyWindowAppearance(win, initialSettings);
@@ -914,12 +986,21 @@ function registerIpcHandlers(opts) {
 
   ipcMain.handle("bromide:appearance-capabilities", (ev) => {
     assertMainSender(ev);
+    const isMac = process.platform === "darwin";
+    const winGlass = isWin11MaterialSupported() && Boolean(mainWin && typeof mainWin.setBackgroundMaterial === "function");
+    const platformBlurTypes = isMac
+      ? [...MACOS_VIBRANCY_MATERIALS]
+      : winGlass
+        ? [...WINDOWS_BACKGROUND_MATERIALS]
+        : [];
     return {
       isElectron: true,
-      isMac: process.platform === "darwin",
-      supportsVibrancy: process.platform === "darwin",
-      transparentWindow: true,
-      blurTypes: BLUR_TYPES,
+      isMac,
+      isWin: process.platform === "win32",
+      supportsVibrancy: isMac,
+      supportsBackgroundMaterial: winGlass,
+      transparentWindow: isMac || winGlass,
+      blurTypes: platformBlurTypes,
     };
   });
 

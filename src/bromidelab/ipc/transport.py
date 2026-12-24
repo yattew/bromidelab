@@ -13,8 +13,10 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import json
 import os
+from pathlib import Path
 import socket
 import struct
+import sys
 from typing import Protocol
 
 from bromidelab.ipc.protocol import MAX_IPC_FRAME_BYTES, IpcEnvelope, MsgType
@@ -120,6 +122,19 @@ class LocalUdsServer:
             os.unlink(self.socket_path)
         except FileNotFoundError:
             pass
+        if sys.platform == "win32":
+            self._server = await asyncio.start_server(
+                self._handle_client,
+                host="127.0.0.1",
+                port=0,
+                limit=MAX_IPC_FRAME_BYTES + 64,
+            )
+            sock = self._server.sockets[0] if self._server.sockets else None
+            if sock is None:
+                raise TransportError("Failed to bind Windows loopback IPC server")
+            host, port = sock.getsockname()[:2]
+            Path(self.socket_path).write_text(f"{host}:{port}", encoding="utf-8")
+            return
         self._server = await asyncio.start_unix_server(
             self._handle_client,
             path=self.socket_path,
@@ -185,12 +200,21 @@ async def connect_uds(socket_path: str, *, retries: int = 40, delay_s: float = 0
     last_err: Exception | None = None
     for _ in range(retries):
         try:
-            reader, writer = await asyncio.open_unix_connection(
-                path=socket_path,
-                limit=MAX_IPC_FRAME_BYTES + 64,
-            )
+            if sys.platform == "win32":
+                endpoint = Path(socket_path).read_text(encoding="utf-8").strip()
+                host, raw_port = endpoint.rsplit(":", 1)
+                reader, writer = await asyncio.open_connection(
+                    host=host,
+                    port=int(raw_port),
+                    limit=MAX_IPC_FRAME_BYTES + 64,
+                )
+            else:
+                reader, writer = await asyncio.open_unix_connection(
+                    path=socket_path,
+                    limit=MAX_IPC_FRAME_BYTES + 64,
+                )
             return UdsConnection(reader, writer)
-        except (FileNotFoundError, ConnectionRefusedError, OSError) as exc:
+        except (FileNotFoundError, ConnectionRefusedError, ValueError, OSError) as exc:
             last_err = exc
             await asyncio.sleep(delay_s)
     raise TransportError(f"Failed to connect to IPC socket {socket_path}: {last_err}")
