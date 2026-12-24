@@ -95,7 +95,7 @@ RAW_EXTENSIONS: frozenset[str] = frozenset(
     {".arw", ".dng", ".nef", ".cr2", ".cr3", ".raf", ".orf", ".rw2"}
 )
 ALLOWED_IMAGE_EXTENSIONS: frozenset[str] = RAW_EXTENSIONS | frozenset(
-    {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp"}
+    {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".heic", ".heif"}
 )
 
 LaneName = Literal["interactive", "prep", "thumb", "export"]

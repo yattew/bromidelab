@@ -12,8 +12,15 @@ import threading
 from typing import Protocol
 
 import numpy as np
-from PIL import ExifTags, Image, ImageOps
+from PIL import ExifTags, Image, ImageCms, ImageOps
 import rawpy
+
+try:
+    from pillow_heif import register_heif_opener as _register_heif_opener
+
+    _register_heif_opener()
+except Exception:
+    pass
 
 from bromidelab.contracts import RAW_EXTENSIONS
 from bromidelab.pipeline.context import CancelToken, DecodedSource
@@ -260,6 +267,42 @@ class RawPyDecoder:
         )
 
 
+_SRGB_ICC_PROFILE = ImageCms.createProfile("sRGB")
+
+
+def _convert_to_srgb_rgb(im: Image.Image) -> Image.Image:
+    """Convert an image to RGB, transforming non-sRGB ICC profiles (e.g. Display P3) to sRGB."""
+    icc_bytes = im.info.get("icc_profile")
+    if icc_bytes:
+        try:
+            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))
+            desc = (ImageCms.getProfileDescription(src_profile) or "").strip().lower()
+            if desc and "srgb" not in desc:
+                base = im if im.mode in ("RGB", "RGBA") else im.convert("RGB")
+                try:
+                    if base.mode == "RGBA":
+                        base_rgb = base.convert("RGB")
+                        if base is not im:
+                            base.close()
+                        base = base_rgb
+                    converted = ImageCms.profileToProfile(
+                        base,
+                        src_profile,
+                        _SRGB_ICC_PROFILE,
+                        outputMode="RGB",
+                    )
+                    if base is not im:
+                        base.close()
+                    if converted is not None:
+                        return converted
+                except Exception:
+                    if base is not im:
+                        base.close()
+        except Exception:
+            pass
+    return im.convert("RGB")
+
+
 class PillowImageDecoder:
     """Decodes standard raster images via Pillow with mandatory EXIF transpose (Orientation=1)."""
 
@@ -285,7 +328,7 @@ class PillowImageDecoder:
         with Image.open(path) as raw_im:
             oriented = ImageOps.exif_transpose(raw_im)
             try:
-                rgb_im = oriented.convert("RGB")
+                rgb_im = _convert_to_srgb_rgb(oriented)
             finally:
                 if oriented is not raw_im:
                     oriented.close()
@@ -366,7 +409,7 @@ def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) ->
     with im:
         oriented = ImageOps.exif_transpose(im)
         try:
-            rgb = oriented.convert("RGB")
+            rgb = _convert_to_srgb_rgb(oriented)
         finally:
             if oriented is not im:
                 oriented.close()

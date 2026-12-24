@@ -1,6 +1,6 @@
 [project]
 name = "bromidelab"
-version = "0.1.0b0"
+version = "0.2.0b0"
 description = "BromideLab — Photochemical darkroom RAW photo editor with film simulations at its core"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -11,6 +11,7 @@ dependencies = [
     "numpy>=2.1.0",
     "opencv-python-headless>=5.1.0.95",
     "pillow>=11.0.0",
+    "pillow-heif>=1.9.0",
     "pydantic>=2.10.0",
     "pyoidn>=2.5.1.0",
     "rawpy>=0.25.0",

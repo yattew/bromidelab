@@ -87,6 +87,8 @@ let latestSplashStatus = null;
 let isQuitting = false;
 let shutdownInProgress = false;
 let shutdownDone = false;
+let isReopening = false;
+let pendingStopPromise = null;
 let backendCrashListener = null;
 let currentAppearance = {
   transparentMode: false,
@@ -1139,8 +1141,78 @@ app.on("second-instance", (_ev, argv) => {
   }
 });
 
+function stopBackendTracked() {
+  if (!pendingStopPromise) {
+    pendingStopPromise = stopBackend().finally(() => {
+      pendingStopPromise = null;
+    });
+  }
+  return pendingStopPromise;
+}
+
+async function launchFreshLauncherWindow() {
+  if (isReopening || isQuitting) return;
+  isReopening = true;
+  try {
+    if (pendingStopPromise) {
+      await pendingStopPromise;
+    }
+    if (isQuitting) return;
+    // Open fresh Select Project launcher (do not reopen the previously closed CLI --source project).
+    options.sourceDir = null;
+    const hasExplicitUiUrl = Boolean(getCliArg("ui-url") || process.env.BROMIDELAB_UI_URL);
+    if (!hasExplicitUiUrl && !(await probeBackendReady(options.host, options.port))) {
+      const free = await isPortFree(options.host, options.port);
+      if (!free) {
+        const altPort = await findFreePort(options.host);
+        if (altPort > 0) {
+          options.port = altPort;
+          options.uiUrl = `http://${options.host}:${altPort}/`;
+          options.uiOrigin = `http://${options.host}:${altPort}`;
+        }
+      }
+    }
+    createSplashWindow();
+    await ensureBackendRunning(options);
+    if (isQuitting) return;
+    const initialSettings = await fetchInitialSettings(options.uiOrigin);
+    if (isQuitting) return;
+    await createMainWindow(options, initialSettings);
+  } catch (err) {
+    if (!isQuitting) {
+      const message = err instanceof Error ? err.message : String(err);
+      dialog.showErrorBox("BromideLab Failed to Restart", message);
+    }
+    if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
+    splashWin = null;
+  } finally {
+    isReopening = false;
+  }
+}
+
 app.on("window-all-closed", () => {
+  if (process.platform === "darwin" && !isQuitting) {
+    mainWin = null;
+    splashWin = null;
+    void stopBackendTracked();
+    return;
+  }
   beginGracefulQuit();
+});
+
+app.on("activate", () => {
+  if (process.platform !== "darwin" || isQuitting) return;
+  const openWindows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+  if (openWindows.length === 0) {
+    void launchFreshLauncherWindow();
+    return;
+  }
+  const target = mainWin && !mainWin.isDestroyed() ? mainWin : openWindows[0];
+  if (target && !target.isDestroyed()) {
+    if (target.isMinimized()) target.restore();
+    target.show();
+    target.focus();
+  }
 });
 
 app.on("before-quit", (ev) => {
