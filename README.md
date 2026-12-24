@@ -45,6 +45,34 @@ curl -fsSL https://raw.githubusercontent.com/yattew/bromidelab/main/scripts/unin
 
 Pass `--purge` (or run `./uninstall.sh --purge`) to also delete `~/Library/Application Support/BromideLab`.
 
+## Install on Windows (`v0.1-beta`, x64)
+
+No Python, Node.js, `uv`, or `npm` required. Installs to `%LOCALAPPDATA%\Programs\BromideLab`, creates a Start Menu shortcut, adds `bromidelab` to your user `PATH`, and registers **Settings → Apps** uninstall. No admin/UAC prompt required.
+
+### Option 1 — 1-Line Install (Recommended, PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/yattew/bromidelab/main/scripts/install.ps1 | iex
+```
+
+### Option 2 — Manual `.zip` Download (Portable or Installed)
+
+1. Download `bromidelab-v0.1-beta-windows-x64.zip` from [GitHub Releases](https://github.com/yattew/bromidelab/releases/tag/v0.1-beta) and extract it.
+2. **Portable (zero install):** double-click **`BromideLab.exe`**.
+3. **Install:** double-click **`Install BromideLab.cmd`** (or run `powershell -ExecutionPolicy Bypass -File .\install.ps1`).
+
+Edits and caches are stored in `%LOCALAPPDATA%\BromideLab`. CLI usage (`bromidelab`, `bromidelab --cpu`, `bromidelab ui`, `bromidelab render`, `bromidelab stocks`, `bromidelab --version`) works from any terminal after installing.
+
+### Uninstall
+
+Remove from **Windows Settings → Apps → BromideLab**, or run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\BromideLab\uninstall.ps1"
+```
+
+Pass `-Purge` to also delete `%LOCALAPPDATA%\BromideLab`.
+
 ## Quick Start (From Source)
 
 Full clean-Mac walkthrough and troubleshooting: [docs/setup-macos.md](docs/setup-macos.md).
@@ -121,8 +149,8 @@ Upcoming items tracked for future beta builds (full details & GPU optimization n
 - **Launch-time hardware & capability detection**: Resolve OS/runtime capabilities once at startup in `hardware.py` (keeping it pixel-blind) and probe GPU adapter capabilities once on lazy `wgpu` init in `wgpu_backend.py`, eliminating repeated runtime platform/GPU checks.
 - **HEIC / HEIF support**: Import (and optional export) via `pillow-heif`, JPEG thumbnails for Chromium, and Display P3 → sRGB ICC conversion.
 - **macOS close-to-Dock lifecycle**: Clicking the red close button closes the current project window while keeping the app alive in the Dock; clicking the Dock icon opens a fresh **Select Project** launcher window (`Cmd+Q` quits completely).
-- **Windows `.zip` download** (standalone bundle, no Python/Node required).
-- **Windows 1-line install** (PowerShell installer + Start Menu shortcut + CLI on `PATH`).
+- ~~**Windows `.zip` download** (standalone bundle, no Python/Node required).~~ *(shipped in `v0.1-beta`)*
+- ~~**Windows 1-line install** (PowerShell installer + Start Menu shortcut + CLI on `PATH`).~~ *(shipped in `v0.1-beta`)*
 - **Linux support** (Vulkan via `wgpu` + native folder picker).
 - **Linux one-click generic install** (App/desktop entry + CLI symlink).
 
