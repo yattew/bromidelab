@@ -17,7 +17,7 @@ LANE_IN_FLIGHT_CAPS: dict[LaneName, int] = {
     "interactive": 1,
     "prep": 1,
     "thumb": 2,
-    "export": 1,
+    "export": 2,
 }
 
 LANE_HIGH_WATER: dict[LaneName, int] = {
@@ -35,7 +35,9 @@ CoalesceKey = tuple[Any, ...]
 
 
 def _coalesce_key(spec: JobSpec) -> CoalesceKey:
-    """Coalescing key: per-coordinate for tiles, (photo_id, kind) for all other jobs."""
+    """Coalescing key: per-coord for tiles, per-job for exports, (photo_id, kind) otherwise."""
+    if spec.kind == "export":
+        return (spec.photo_id, spec.kind, spec.job_id)
     if spec.kind == "tile" and spec.tile is not None:
         return (
             spec.photo_id,
@@ -508,6 +510,24 @@ class LaneQueueManager:
                 pq.in_flight[lane].clear()
             return cleared
 
+    def prune_pending_thumbs(self, key: ProjectKey, keep_photo_ids: set[str]) -> list[JobSpec]:
+        """Drop pending thumb jobs outside the active viewport+overscan window."""
+        dropped: list[JobSpec] = []
+        with self._lock:
+            pq = self._projects.get(key)
+            if pq is None or not pq.thumb_pending:
+                return []
+            kept: deque[JobSpec] = deque()
+            while pq.thumb_pending:
+                spec = pq.thumb_pending.popleft()
+                if spec.photo_id in keep_photo_ids:
+                    kept.append(spec)
+                else:
+                    self._mark_cancelled_locked(spec.job_id)
+                    dropped.append(spec)
+            pq.thumb_pending = kept
+        return dropped
+
     def drain_role_pending(self, key: ProjectKey, role: WorkerRole) -> list[JobSpec]:
         """Cancel and remove all pending jobs for (key, role); returns drained specs."""
         drained: list[JobSpec] = []
@@ -644,7 +664,7 @@ class LaneQueueManager:
         return to_kill
 
     def cancel_export_batch(self, key: ProjectKey, export_id: str) -> list[JobSpec]:
-        """Cancel all pending/in-flight export jobs belonging to export_id."""
+        """Cancel all pending/in-flight export jobs belonging to export_id across export & live lanes."""
         to_kill: list[JobSpec] = []
         with self._lock:
             pq = self._pq(key)
@@ -656,10 +676,15 @@ class LaneQueueManager:
                     kept.append(spec)
             pq.export_pending.clear()
             pq.export_pending.extend(kept)
-            for fspec in pq.in_flight["export"].values():
-                if fspec.export_id == export_id:
-                    self._mark_cancelled_locked(fspec.job_id)
-                    to_kill.append(fspec)
+            for ck, spec in list(pq.interactive_pending.items()):
+                if spec.export_id == export_id:
+                    pq.interactive_pending.pop(ck, None)
+                    self._mark_cancelled_locked(spec.job_id)
+            for scan_lane in ("export", "interactive"):
+                for fspec in pq.in_flight[scan_lane].values():
+                    if fspec.export_id == export_id:
+                        self._mark_cancelled_locked(fspec.job_id)
+                        to_kill.append(fspec)
         return to_kill
 
     def is_cancelled(self, job_id: str) -> bool:

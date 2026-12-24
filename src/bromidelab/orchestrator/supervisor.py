@@ -60,7 +60,13 @@ class GpuSlotAllocator:
     def _can_use_gpu(self) -> bool:
         return self._preferred_device != "cpu" and len(self._holders) < self._total_gpu_slots
 
-    def acquire(self, project_key: ProjectKey, role: WorkerRole) -> ComputeProfile:
+    def acquire(
+        self,
+        project_key: ProjectKey,
+        role: WorkerRole,
+        *,
+        export_mode: Literal["gpu", "cpu"] = "gpu",
+    ) -> ComputeProfile:
         slot_id = (project_key, role)
         if role == "live":
             if self._preferred_device == "cpu" or self._render_backend == "cpu":
@@ -84,13 +90,28 @@ class GpuSlotAllocator:
                 render_backend="cpu",
             )
 
-        # ExportWorker: on single-GPU/macOS hosts or whenever LiveWorker exists, force CPU half-core budget.
-        is_single_gpu_host = sys.platform == "darwin" or self._total_gpu_slots <= 1
+        # ExportWorker: honor explicit CPU mode or CPU-only global config with half-core budget.
+        # Avoid starving live editing when export_mode == "cpu".
         live_active = any(r == "live" for _, r in self._holders)
-        if is_single_gpu_host or live_active or not self._can_use_gpu():
-            return ComputeProfile(device="cpu", max_threads=self._export_max_threads, render_backend="cpu")
-        self._holders.add(slot_id)
-        return ComputeProfile(device=self._preferred_device, max_threads=self._export_max_threads, render_backend="cpu")
+        if (
+            export_mode == "cpu"
+            or self._preferred_device == "cpu"
+            or self._render_backend == "cpu"
+            or (live_active and export_mode == "cpu")
+        ):
+            return ComputeProfile(
+                device="cpu",
+                max_threads=self._export_max_threads,
+                render_backend="cpu",
+            )
+        # Default GPU export: allow GPU OIDN + wgpu + full CPU cores.
+        # On unified-memory macOS / single-GPU hosts, wgpu + OIDN GPU execute safely serialized
+        # inside driver queues when exporting while idle; do not starve LiveWorker's slot record.
+        return ComputeProfile(
+            device=self._preferred_device,
+            max_threads=0,
+            render_backend="wgpu",
+        )
 
     def release(self, project_key: ProjectKey, role: WorkerRole) -> None:
         self._holders.discard((project_key, role))

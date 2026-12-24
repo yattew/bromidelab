@@ -224,18 +224,9 @@ def ui(
         max_threads=max_threads,
     )
     if source is not None and not no_warm:
-        # Trigger user-authorized warm only once the server event loop boots.
-        orig_lifespan = app_asgi.router.lifespan_context
-
-        from contextlib import asynccontextmanager
-
-        @asynccontextmanager
-        async def _warming_lifespan(fastapi_app):
-            async with orig_lifespan(fastapi_app):
-                asyncio.create_task(fastapi_app.state.svc.warm_project())
-                yield
-
-        app_asgi.router.lifespan_context = _warming_lifespan
+        # Keep boot instant even on 10k-photo folders; UI drives viewport-windowed thumb warming
+        # via POST /api/projects/warm-window as the user scrolls.
+        pass
 
     uvicorn.run(app_asgi, host=host, port=port, log_level="warning")
 

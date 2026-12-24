@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import json
 import logging
+import os
 from pathlib import Path
 import struct
 import threading
@@ -86,11 +87,24 @@ def list_supported_images(folder: Path) -> list[Path]:
     """Return sorted visible RAW and standard image files directly inside folder."""
     if not folder.exists() or not folder.is_dir():
         return []
-    return sorted(
-        p
-        for p in folder.iterdir()
-        if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in ALLOWED_IMAGE_EXTENSIONS
-    )
+    names: list[str] = []
+    with os.scandir(folder) as it:
+        for entry in it:
+            name = entry.name
+            if name.startswith("."):
+                continue
+            dot = name.rfind(".")
+            if dot < 0:
+                continue
+            if name[dot:].lower() not in ALLOWED_IMAGE_EXTENSIONS:
+                continue
+            try:
+                if entry.is_file():
+                    names.append(name)
+            except OSError:
+                continue
+    names.sort()
+    return [folder / n for n in names]
 
 
 def _read_exact_at(fh, offset: int, size: int) -> bytes:

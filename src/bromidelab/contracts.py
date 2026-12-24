@@ -157,7 +157,7 @@ def quantize_float(value: float, digits: int = 4) -> float:
     return 0.0 if q == -0.0 else q
 
 
-def canonicalize_edits(edits: EditParams | dict[str, Any] | None) -> dict[str, Any]:
+def _compute_canonical_edits(edits: EditParams | dict[str, Any] | None) -> dict[str, Any]:
     """Produce a deterministic, float-quantized dict for hashing and cache keys."""
     if edits is None:
         clean = EditParams()
@@ -179,6 +179,18 @@ def canonicalize_edits(edits: EditParams | dict[str, Any] | None) -> dict[str, A
         return obj
 
     return _q(raw)
+
+
+_DEFAULT_EDIT_PARAMS = EditParams()
+_DEFAULT_CANONICAL_EDITS = _compute_canonical_edits(_DEFAULT_EDIT_PARAMS)
+_DEFAULT_CANONICAL_EDITS_JSON = json.dumps(_DEFAULT_CANONICAL_EDITS, sort_keys=True, separators=(",", ":"))
+
+
+def canonicalize_edits(edits: EditParams | dict[str, Any] | None) -> dict[str, Any]:
+    """Produce a deterministic, float-quantized dict for hashing and cache keys."""
+    if edits is None or (isinstance(edits, EditParams) and edits == _DEFAULT_EDIT_PARAMS):
+        return _DEFAULT_CANONICAL_EDITS
+    return _compute_canonical_edits(edits)
 
 
 class RoiSpec(BaseModel):
@@ -271,7 +283,7 @@ def neutral_edits_preserving_geometry(edits: EditParams | dict[str, Any] | None)
     )
 
 
-def canonicalize_geometry(
+def _compute_canonical_geometry(
     edits: EditParams | dict[str, Any] | None,
     *,
     apply_crop: bool = True,
@@ -290,6 +302,21 @@ def canonicalize_geometry(
         geo["crop_w"] = quantize_float(e.crop_w)
         geo["crop_h"] = quantize_float(e.crop_h)
     return geo
+
+
+_DEFAULT_GEOM_CROP = _compute_canonical_geometry(_DEFAULT_EDIT_PARAMS, apply_crop=True)
+_DEFAULT_GEOM_NOCROP = _compute_canonical_geometry(_DEFAULT_EDIT_PARAMS, apply_crop=False)
+
+
+def canonicalize_geometry(
+    edits: EditParams | dict[str, Any] | None,
+    *,
+    apply_crop: bool = True,
+) -> dict[str, Any]:
+    """Quantized geometry dict for original_preview cache keys."""
+    if edits is None or (isinstance(edits, EditParams) and edits == _DEFAULT_EDIT_PARAMS):
+        return _DEFAULT_GEOM_CROP if apply_crop else _DEFAULT_GEOM_NOCROP
+    return _compute_canonical_geometry(edits, apply_crop=apply_crop)
 
 
 def build_cache_key(
@@ -378,6 +405,7 @@ class JobSpec(BaseModel):
     plugin_ver: str = "default"
     stage_ver: str = STAGE_PIPELINE_VERSION
     export_id: str | None = None
+    export_mode: Literal["gpu", "cpu"] = "gpu"
 
 
 class JobResult(BaseModel):
@@ -437,6 +465,7 @@ class ExportStartRequest(BaseModel):
     out_dir: str | None = None
     session_token: str = ""
     min_client_seq: int = 0
+    export_mode: Literal["gpu", "cpu"] = "gpu"
 
 
 @dataclass(frozen=True, slots=True)

@@ -1722,6 +1722,12 @@ input[type="range"].film-slider::-moz-range-thumb {
   overflow-y: hidden;
   overscroll-behavior: contain;
 }
+.strip-spacer {
+  flex: 0 0 auto;
+  pointer-events: none;
+  inline-size: 1px;
+  block-size: 1px;
+}
 .strip-card {
   position: relative;
   flex: 0 0 auto;
@@ -1908,6 +1914,11 @@ html:is([data-strip-pos="left"], [data-strip-pos="right"]) .strip-card {
   block-size: 100%;
   object-fit: cover;
   display: block;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+.strip-thumb img.is-loaded {
+  opacity: 1;
 }
 .strip-meta {
   display: flex;
@@ -2649,7 +2660,6 @@ html[data-mode="simple"] .accordion .acc-body {
 .stage:not(.is-photo-switching) .compare-frame > img,
 .stage:not(.is-photo-switching) .wipe-after > img,
 .stage:not(.is-photo-switching) .side-pane img,
-.strip-thumb img,
 .proj-thumb-card img,
 #histCanvas {
   opacity: 1;

@@ -564,6 +564,44 @@ class LiveWorkerApp:
                                 else None
                             ),
                         )
+                    elif job.kind == "export":
+                        def _on_export_progress(pct: float, stage: str) -> None:
+                            if cancel.is_cancelled() or self._tombstones.is_cancelled(job.job_id):
+                                return
+                            mapped = min(0.96, 0.20 + 0.76 * max(0.0, min(1.0, float(pct))))
+                            self._emit_result(
+                                MsgType.PROGRESS,
+                                self._make_base_result(
+                                    job, "progress", progress=round(mapped, 3), message=stage
+                                ),
+                            )
+
+                        # Do NOT pass raw unoriented/pre-wavelet full_oidn as pre_denoised;
+                        # LiveWorker still reuses warm FrameCache + FullFrameAnalysis + Metal wgpu/OIDN devices.
+                        wgpu_backend = (
+                            self._render_backend
+                            if (profile.render_backend != "cpu" and job.export_mode != "cpu")
+                            else None
+                        )
+                        export_profile = (
+                            profile.model_copy(update={"device": "cpu", "render_backend": "cpu"})
+                            if job.export_mode == "cpu"
+                            else profile
+                        )
+                        export_job = (
+                            effective_job
+                            if export_profile == profile
+                            else job.model_copy(update={"compute": export_profile})
+                        )
+                        out = self._render_job(
+                            export_job,
+                            decoded=lease.decoded,
+                            analysis=lease.analysis,
+                            cancel=cancel,
+                            on_progress=_on_export_progress,
+                            denoiser=self._denoiser,
+                            wgpu_backend=wgpu_backend,
+                        )
                     else:
                         out = self._render_job(
                             effective_job,

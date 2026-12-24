@@ -130,16 +130,13 @@ class PreviewCache:
         entry_key, _, _ = self._entry_key(cache_key, fmt)
         with self._lock:
             entry = self._entries.get(entry_key)
-            if entry is not None:
-                if entry.pending_delete:
-                    return False
-                if entry.path.is_file():
-                    return True
-                self._remove_entry_locked(entry_key)
-                self._index_dirty = True
+            if entry is None or entry.pending_delete:
                 return False
-            candidate = self.root / entry_key
-            return candidate.is_file()
+            if entry.path.is_file():
+                return True
+            self._remove_entry_locked(entry_key)
+            self._index_dirty = True
+            return False
 
     def register(
         self,

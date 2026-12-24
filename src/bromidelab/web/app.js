@@ -575,6 +575,10 @@ function applyAppSettings(next, { persistRemote = true, persistLocal = true, syn
   if (els.toggleStripBtn) {
     els.toggleStripBtn.setAttribute("aria-pressed", clean.filmstrip_pos !== "hidden" ? "true" : "false");
   }
+  if (typeof renderFilmstripWindow === "function" && els.filmstrip && store.state.photos.length > 0) {
+    stripLastStride = 0;
+    setTimeout(() => renderFilmstripWindow(), 0);
+  }
 
   if (persistLocal) {
     try {
@@ -2899,79 +2903,366 @@ function scheduleActivePhotoWarm(photo, { tilesOnly = false } = {}) {
   }, 220);
 }
 
-/* ---- Filmstrip (Film-Name Badges, Tier-1 Cache, Quarantined & Marks) ---- */
+/* ---- Filmstrip (Virtualized ±100 Overscan, Film-Name Badges, Tier-1 Cache) ---- */
+
+const FILMSTRIP_OVERSCAN = 100;
+const FILMSTRIP_GAP_PX = 8;
+const FILMSTRIP_WARM_DEBOUNCE_MS = 100;
+const mountedStripCards = new Map(); // photo_id -> HTMLElement
+const stripThumbRetries = new Map(); // photo_id -> retry count
+let stripSpacerStart = null;
+let stripSpacerEnd = null;
+let stripListenersBound = false;
+let stripResizeObserver = null;
+let stripScrollRaf = 0;
+let stripWarmTimer = null;
+let stripWarmAbort = null;
+let stripLastStride = 0;
+let stripLastVertical = false;
+let stripLastRange = { start: 0, end: -1, visStart: 0, visEnd: -1 };
+let stripLastWarmSig = "";
+
+function isStripVertical() {
+  const pos = store.state.settings.filmstrip_pos;
+  return pos === "left" || pos === "right";
+}
+
+function getStripMetrics() {
+  const el = els.filmstrip;
+  if (!el) return { vertical: false, viewport: 800, scrollPos: 0, stride: 128 };
+  const vertical = isStripVertical();
+  if (vertical !== stripLastVertical) {
+    stripLastStride = 0;
+    stripLastVertical = vertical;
+  }
+  const viewport = Math.max(120, vertical ? el.clientHeight : el.clientWidth);
+  const scrollPos = Math.max(0, vertical ? el.scrollTop : el.scrollLeft);
+  if (!stripLastStride) {
+    const sample = mountedStripCards.values().next().value;
+    if (sample) {
+      const rect = sample.getBoundingClientRect();
+      const dim = vertical ? rect.height : rect.width;
+      if (dim >= 40) stripLastStride = dim + FILMSTRIP_GAP_PX;
+    }
+  }
+  if (!stripLastStride) {
+    const fallback = vertical ? Math.max(76, (el.clientWidth - 16) / 1.38) : 132;
+    stripLastStride = fallback + FILMSTRIP_GAP_PX;
+  }
+  return { vertical, viewport, scrollPos, stride: stripLastStride };
+}
+
+function ensureStripSpacers() {
+  if (!els.filmstrip) return;
+  if (!stripSpacerStart) {
+    stripSpacerStart = document.createElement("div");
+    stripSpacerStart.className = "strip-spacer";
+    stripSpacerStart.setAttribute("aria-hidden", "true");
+  }
+  if (!stripSpacerEnd) {
+    stripSpacerEnd = document.createElement("div");
+    stripSpacerEnd.className = "strip-spacer";
+    stripSpacerEnd.setAttribute("aria-hidden", "true");
+  }
+  if (stripSpacerStart.parentElement !== els.filmstrip) {
+    els.filmstrip.prepend(stripSpacerStart);
+  }
+  if (stripSpacerEnd.parentElement !== els.filmstrip) {
+    els.filmstrip.append(stripSpacerEnd);
+  }
+}
+
+function applySpacerSize(spacer, px, vertical) {
+  if (!spacer) return;
+  if (px <= 0) {
+    spacer.hidden = true;
+    spacer.style.inlineSize = "";
+    spacer.style.blockSize = "";
+    return;
+  }
+  spacer.hidden = false;
+  if (vertical) {
+    spacer.style.inlineSize = "100%";
+    spacer.style.blockSize = `${Math.round(px)}px`;
+  } else {
+    spacer.style.inlineSize = `${Math.round(px)}px`;
+    spacer.style.blockSize = "100%";
+  }
+}
+
+function createFilmstripCard(p) {
+  const card = document.createElement("div");
+  card.className = "strip-card";
+  card.dataset.photoId = p.photo_id;
+  card.tabIndex = 0;
+  card.setAttribute("role", "option");
+
+  const thumb = document.createElement("div");
+  thumb.className = "strip-thumb";
+  const img = document.createElement("img");
+  img.alt = "";
+  img.decoding = "async";
+  img.addEventListener("load", () => {
+    if (img.naturalWidth > 0) {
+      img.classList.add("is-loaded");
+      stripThumbRetries.delete(p.photo_id);
+      delete img.dataset.failedKey;
+    } else {
+      img.classList.remove("is-loaded");
+    }
+  });
+  img.addEventListener("error", () => {
+    const failedKey = img.dataset.key || "";
+    img.classList.remove("is-loaded");
+    img.removeAttribute("src");
+    if (failedKey) img.dataset.failedKey = failedKey;
+    const tries = stripThumbRetries.get(p.photo_id) || 0;
+    if (tries < 2 && mountedStripCards.get(p.photo_id) === card) {
+      stripThumbRetries.set(p.photo_id, tries + 1);
+      setTimeout(() => {
+        if (mountedStripCards.get(p.photo_id) === card) {
+          const latest = store.photoById(p.photo_id);
+          if (latest) updateFilmstripCard(latest, card);
+        }
+      }, tries === 0 ? 350 : 1000);
+    }
+  });
+  thumb.appendChild(img);
+
+  const qBadge = document.createElement("span");
+  qBadge.className = "strip-quarantine-badge";
+  qBadge.textContent = "⚠";
+  qBadge.title = p.error || "Photo quarantined (decode failed)";
+  qBadge.hidden = !p.quarantined;
+  thumb.appendChild(qBadge);
+
+  const markBtn = document.createElement("button");
+  markBtn.type = "button";
+  markBtn.className = "strip-mark-btn";
+  markBtn.textContent = "✓";
+  markBtn.setAttribute("aria-label", `Mark ${p.name} for export`);
+  markBtn.setAttribute("aria-pressed", "false");
+  markBtn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const latest = store.photoById(p.photo_id) || p;
+    void toggleExportMark(latest);
+  });
+  markBtn.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") ev.stopPropagation();
+  });
+  thumb.appendChild(markBtn);
+
+  const meta = document.createElement("div");
+  meta.className = "strip-meta";
+  const nameWrap = document.createElement("span");
+  nameWrap.className = "strip-name-wrap";
+  const dot = document.createElement("span");
+  dot.className = "strip-stock-dot";
+  const filmLabel = document.createElement("span");
+  filmLabel.className = "strip-name";
+  nameWrap.append(dot, filmLabel);
+  const badgesEl = document.createElement("span");
+  badgesEl.className = "strip-badges";
+  meta.append(nameWrap, badgesEl);
+
+  card.append(thumb, meta);
+  card.addEventListener("click", () => selectPhoto(p.photo_id));
+  card.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " ") {
+      ev.preventDefault();
+      selectPhoto(p.photo_id);
+    }
+  });
+  return card;
+}
+
+function scheduleThumbWindowWarm({ immediate = false } = {}) {
+  if (!store.state.hasActiveProject || !store.state.photos.length) return;
+  if (store.state.settings.filmstrip_pos === "hidden") return;
+  if (stripWarmTimer) {
+    clearTimeout(stripWarmTimer);
+    stripWarmTimer = null;
+  }
+  const run = () => {
+    stripWarmTimer = null;
+    const photos = store.state.photos;
+    const { start, end, visStart, visEnd } = stripLastRange;
+    if (end < start || !photos.length) return;
+    // Order visible items FIRST so on-screen cards win over ±100 overscan cards.
+    const orderedIds = [];
+    for (let i = visStart; i <= visEnd; i += 1) {
+      const ph = photos[i];
+      if (ph && !ph.quarantined && !ph.urls?.thumb) orderedIds.push(ph.photo_id);
+    }
+    for (let i = start; i <= end; i += 1) {
+      if (i >= visStart && i <= visEnd) continue;
+      const ph = photos[i];
+      if (ph && !ph.quarantined && !ph.urls?.thumb) orderedIds.push(ph.photo_id);
+    }
+    if (!orderedIds.length) return;
+    const sig = `${start}:${end}:${visStart}:${visEnd}:${orderedIds.length}:${orderedIds[0]}:${orderedIds[orderedIds.length - 1]}`;
+    if (sig === stripLastWarmSig) return;
+    stripLastWarmSig = sig;
+    if (stripWarmAbort) {
+      try { stripWarmAbort.abort(); } catch {}
+    }
+    stripWarmAbort = new AbortController();
+    void api.warmThumbWindow(orderedIds, { maxJobs: Math.min(250, orderedIds.length), signal: stripWarmAbort.signal }).catch(() => {});
+  };
+  if (immediate) run();
+  else stripWarmTimer = setTimeout(run, FILMSTRIP_WARM_DEBOUNCE_MS);
+}
+
+function renderFilmstripWindow({ immediateWarm = false } = {}) {
+  if (!els.filmstrip) return;
+  const photos = store.state.photos;
+  const total = photos.length;
+  if (total === 0 || store.state.settings.filmstrip_pos === "hidden") {
+    for (const [pid, card] of mountedStripCards.entries()) {
+      const img = card.querySelector(".strip-thumb img");
+      if (img?.dataset.key) mediaCache.thumbs.abortKey(img.dataset.key);
+      card.remove();
+      mountedStripCards.delete(pid);
+    }
+    mediaCache.thumbs.replacePinned([]);
+    applySpacerSize(stripSpacerStart, 0, false);
+    applySpacerSize(stripSpacerEnd, 0, false);
+    stripLastRange = { start: 0, end: -1, visStart: 0, visEnd: -1 };
+    return;
+  }
+
+  ensureStripSpacers();
+  const { vertical, viewport, scrollPos, stride } = getStripMetrics();
+  const visStart = Math.max(0, Math.min(total - 1, Math.floor(scrollPos / stride)));
+  const visEnd = Math.max(visStart, Math.min(total - 1, Math.ceil((scrollPos + viewport) / stride)));
+  const start = Math.max(0, visStart - FILMSTRIP_OVERSCAN);
+  const end = Math.min(total - 1, visEnd + FILMSTRIP_OVERSCAN);
+
+  stripLastRange = { start, end, visStart, visEnd };
+
+  const keepIds = new Set();
+  for (let i = start; i <= end; i += 1) keepIds.add(photos[i].photo_id);
+
+  // Unmount cards outside [start, end] and cancel their in-flight thumbnail fetches.
+  for (const [pid, card] of mountedStripCards.entries()) {
+    if (!keepIds.has(pid)) {
+      const img = card.querySelector(".strip-thumb img");
+      if (img?.dataset.key && !img.dataset.key.includes("/api/media/")) {
+        mediaCache.thumbs.abortKey(img.dataset.key);
+      }
+      card.remove();
+      mountedStripCards.delete(pid);
+    }
+  }
+
+  // Build / reorder active window between spacers cleanly.
+  const activePinnedKeys = [];
+  let cursor = stripSpacerStart.nextSibling;
+  for (let i = start; i <= end; i += 1) {
+    const p = photos[i];
+    let card = mountedStripCards.get(p.photo_id);
+    if (!card) {
+      card = createFilmstripCard(p);
+      mountedStripCards.set(p.photo_id, card);
+    }
+    if (card !== cursor) {
+      els.filmstrip.insertBefore(card, cursor || stripSpacerEnd);
+    } else {
+      cursor = cursor.nextSibling;
+    }
+    updateFilmstripCard(p, card);
+    const imgKey = card.querySelector(".strip-thumb img")?.dataset.key;
+    if (imgKey && !imgKey.includes("/api/media/")) activePinnedKeys.push(imgKey);
+  }
+
+  // Pin strictly the mounted window's blob URLs so evicted items release memory cleanly.
+  mediaCache.thumbs.replacePinned(activePinnedKeys);
+
+  const startPx = start > 0 ? Math.max(0, start * stride - FILMSTRIP_GAP_PX) : 0;
+  const remainingAfter = total - 1 - end;
+  const endPx = remainingAfter > 0 ? Math.max(0, remainingAfter * stride - FILMSTRIP_GAP_PX) : 0;
+  applySpacerSize(stripSpacerStart, startPx, vertical);
+  applySpacerSize(stripSpacerEnd, endPx, vertical);
+
+  // Calibrate stride once cards are in layout.
+  const firstCard = mountedStripCards.get(photos[start].photo_id);
+  if (firstCard) {
+    const rect = firstCard.getBoundingClientRect();
+    const dim = vertical ? rect.height : rect.width;
+    if (dim >= 40) stripLastStride = dim + FILMSTRIP_GAP_PX;
+  }
+
+  scheduleThumbWindowWarm({ immediate: immediateWarm });
+}
+
+function bindFilmstripListeners() {
+  if (stripListenersBound || !els.filmstrip) return;
+  stripListenersBound = true;
+  els.filmstrip.addEventListener(
+    "scroll",
+    () => {
+      if (stripScrollRaf) return;
+      stripScrollRaf = setTimeout(() => {
+        stripScrollRaf = 0;
+        renderFilmstripWindow();
+      }, 16);
+    },
+    { passive: true }
+  );
+  if (typeof ResizeObserver === "function") {
+    stripResizeObserver = new ResizeObserver(() => {
+      stripLastStride = 0;
+      renderFilmstripWindow();
+    });
+    stripResizeObserver.observe(els.filmstrip);
+  }
+}
+
+function scrollFilmstripToPhoto(photoId) {
+  if (!els.filmstrip) return;
+  const idx = store.state.photos.findIndex((p) => p.photo_id === photoId);
+  if (idx < 0) return;
+  const { vertical, viewport, stride } = getStripMetrics();
+  const targetStart = idx * stride;
+  const curPos = vertical ? els.filmstrip.scrollTop : els.filmstrip.scrollLeft;
+  const cardSize = Math.max(40, stride - FILMSTRIP_GAP_PX);
+  let nextPos = curPos;
+  if (targetStart < curPos) {
+    nextPos = Math.max(0, targetStart);
+  } else if (targetStart + cardSize > curPos + viewport) {
+    nextPos = Math.max(0, targetStart + cardSize - viewport);
+  }
+  if (Math.abs(nextPos - curPos) > 1) {
+    if (vertical) els.filmstrip.scrollTop = nextPos;
+    else els.filmstrip.scrollLeft = nextPos;
+  }
+  renderFilmstripWindow();
+}
 
 function renderFilmstrip() {
   if (!els.filmstrip) return;
-  els.filmstrip.innerHTML = "";
-  for (const p of store.state.photos) {
-    const card = document.createElement("div");
-    card.className = "strip-card";
-    card.dataset.photoId = p.photo_id;
-    card.tabIndex = 0;
-    card.setAttribute("role", "option");
-
-    const thumb = document.createElement("div");
-    thumb.className = "strip-thumb";
-    const img = document.createElement("img");
-    img.alt = "";
-    img.loading = "lazy";
-    img.addEventListener("error", () => {
-      if (img.dataset.key) img.dataset.failedKey = img.dataset.key;
-    });
-    thumb.appendChild(img);
-
-    const qBadge = document.createElement("span");
-    qBadge.className = "strip-quarantine-badge";
-    qBadge.textContent = "⚠";
-    qBadge.title = p.error || "Photo quarantined (decode failed)";
-    qBadge.hidden = !p.quarantined;
-    thumb.appendChild(qBadge);
-
-    const markBtn = document.createElement("button");
-    markBtn.type = "button";
-    markBtn.className = "strip-mark-btn";
-    markBtn.textContent = "✓";
-    markBtn.setAttribute("aria-label", `Mark ${p.name} for export`);
-    markBtn.setAttribute("aria-pressed", "false");
-    markBtn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      void toggleExportMark(p);
-    });
-    markBtn.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") ev.stopPropagation();
-    });
-    thumb.appendChild(markBtn);
-
-    const meta = document.createElement("div");
-    meta.className = "strip-meta";
-    const nameWrap = document.createElement("span");
-    nameWrap.className = "strip-name-wrap";
-    const dot = document.createElement("span");
-    dot.className = "strip-stock-dot";
-    const filmLabel = document.createElement("span");
-    filmLabel.className = "strip-name";
-    nameWrap.append(dot, filmLabel);
-    const badgesEl = document.createElement("span");
-    badgesEl.className = "strip-badges";
-    meta.append(nameWrap, badgesEl);
-
-    card.append(thumb, meta);
-    card.addEventListener("click", () => selectPhoto(p.photo_id));
-    card.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") {
-        ev.preventDefault();
-        selectPhoto(p.photo_id);
-      }
-    });
-    els.filmstrip.appendChild(card);
-    updateFilmstripCard(p, card);
+  bindFilmstripListeners();
+  if (stripWarmTimer) {
+    clearTimeout(stripWarmTimer);
+    stripWarmTimer = null;
   }
+  if (stripWarmAbort) {
+    try { stripWarmAbort.abort(); } catch {}
+    stripWarmAbort = null;
+  }
+  for (const [, card] of mountedStripCards.entries()) card.remove();
+  mountedStripCards.clear();
+  stripThumbRetries.clear();
+  stripLastStride = 0;
+  stripLastWarmSig = "";
+  els.filmstrip.innerHTML = "";
+  ensureStripSpacers();
+  renderFilmstripWindow({ immediateWarm: true });
   syncFilmstripSelectionUI();
 }
 
 function updateFilmstripCard(p, cardEl = null) {
-  const card = cardEl || els.filmstrip?.querySelector(`.strip-card[data-photo-id="${p.photo_id}"]`);
+  const card = cardEl || mountedStripCards.get(p.photo_id);
   if (!card) return;
   const stockId = p.state?.edits?.stock_id || "neutral";
   const stock = store.stockById(stockId);
@@ -3030,17 +3321,23 @@ function updateFilmstripCard(p, cardEl = null) {
     img.dataset.key = thumbUrl;
     delete img.dataset.failedKey;
     if (thumbUrl.includes("/api/media/")) {
-      // Immutable HTTP-cached URLs work directly with loading="lazy" and avoid revoked blob URLs.
-      img.src = thumbUrl;
+      // Immutable HTTP-cached 320px URL: never revoked, instant paint.
+      if (img.getAttribute("src") !== thumbUrl) {
+        img.classList.remove("is-loaded");
+        img.src = thumbUrl;
+      }
     } else {
       const hit = mediaCache.get("thumbs", thumbUrl);
       if (hit) {
-        mediaCache.thumbs.pinKey(thumbUrl);
-        img.src = hit;
+        if (img.getAttribute("src") !== hit) {
+          img.classList.remove("is-loaded");
+          img.src = hit;
+        }
       } else {
+        img.classList.remove("is-loaded");
+        img.removeAttribute("src");
         void mediaCache.ensure("thumbs", thumbUrl, thumbUrl, { photoId: p.photo_id }).then((objUrl) => {
-          if (objUrl && img.dataset.key === thumbUrl) {
-            mediaCache.thumbs.pinKey(thumbUrl);
+          if (objUrl && mountedStripCards.get(p.photo_id) === card && img.dataset.key === thumbUrl) {
             img.src = objUrl;
           }
         });
@@ -3054,8 +3351,8 @@ function syncFilmstripSelectionUI() {
   els.photoIndexLabel.textContent = store.state.photos.length ? `${Math.max(1, idx + 1)} / ${store.state.photos.length}` : "0 / 0";
   els.prevPhotoBtn.disabled = idx <= 0;
   els.nextPhotoBtn.disabled = idx < 0 || idx >= store.state.photos.length - 1;
-  for (const card of els.filmstrip?.querySelectorAll(".strip-card") || []) {
-    const active = card.dataset.photoId === store.state.activePhotoId;
+  for (const [pid, card] of mountedStripCards.entries()) {
+    const active = pid === store.state.activePhotoId;
     card.classList.toggle("active", active);
     card.setAttribute("aria-selected", active ? "true" : "false");
   }
@@ -3092,14 +3389,20 @@ async function batchSetExportMarks(marked) {
   const ids = store.state.photos.map((p) => p.photo_id);
   const prevMarks = store.state.photos.map((p) => [p, Boolean(p.state.marked_for_export)]);
   for (const p of store.state.photos) p.state.marked_for_export = marked;
-  for (const p of store.state.photos) updateFilmstripCard(p);
+  for (const [pid, card] of mountedStripCards.entries()) {
+    const p = store.photoById(pid);
+    if (p) updateFilmstripCard(p, card);
+  }
   syncExportMarksUI();
   try {
     await api.batchExportMark(marked, ids, store.state.sessionToken);
   } catch (err) {
     for (const [p, prev] of prevMarks) {
       p.state.marked_for_export = prev;
-      updateFilmstripCard(p);
+    }
+    for (const [pid, card] of mountedStripCards.entries()) {
+      const p = store.photoById(pid);
+      if (p) updateFilmstripCard(p, card);
     }
     syncExportMarksUI();
     showToast(`Batch mark failed: ${err.message}`, "danger");
@@ -3249,8 +3552,7 @@ function selectPhoto(photoId) {
   maybeApplySimpleAutoNr(p, { push: true });
   scheduleActivePhotoWarm(p);
 
-  const card = els.filmstrip?.querySelector(`.strip-card[data-photo-id="${p.photo_id}"]`);
-  card?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  scrollFilmstripToPhoto(p.photo_id);
 }
 
 /* ---- Actions: Section Reset, Batch Apply, Export (+ Cancel) ---- */
@@ -3608,7 +3910,7 @@ async function openProjectByPath(folderPath) {
     // Flush any pending edits in the previous project BEFORE switching!
     if (cropMode) exitCropMode(true);
     await store.flushPendingEdits();
-    await api.openProject(clean, store.state.sessionToken);
+    const opened = await api.openProject(clean, store.state.sessionToken);
     stopExportPoll();
     if (els.runExportBtn) els.runExportBtn.disabled = false;
     if (els.cancelExportBtn) els.cancelExportBtn.hidden = true;
@@ -3617,7 +3919,7 @@ async function openProjectByPath(folderPath) {
     clearRoiOverlay();
     mediaCache.clearAll();
     if (els.projectDialog.open) els.projectDialog.close();
-    await loadWorkspaceData();
+    await loadWorkspaceData({ initialPhotos: Array.isArray(opened?.photos) ? opened.photos : null });
     hideSessionConflict();
   } catch (err) {
     setProjError(err.message || "Could not open folder.");
@@ -3941,7 +4243,7 @@ function syncEmptyWorkspace() {
   }
 }
 
-async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = false, initialCfg = null } = {}) {
+async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = false, initialCfg = null, initialPhotos = null } = {}) {
   cancelActivePhotoWarm();
   const cfg = initialCfg || await api.getConfig();
   store.state.bootId = cfg.boot_id || "";
@@ -3976,7 +4278,7 @@ async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = f
     return;
   }
 
-  const photos = await api.getPhotos();
+  const photos = Array.isArray(initialPhotos) ? initialPhotos : await api.getPhotos();
   store.state.photos = Array.isArray(photos) ? photos : [];
   for (const p of store.state.photos) {
     store.setUndoMeta(p.photo_id, p.can_undo, p.can_redo);
@@ -3987,13 +4289,8 @@ async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = f
   if (store.state.photos.length > 0) {
     const keepId = preserveActive && store.photoById(store.state.activePhotoId) ? store.state.activePhotoId : store.state.photos[0].photo_id;
     selectPhoto(keepId);
-    // Warm uncached photos strictly as a background task (never shows blocking spinner!).
-    if (store.state.photos.some((p) => p.cached === false && !p.quarantined)) {
-      store.setBgBusy("bg_prep", "Warming RAW cache in background…");
-      void api.warmProject().catch(() => {}).finally(() => {
-        setTimeout(() => store.clearBgBusy("bg_prep"), 600);
-      });
-    }
+    // Warm strictly the visible filmstrip + ±100 overscan window instead of queuing 10k jobs!
+    scheduleThumbWindowWarm({ immediate: true });
   } else {
     store.state.activePhotoId = null;
     applyExifStrip(null);

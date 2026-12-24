@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import struct
 from typing import Protocol
 
 import numpy as np
@@ -23,6 +24,73 @@ class CodecPort(Protocol):
         exif_bytes: bytes | None = None,
         max_edge: int | None = None,
     ) -> tuple[bytes, str, int, int]: ...
+
+
+def splice_jpeg_exif(jpeg_bytes: bytes, exif_bytes: bytes | None) -> bytes | None:
+    """Splice normalized EXIF APP1 payload into a JPEG bitstream in pure Python.
+
+    Keeps an existing APP0 (JFIF) marker first when present, replaces any existing
+    EXIF APP1 marker so metadata is never duplicated, and returns None on any
+    malformed stream or oversized (>64 KiB) EXIF segment.
+    """
+    if not jpeg_bytes or not exif_bytes or len(jpeg_bytes) < 4 or jpeg_bytes[:2] != b"\xff\xd8":
+        return None
+    payload = (
+        exif_bytes if exif_bytes.startswith(b"Exif\x00\x00") else (b"Exif\x00\x00" + exif_bytes)
+    )
+    app1_len = len(payload) + 2
+    if app1_len > 0xFFFF:
+        return None
+    app1 = b"\xff\xe1" + struct.pack(">H", app1_len) + payload
+
+    out = bytearray(jpeg_bytes[:2])
+    pos = 2
+    inserted = False
+    n = len(jpeg_bytes)
+    while pos < n:
+        if jpeg_bytes[pos] != 0xFF:
+            return None
+        marker_start = pos
+        while pos < n and jpeg_bytes[pos] == 0xFF:
+            pos += 1
+        if pos >= n:
+            return None
+        marker = jpeg_bytes[pos]
+        pos += 1
+        if marker in (0xDA, 0xD9) or marker == 0x00:
+            if not inserted:
+                out.extend(app1)
+                inserted = True
+            out.extend(jpeg_bytes[marker_start:])
+            return bytes(out)
+        if 0xD0 <= marker <= 0xD7 or marker == 0x01:
+            out.extend(jpeg_bytes[marker_start:pos])
+            continue
+        if pos + 2 > n:
+            return None
+        mlen = struct.unpack(">H", jpeg_bytes[pos : pos + 2])[0]
+        if mlen < 2 or pos + mlen > n:
+            return None
+        seg_payload_start = pos + 2
+        seg_end = pos + mlen
+        if marker == 0xE0 and not inserted:
+            out.extend(jpeg_bytes[marker_start:seg_end])
+            out.extend(app1)
+            inserted = True
+        elif (
+            marker == 0xE1
+            and jpeg_bytes[seg_payload_start : seg_payload_start + 6] == b"Exif\x00\x00"
+        ):
+            if not inserted:
+                out.extend(app1)
+                inserted = True
+        else:
+            if not inserted:
+                out.extend(app1)
+                inserted = True
+            out.extend(jpeg_bytes[marker_start:seg_end])
+        pos = seg_end
+    return None
 
 
 def normalize_exif_orientation(exif_bytes: bytes | None) -> bytes | None:
@@ -112,7 +180,7 @@ class PillowCodec:
             )
             if safe_exif:
                 save_kwargs["exif"] = safe_exif
-            elif fmt_low in ("jpg", "jpeg"):
+            if fmt_low in ("jpg", "jpeg"):
                 try:
                     import cv2
 
@@ -128,8 +196,15 @@ class PillowCodec:
                         ],
                     )
                     if ok:
-                        out_w, out_h = im.size
-                        return encoded.tobytes(), mime, int(out_w), int(out_h)
+                        raw_jpg = encoded.tobytes()
+                        if safe_exif:
+                            spliced = splice_jpeg_exif(raw_jpg, safe_exif)
+                            if spliced is not None:
+                                out_w, out_h = im.size
+                                return spliced, mime, int(out_w), int(out_h)
+                        else:
+                            out_w, out_h = im.size
+                            return raw_jpg, mime, int(out_w), int(out_h)
                 except Exception:
                     pass
 

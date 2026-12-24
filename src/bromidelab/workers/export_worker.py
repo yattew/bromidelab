@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -114,11 +115,11 @@ def _atomic_write_checked(
 class _ActiveExport:
     job_id: str
     cancel: Any
-    thread: threading.Thread | None = None
+    t0: float = 0.0
 
 
 class ExportWorkerApp:
-    """Single-flight full-resolution export subprocess driven strictly by frozen JobSpec.edits."""
+    """Overlapped 3-stage full-resolution export subprocess driven strictly by frozen JobSpec.edits."""
 
     def __init__(
         self,
@@ -155,16 +156,52 @@ class ExportWorkerApp:
         self._render_job = render_job
         self._denoiser = make_denoiser("oidn_subgrid")
 
+        # Lazy WebGPU backend (initialized only on first GPU-mode export, circuit-breaker fallback to CPU).
+        self._wgpu_backend: Any = None
+        self._wgpu_lock = threading.Lock()
+        self._wgpu_disabled = False
+
         self._profile_lock = threading.Lock()
         self._profile = profile
         self._tombstones = _CancelTombstones(_TOMBSTONE_MAX)
         self._jobs_lock = threading.Lock()
-        self._active: _ActiveExport | None = None
+        self._max_concurrent = 2
+        self._active_jobs: dict[str, _ActiveExport] = {}
+        self._render_lock = threading.Lock()
+        self._decode_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="export-decode")
+        self._render_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="export-render")
+        self._encode_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="export-encode")
         self._shutting_down = False
 
         self._loop: asyncio.AbstractEventLoop | None = None
         self._send_queue: asyncio.Queue[IpcEnvelope | None] | None = None
         self._shutdown_event: asyncio.Event | None = None
+
+    def _get_wgpu_backend(self, *, export_mode: str, profile: ComputeProfile) -> Any:
+        if (
+            export_mode == "cpu"
+            or profile.device == "cpu"
+            or profile.render_backend == "cpu"
+            or self._wgpu_disabled
+        ):
+            return None
+        with self._wgpu_lock:
+            if self._wgpu_disabled:
+                return None
+            if self._wgpu_backend is None:
+                try:
+                    from bromidelab.adapters.wgpu_backend import WgpuRenderBackend
+
+                    self._wgpu_backend = WgpuRenderBackend()
+                except Exception as exc:
+                    print(
+                        f"WgpuRenderBackend init failed; falling back to CPU export: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    self._wgpu_disabled = True
+                    return None
+            return self._wgpu_backend
 
     def _get_profile(self) -> ComputeProfile:
         with self._profile_lock:
@@ -179,6 +216,14 @@ class ExportWorkerApp:
                 self._denoiser.release_device()
             except Exception:
                 pass
+        if profile.device == "cpu" or profile.render_backend == "cpu":
+            with self._wgpu_lock:
+                backend = self._wgpu_backend
+            if backend is not None:
+                try:
+                    backend.release_device()
+                except Exception:
+                    pass
 
     def _enqueue_threadsafe(self, env: IpcEnvelope) -> None:
         loop = self._loop
@@ -219,18 +264,18 @@ class ExportWorkerApp:
         if not self._shutting_down:
             self._shutting_down = True
             with self._jobs_lock:
-                active = self._active
-            if active is not None:
-                self._tombstones.mark(active.job_id)
-                active.cancel.cancel()
+                active = list(self._active_jobs.values())
+            for item in active:
+                self._tombstones.mark(item.job_id)
+                item.cancel.cancel()
         if set_event and self._shutdown_event is not None:
             self._shutdown_event.set()
 
     def _cancel_job(self, job_id: str) -> None:
         self._tombstones.mark(job_id)
         with self._jobs_lock:
-            active = self._active
-        if active is not None and active.job_id == job_id:
+            active = self._active_jobs.get(job_id)
+        if active is not None:
             active.cancel.cancel()
 
     def _dispatch_job(self, job: JobSpec) -> None:
@@ -242,48 +287,77 @@ class ExportWorkerApp:
             return
 
         cancel = self._CancelToken(predicate=lambda: self._tombstones.is_cancelled(job.job_id))
-        active = _ActiveExport(job_id=job.job_id, cancel=cancel)
+        active = _ActiveExport(job_id=job.job_id, cancel=cancel, t0=time.perf_counter())
         with self._jobs_lock:
-            if self._active is not None and not self._active.cancel.is_cancelled():
+            busy = sum(1 for item in self._active_jobs.values() if not item.cancel.is_cancelled())
+            if busy >= self._max_concurrent:
                 self._emit_result(
                     MsgType.FAILED,
                     self._make_base_result(
                         job,
                         "failed",
-                        error=f"Export worker busy with {self._active.job_id}",
+                        error=f"Export worker busy ({busy}/{self._max_concurrent})",
                         message="export_busy",
                     ),
                 )
                 return
-            self._active = active
+            self._active_jobs[job.job_id] = active
 
-        t = threading.Thread(
-            target=self._run_export_thread,
-            args=(job, active, cancel),
-            name=f"export-{job.job_id[:10]}",
-            daemon=True,
-        )
-        active.thread = t
-        t.start()
+        try:
+            self._decode_pool.submit(self._stage_decode, job, active, cancel)
+        except RuntimeError:
+            self._release_active(active)
+            self._emit_result(
+                MsgType.CANCELLED,
+                self._make_base_result(job, "cancelled", message="worker_shutting_down"),
+            )
 
     def _release_active(self, active: _ActiveExport) -> None:
         with self._jobs_lock:
-            if self._active is active:
-                self._active = None
+            if self._active_jobs.get(active.job_id) is active:
+                self._active_jobs.pop(active.job_id, None)
 
-    def _run_export_thread(self, job: JobSpec, active: _ActiveExport, cancel: Any) -> None:
-        t0 = time.perf_counter()
+    def _finish_cancelled(self, job: JobSpec, active: _ActiveExport, exc: BaseException) -> None:
+        elapsed_ms = (time.perf_counter() - active.t0) * 1000.0
+        self._release_active(active)
+        self._emit_result(
+            MsgType.CANCELLED,
+            self._make_base_result(
+                job,
+                "cancelled",
+                elapsed_ms=round(elapsed_ms, 2),
+                message=str(exc) or "cancelled",
+            ),
+        )
 
-        def _on_progress(pct: float, stage: str) -> None:
-            if cancel.is_cancelled() or self._tombstones.is_cancelled(job.job_id):
-                return
-            # Map runner progress [0..1] onto [0.20..0.96] after full-res decode/analyze.
-            mapped = min(0.96, 0.20 + 0.76 * max(0.0, min(1.0, float(pct))))
-            self._emit_result(
-                MsgType.PROGRESS,
-                self._make_base_result(job, "progress", progress=round(mapped, 3), message=stage),
+    def _finish_failed(self, job: JobSpec, active: _ActiveExport, exc: BaseException) -> None:
+        traceback.print_exc(file=sys.stderr)
+        elapsed_ms = (time.perf_counter() - active.t0) * 1000.0
+        self._release_active(active)
+        self._emit_result(
+            MsgType.FAILED,
+            self._make_base_result(
+                job,
+                "failed",
+                elapsed_ms=round(elapsed_ms, 2),
+                error=f"{type(exc).__name__}: {exc}",
+                message=str(exc),
+            ),
+        )
+
+    def _job_compute_profile(self, job: JobSpec) -> ComputeProfile:
+        base_profile = self._get_profile()
+        if job.export_mode == "cpu":
+            cpu_threads = (
+                base_profile.max_threads
+                if base_profile.max_threads > 0
+                else max(2, (os.cpu_count() or 4) // 2)
             )
+            return ComputeProfile(device="cpu", max_threads=cpu_threads, render_backend="cpu")
+        return base_profile
 
+    def _stage_decode(self, job: JobSpec, active: _ActiveExport, cancel: Any) -> None:
+        """Stage A: Full-resolution decode + scene analysis (overlaps with Stage B of photo N-1)."""
         try:
             cancel.raise_if_cancelled("entry")
             if self._tombstones.is_cancelled(job.job_id):
@@ -291,9 +365,8 @@ class ExportWorkerApp:
             if not job.artifact_path:
                 raise ValueError(f"Export job {job.job_id} missing artifact_path")
 
-            profile = self._get_profile()
-            self._apply_thread_cap(profile)
-            effective_job = job.model_copy(update={"compute": profile})
+            job_profile = self._job_compute_profile(job)
+            self._apply_thread_cap(job_profile)
 
             self._emit_result(
                 MsgType.PROGRESS,
@@ -301,7 +374,7 @@ class ExportWorkerApp:
             )
             decoded = self._decode_source(
                 job.source_path,
-                compute=profile,
+                compute=job_profile,
                 cancel=cancel,
                 half_size=False,
             )
@@ -318,18 +391,72 @@ class ExportWorkerApp:
                 orig_w=decoded.width,
                 orig_h=decoded.height,
             )
+            cancel.raise_if_cancelled("pre_render_submit")
+            try:
+                self._render_pool.submit(
+                    self._stage_render, job, active, cancel, job_profile, decoded, analysis
+                )
+            except RuntimeError:
+                raise self._CancelledError("worker_shutting_down")
+        except self._CancelledError as exc:
+            self._finish_cancelled(job, active, exc)
+        except Exception as exc:
+            self._finish_failed(job, active, exc)
 
-            cancel.raise_if_cancelled("pre_render")
-            out = self._render_job(
-                effective_job,
-                decoded=decoded,
-                analysis=analysis,
-                cancel=cancel,
-                on_progress=_on_progress,
-                denoiser=self._denoiser,
+    def _stage_render(
+        self,
+        job: JobSpec,
+        active: _ActiveExport,
+        cancel: Any,
+        job_profile: ComputeProfile,
+        decoded: Any,
+        analysis: Any,
+    ) -> None:
+        """Stage B: Single render lane (OIDN + wgpu/CPU + encode bytes)."""
+        def _on_progress(pct: float, stage: str) -> None:
+            if cancel.is_cancelled() or self._tombstones.is_cancelled(job.job_id):
+                return
+            mapped = min(0.96, 0.20 + 0.76 * max(0.0, min(1.0, float(pct))))
+            self._emit_result(
+                MsgType.PROGRESS,
+                self._make_base_result(job, "progress", progress=round(mapped, 3), message=stage),
             )
 
+        try:
+            cancel.raise_if_cancelled("pre_render")
+            wgpu_backend = self._get_wgpu_backend(export_mode=job.export_mode, profile=job_profile)
+            if wgpu_backend is not None and job_profile.render_backend == "auto":
+                job_profile = job_profile.model_copy(update={"render_backend": "wgpu"})
+            elif wgpu_backend is None and job_profile.render_backend != "cpu":
+                job_profile = job_profile.model_copy(update={"render_backend": "cpu"})
+            effective_job = job.model_copy(update={"compute": job_profile})
+
+            with self._render_lock:
+                self._apply_thread_cap(job_profile)
+                out = self._render_job(
+                    effective_job,
+                    decoded=decoded,
+                    analysis=analysis,
+                    cancel=cancel,
+                    on_progress=_on_progress,
+                    denoiser=self._denoiser,
+                    wgpu_backend=wgpu_backend,
+                )
+
             cancel.raise_if_cancelled("post_render")
+            try:
+                self._encode_pool.submit(self._stage_encode, job, active, cancel, out)
+            except RuntimeError:
+                raise self._CancelledError("worker_shutting_down")
+        except self._CancelledError as exc:
+            self._finish_cancelled(job, active, exc)
+        except Exception as exc:
+            self._finish_failed(job, active, exc)
+
+    def _stage_encode(self, job: JobSpec, active: _ActiveExport, cancel: Any, out: Any) -> None:
+        """Stage C: Atomic temp -> fsync -> tombstone check -> os.replace() + DONE."""
+        try:
+            cancel.raise_if_cancelled("pre_write")
             dest = Path(job.artifact_path)
             size_bytes = _atomic_write_checked(
                 dest,
@@ -339,7 +466,7 @@ class ExportWorkerApp:
                 tombstones=self._tombstones,
                 cancelled_exc=self._CancelledError,
             )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            elapsed_ms = (time.perf_counter() - active.t0) * 1000.0
             self._release_active(active)
             self._emit_result(
                 MsgType.DONE,
@@ -361,33 +488,9 @@ class ExportWorkerApp:
                 ),
             )
         except self._CancelledError as exc:
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self._release_active(active)
-            self._emit_result(
-                MsgType.CANCELLED,
-                self._make_base_result(
-                    job,
-                    "cancelled",
-                    elapsed_ms=round(elapsed_ms, 2),
-                    message=str(exc) or "cancelled",
-                ),
-            )
+            self._finish_cancelled(job, active, exc)
         except Exception as exc:
-            traceback.print_exc(file=sys.stderr)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self._release_active(active)
-            self._emit_result(
-                MsgType.FAILED,
-                self._make_base_result(
-                    job,
-                    "failed",
-                    elapsed_ms=round(elapsed_ms, 2),
-                    error=f"{type(exc).__name__}: {exc}",
-                    message=str(exc),
-                ),
-            )
-        finally:
-            self._release_active(active)
+            self._finish_failed(job, active, exc)
 
     async def _sender_loop(self, conn: UdsConnection, queue: asyncio.Queue[IpcEnvelope | None]) -> None:
         while True:
@@ -408,7 +511,8 @@ class ExportWorkerApp:
             except asyncio.TimeoutError:
                 pass
             with self._jobs_lock:
-                busy = self._active is not None
+                active_count = len(self._active_jobs)
+                busy = active_count > 0
             prof = self._get_profile()
             self._enqueue_threadsafe(
                 make_envelope(
@@ -416,6 +520,7 @@ class ExportWorkerApp:
                     {
                         "pid": os.getpid(),
                         "busy": busy,
+                        "active_jobs": active_count,
                         "device": prof.device,
                         "max_threads": prof.max_threads,
                         "rss_mb": _rss_mb(),
@@ -519,10 +624,11 @@ class ExportWorkerApp:
         recv_task = asyncio.create_task(self._recv_loop(conn, self._shutdown_event), name="export-recv")
         await self._shutdown_event.wait()
 
-        with self._jobs_lock:
-            active = self._active
-        if active is not None and active.thread is not None:
-            active.thread.join(timeout=0.5)
+        for pool in (self._decode_pool, self._render_pool, self._encode_pool):
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
 
         for task in (recv_task, hb_task, wd_task):
             task.cancel()
@@ -535,6 +641,13 @@ class ExportWorkerApp:
             sender_task.cancel()
             await asyncio.gather(sender_task, return_exceptions=True)
 
+        with self._wgpu_lock:
+            backend = self._wgpu_backend
+        if backend is not None:
+            try:
+                backend.release_device()
+            except Exception:
+                pass
         try:
             self._denoiser.release_device()
         except Exception:

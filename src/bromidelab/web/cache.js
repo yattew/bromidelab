@@ -20,6 +20,8 @@ class LruTier {
     this._generation = 0;
     /** @type {AbortController} aborted on clear() to cancel pre-switch fetches */
     this._abortCtrl = new AbortController();
+    /** @type {Map<string, AbortController>} per-key controllers for cancel-on-scroll */
+    this._keyAborts = new Map();
   }
 
   get(key) {
@@ -91,6 +93,28 @@ class LruTier {
     if (key) this.pinned.delete(key);
   }
 
+  replacePinned(keys) {
+    this.pinned.clear();
+    if (keys) {
+      for (const k of keys) {
+        if (k) this.pinned.add(k);
+      }
+    }
+    this._evictIfNeeded();
+  }
+
+  abortKey(key) {
+    const ctrl = this._keyAborts.get(key);
+    if (ctrl) {
+      this._keyAborts.delete(key);
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   async ensure(key, url, { photoId = null, signal = undefined } = {}) {
     if (!key || !url) return null;
     const hit = this.get(key);
@@ -103,24 +127,34 @@ class LruTier {
 
     const gen = this._generation;
     const tierSignal = this._abortCtrl.signal;
+    const keyCtrl = new AbortController();
+    this._keyAborts.set(key, keyCtrl);
+    const signals = [tierSignal, keyCtrl.signal];
+    if (signal) signals.push(signal);
     const combinedSignal =
-      signal && typeof AbortSignal.any === "function"
-        ? AbortSignal.any([tierSignal, signal])
-        : (signal || tierSignal);
+      typeof AbortSignal.any === "function"
+        ? AbortSignal.any(signals)
+        : (signal || keyCtrl.signal);
 
     const promise = (async () => {
       try {
         const resp = await fetch(url, { signal: combinedSignal, cache: "default" });
-        if (gen !== this._generation) return null;
+        if (gen !== this._generation || keyCtrl.signal.aborted) return null;
         if (resp.status === 204 || resp.status === 202 || !resp.ok) return null;
+        const ctype = (resp.headers.get("content-type") || "").toLowerCase();
+        if (ctype && !ctype.startsWith("image/")) return null;
         const blob = await resp.blob();
-        if (gen !== this._generation) return null;
+        if (gen !== this._generation || keyCtrl.signal.aborted) return null;
         if (!blob || blob.size === 0) return null;
+        if (blob.type && !blob.type.toLowerCase().startsWith("image/")) return null;
         return this.set(key, blob, photoId);
       } catch (err) {
         if (err && err.name === "AbortError") return null;
         return null;
       } finally {
+        if (this._keyAborts.get(key) === keyCtrl) {
+          this._keyAborts.delete(key);
+        }
         if (this.inflight.get(key) === promise) {
           this.inflight.delete(key);
         }
@@ -156,6 +190,7 @@ class LruTier {
     this._abortCtrl = new AbortController();
     this.pinned.clear();
     this.inflight.clear();
+    this._keyAborts.clear();
     this.latestByPhoto.clear();
     for (const entry of this.entries.values()) {
       try {
@@ -169,7 +204,7 @@ class LruTier {
 }
 
 export class MediaCache {
-  constructor({ maxThumbs = 240, maxSwitching = 72, maxTiles = 480 } = {}) {
+  constructor({ maxThumbs = 420, maxSwitching = 72, maxTiles = 480 } = {}) {
     this.thumbs = new LruTier(maxThumbs);
     this.switching = new LruTier(maxSwitching);
     this.tiles = new LruTier(maxTiles);

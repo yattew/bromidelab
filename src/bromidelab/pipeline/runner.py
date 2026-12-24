@@ -6,6 +6,7 @@ from collections.abc import Callable
 import math
 from pathlib import Path
 import time
+from typing import Any
 
 import cv2
 import numpy as np
@@ -273,8 +274,31 @@ def render_job(
     on_progress: Callable[[float, str], None] | None = None,
     denoiser: DenoiserPort | None = None,
     codec: CodecPort | None = None,
+    wgpu_backend: Any | None = None,
+    pre_denoised: np.ndarray | None = None,
 ) -> StageOutput:
     """Execute the strict aligned 9-stage atomic pipeline for one JobSpec."""
+    if (
+        job.kind == "export"
+        and wgpu_backend is not None
+        and job.compute.render_backend == "wgpu"
+    ):
+        from bromidelab.pipeline.export_gpu import render_export_gpu
+
+        gpu_out = render_export_gpu(
+            job,
+            decoded=decoded,
+            analysis=analysis,
+            cancel=cancel,
+            on_progress=on_progress,
+            denoiser=denoiser,
+            codec=codec,
+            wgpu_backend=wgpu_backend,
+            pre_denoised=pre_denoised,
+        )
+        if gpu_out is not None:
+            return gpu_out
+
     apply_thread_cap(job.compute)
     active_denoiser = denoiser or _get_default_denoiser()
     active_codec = codec or _DEFAULT_CODEC
@@ -450,7 +474,14 @@ def render_job(
     t0 = time.perf_counter()
     _check_cancel(cancel, "denoise")
     _emit_progress(on_progress, 0.34, "denoise")
-    if edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3:
+    if (
+        (edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3)
+        and pre_denoised is not None
+        and pre_denoised.shape == patch.shape
+        and pre_denoised.dtype == np.float32
+    ):
+        patch = np.ascontiguousarray(pre_denoised, dtype=np.float32)
+    elif edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3:
         patch = active_denoiser.denoise(
             patch,
             chroma_nr=edits.chroma_nr,

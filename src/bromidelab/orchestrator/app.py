@@ -86,6 +86,13 @@ class RemoveProjectRequest(BaseModel):
     folder_path: str
 
 
+class WarmWindowRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    photo_ids: list[str] = Field(default_factory=list)
+    max_jobs: int = Field(default=240, ge=1, le=300)
+
+
 class SessionSeqRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -408,6 +415,13 @@ def create_app(
     async def warm_project() -> Response:
         try:
             return _json_no_store(await svc.warm_project())
+        except NotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/api/projects/warm-window")
+    async def warm_window(req: WarmWindowRequest) -> Response:
+        try:
+            return _json_no_store(await svc.warm_thumb_window(req.photo_ids, max_jobs=req.max_jobs))
         except NotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 

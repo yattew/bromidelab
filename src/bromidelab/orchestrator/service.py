@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from bromidelab.caches.export_store import ExportOutputStore
@@ -792,7 +792,7 @@ class OrchestratorService:
             self.queues.cancel_job(spec.job_id)
             self._abort_spec(key, spec, error="Project stopped", status="cancelled")
 
-    async def open_project(self, folder_path: str, *, session_token: str = "", auto_warm_thumbs: bool = True) -> dict[str, Any]:
+    async def open_project(self, folder_path: str, *, session_token: str = "", auto_warm_thumbs: bool = False) -> dict[str, Any]:
         tok = (session_token or "").strip()
         prev_proj = self._active_project
         if prev_proj is not None:
@@ -815,7 +815,7 @@ class OrchestratorService:
             self.sessions.claim_session(key, requested_token=tok, force=False)
 
         if auto_warm_thumbs:
-            self._enqueue_project_thumbs(opened, key, max_jobs=len(opened.photos))
+            self._enqueue_project_thumbs(opened, key, max_jobs=min(len(opened.photos), 240))
 
         return {
             "project_id": opened.project_id,
@@ -885,6 +885,8 @@ class OrchestratorService:
         )
 
     def _photo_urls(self, entry: PhotoEntry, edits: EditParams) -> dict[str, str]:
+        if self.preview_cache.entry_count == 0:
+            return {}
         urls: dict[str, str] = {}
         q_edge = self.settings.preview_quality_edge()
         checks: tuple[tuple[str, JobKind, int, bool], ...] = (
@@ -963,6 +965,7 @@ class OrchestratorService:
         artifact_path: Path | None = None,
         force_reanalyze: bool = False,
         export_id: str | None = None,
+        export_mode: Literal["gpu", "cpu"] = "gpu",
     ) -> JobSpec:
         if kind == "original_preview":
             edits = neutral_edits_preserving_geometry(edits)
@@ -1025,6 +1028,7 @@ class OrchestratorService:
             max_edge=max_edge,
             force_reanalyze=force_reanalyze,
             export_id=export_id,
+            export_mode=export_mode,
         )
 
     def _record_job_meta(self, spec: JobSpec) -> None:
@@ -1188,6 +1192,62 @@ class OrchestratorService:
         if count > 0:
             self._schedule_dispatch(key, "live")
         return count
+
+    async def warm_thumb_window(self, photo_ids: list[str], *, max_jobs: int = 240) -> dict[str, Any]:
+        """Queue uncached 320px thumbnails strictly for the visible + overscan window."""
+        proj, key, store = self._require_project()
+        session_epoch = self.sessions.session_epoch(key)
+        cap = max(1, min(300, int(max_jobs)))
+        ordered_unique: list[str] = []
+        seen: set[str] = set()
+        for raw_id in photo_ids:
+            pid = str(raw_id or "").strip()
+            if not pid or pid in seen or pid not in proj.by_id:
+                continue
+            seen.add(pid)
+            ordered_unique.append(pid)
+            if len(ordered_unique) >= cap:
+                break
+
+        keep_set = set(ordered_unique)
+        dropped = self.queues.prune_pending_thumbs(key, keep_set)
+        for dspec in dropped:
+            self._job_meta.pop(dspec.job_id, None)
+            self._send_retried.pop(dspec.job_id, None)
+
+        queued = 0
+        for pid in ordered_unique:
+            if store.is_quarantined(pid):
+                continue
+            entry = proj.by_id[pid]
+            edits = store.snapshot_edits(pid)
+            ck = self._job_cache_key(entry, "thumb", edits, quality_edge=320)
+            if self.preview_cache.exists(ck):
+                continue
+            rev = store.get_photo_rev(pid)
+            spec = self._make_job_spec(
+                entry=entry,
+                kind="thumb",
+                lane="thumb",
+                edits=edits,
+                photo_rev=rev,
+                session_epoch=session_epoch,
+                quality_edge=320,
+            )
+            try:
+                self.queues.enqueue(key, spec)
+                self._record_job_meta(spec)
+                queued += 1
+            except QueueBackpressureError:
+                break
+        if queued > 0:
+            self._schedule_dispatch(key, "live")
+        return {
+            "project_id": proj.project_id,
+            "requested": len(ordered_unique),
+            "queued_thumbs": queued,
+            "pruned_thumbs": len(dropped),
+        }
 
     async def warm_project(self) -> dict[str, Any]:
         proj, key, store = self._require_project()
@@ -2192,6 +2252,17 @@ class OrchestratorService:
 
         # Pre-allocate destinations and populate ALL batch.items before submitting or failing any item,
         # preventing premature export_done and leaking reservations on invalid out_dir.
+        # Option C (single-photo warm fast path): route single-photo GPU exports through an already-ready
+        # LiveWorker so warm full-res decode, OIDN base cache, and wgpu backend are reused immediately.
+        live_ready = (
+            self.supervisor.has_worker(key, "live")
+            and bool(self.supervisor.status(key).get("live", {}).get("ready"))
+        )
+        export_lane: LaneName = (
+            "interactive"
+            if (len(targets) == 1 and req.export_mode == "gpu" and live_ready)
+            else "export"
+        )
         allocated_dests: list[Path] = []
         planned_specs: list[JobSpec] = []
         quarantined_job_ids: list[str] = []
@@ -2224,7 +2295,7 @@ class OrchestratorService:
                 spec = self._make_job_spec(
                     entry=entry,
                     kind="export",
-                    lane="export",
+                    lane=export_lane,
                     edits=frozen_edits,
                     photo_rev=rev,
                     session_epoch=session_epoch,
@@ -2233,6 +2304,7 @@ class OrchestratorService:
                     max_edge=req.max_edge,
                     artifact_path=dest,
                     export_id=export_id,
+                    export_mode=req.export_mode,
                 )
                 batch.items[spec.job_id] = {
                     "job_id": spec.job_id,

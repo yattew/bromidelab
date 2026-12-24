@@ -251,6 +251,12 @@ export const resetAll = (sessionToken = "") =>
     body: sessionToken ? { session_token: sessionToken } : undefined,
   });
 export const warmProject = () => requestJson("/api/projects/warm", { method: "POST" });
+export const warmThumbWindow = (photoIds, { maxJobs = 240, signal = undefined } = {}) =>
+  requestJson("/api/projects/warm-window", {
+    method: "POST",
+    body: { photo_ids: photoIds, max_jobs: maxJobs },
+    signal,
+  });
 export const warmPhoto = (photoId) =>
   requestJson(`/api/photos/${encodeURIComponent(photoId)}/warm`, { method: "POST" });
 export const cancelJob = (jobId) =>
