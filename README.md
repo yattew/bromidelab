@@ -87,14 +87,9 @@ uv run bromidelab app --gpu --source /path/to/your/photos
 uv run bromidelab app --cpu --source /path/to/your/photos
 ```
 
-### Web Server & Headless CLI
+### Headless CLI
 
 ```bash
-# Start backend Orchestrator + web UI without Electron (http://127.0.0.1:8765)
-uv run bromidelab ui --source /path/to/your/photos
-uv run bromidelab ui --gpu --source /path/to/your/photos
-uv run bromidelab ui --cpu --source /path/to/your/photos
-
 # List all 29 film simulations
 uv run bromidelab stocks
 
@@ -102,28 +97,7 @@ uv run bromidelab stocks
 uv run bromidelab render /path/to/your/photos --stock kodak_gold_200 --modern --out out/render
 ```
 
-Other helpful `app` flags: `--port 8765`, `--cdp-port 9222` (`0` disables), `--dev` (opens DevTools), `--ui-url http://localhost:5173`.
-
-## Measured Live Tile Performance (`v0.1beta`)
-
-Measured on **Apple M4 (Metal)** using a 24 MP Sony `.ARW` (`4024×6024`, 24× L0 `512×512` tiles, 4 worker threads, warm pipelines):
-
-| Scenario | Pre-DAG Baseline | CPU DAG | `wgpu` Metal (`--gpu`) |
-|---|---:|---:|---:|
-| Cached stock swap after NR | 132.6 ms | 74.4 ms | **41.7 ms** (3.18×) |
-| Contrast / vibrance / saturation | 162.9 ms | 94.3 ms | **40.9 ms** (3.98×) |
-| Kodak Gold 200 switch | 192.8 ms | 103.9 ms | **52.8 ms** (3.65×) |
-| Kodak Portra 160 switch | 176.3 ms | 104.0 ms | **58.7 ms** (3.00×) |
-| LomoChrome Purple switch | 195.9 ms | 109.8 ms | **56.7 ms** (3.45×) |
-| Bloom + Halation | 196.6 ms | 127.9 ms | **73.6 ms** (2.67×) |
-| Zoom neutral (default sharpen=25) | 158.5 ms | 130.9 ms | **104.5 ms** (1.52×) |
-| Capture Sharpen (65) | 162.1 ms | 133.6 ms | **102.1 ms** (1.59×) |
-| Exposure EV tweak | 190.1 ms | 188.0 ms | **152.2 ms** (1.25×) |
-| Dehaze + tone recovery | 216.1 ms | 211.3 ms | **193.6 ms** (1.12×) |
-
-Pre-JPEG raw parity across all tested scenarios is **52.59–63.70 dB PSNR (`max_diff = 1/255`)** against the CPU DAG.
-
-*Note:* Cold RAW decode (`~680 ms`), cold OIDN denoise (`~3.5 s`), Clarity (`~588 ms`), and non-tiled fit/crop previews (`97–139 ms`) still run on CPU/OIDN. See [docs/roadmap.md](docs/roadmap.md) for planned optimizations.
+Other helpful `app` flags: `--port 8765`, `--cdp-port 9222` (`0` disables), `--dev` (opens DevTools).
 
 ## Documentation
 
@@ -138,6 +112,18 @@ Pre-JPEG raw parity across all tested scenarios is **52.59–63.70 dB PSNR (`max
 ```bash
 uv run python -m unittest tests/test_v5_integration.py -v
 ```
+
+## Roadmap
+
+Upcoming items tracked for future beta builds (full details & GPU optimization notes in [docs/roadmap.md](docs/roadmap.md)):
+
+- **HEIC / HEIF support**: Import (and optional export) via `pillow-heif`, JPEG thumbnails for Chromium, and Display P3 → sRGB ICC conversion.
+- **macOS close-to-Dock lifecycle**: Clicking the red close button closes the current project window while keeping the app alive in the Dock; clicking the Dock icon opens a fresh **Select Project** launcher window (`Cmd+Q` quits completely).
+- **Windows support** (DX12/Vulkan via `wgpu` + native folder picker).
+- **Windows `.zip` download** (standalone bundle, no Python/Node required).
+- **Windows 1-line install** (PowerShell installer + Start Menu shortcut + CLI on `PATH`).
+- **Linux support** (Vulkan via `wgpu` + native folder picker).
+- **Linux one-click generic install** (App/desktop entry + CLI symlink).
 
 ## License
 

@@ -13,6 +13,16 @@ Why current `wgpu` speedups are `1.2–4.0×` instead of `10×+`: cached tile sh
 5. **Pre-cache `decode` + `OIDN` base on disk/memory** — addresses the two largest remaining cold costs: full RAW decode (`~680 ms`) and cold OIDN denoising (`~3.5 s`).
 6. **Tune `defer` destruction for evicted VRAM checkpoints** — guard against destroying an evicted `lin_core`/`post_optics` buffer while another slot's in-flight command buffer still references it under extreme LRU pressure.
 
+## Backlog / TODO
+
+- **HEIC / HEIF import (and optional export)**: Add `pillow-heif`, allow `.heic`/`.heif` in `contracts.py`, register opener in `adapters/decoder.py` (and `codec.py` if exporting), serve JPEG thumbnails (since Electron Chromium cannot natively render raw `.heic`), and convert Display P3 ICC profile to sRGB. (~15 lines, ~5–10 MB zip size increase.)
+- **macOS close-to-Dock lifecycle (new launcher on reopen)**: On macOS, clicking the red close button closes the active window/project instance while keeping the app alive in the Dock (instead of exiting). Clicking the Dock icon (`activate`) opens a fresh **Select Project** launcher window. `Cmd+Q` / Dock → Quit performs the full graceful backend shutdown. (~25 lines in `electron/main.js`.)
+- **Windows support**: Validate `wgpu` (DX12/Vulkan), `pyoidn`, `rawpy`, and replace `osascript` folder picker with a cross-platform dialog.
+- **Windows `.zip` download**: Standalone Windows bundle with embedded Python + Electron + 1-command CLI.
+- **Windows 1-line install**: PowerShell installer setting up app shortcut, cache dir, and `PATH`.
+- **Linux support**: Validate `wgpu` (Vulkan), `pyoidn`, `rawpy`, and non-`osascript` folder picker.
+- **Linux one-click generic install**: Generic installer script creating `.desktop` launcher + CLI symlink.
+
 ## Known `v0.1beta` Issues
 
 - **`fgBusy` spinner can get stuck**: Observed in an earlier 39.7-minute automated soak test after heavy export/reload sequences; unrelated to the CPU DAG / `wgpu` migration.
