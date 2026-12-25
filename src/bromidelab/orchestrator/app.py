@@ -679,7 +679,7 @@ def create_app(
         except NotFoundError:
             return Response(status_code=404, headers=_NO_STORE_HEADERS)
         if res is None:
-            return Response(status_code=404, headers=_NO_STORE_HEADERS)
+            return Response(status_code=204, headers=_NO_STORE_HEADERS)
         blob, mime = res
         return Response(
             content=blob,

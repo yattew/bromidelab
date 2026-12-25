@@ -293,11 +293,11 @@ def _phase_metadata(
     tuple[float, float, float, float],
 ]:
     """Build per-2x2-phase (black_level, inv_range, wb_scale, sat_raw, sat_norm)."""
-    bl_raw = list(getattr(raw, "black_level_per_channel", (0, 0, 0, 0)))
+    bl_raw = list(getattr(raw, "black_level_per_channel", None) or (0, 0, 0, 0))
     if len(bl_raw) < 4:
         bl_raw = (bl_raw + [0.0] * 4)[:4]
     wl_global = float(getattr(raw, "white_level", 65535))
-    wl_per_ch = list(getattr(raw, "camera_white_level_per_channel", ()))
+    wl_per_ch = list(getattr(raw, "camera_white_level_per_channel", None) or ())
     raw_pat = _visible_bayer_pattern(raw)
     if raw_pat is None:
         raw_pat = raw.raw_pattern
