@@ -142,7 +142,7 @@ class ExportOutputStore:
         with self._lock:
             self._reserved.discard(resolved)
 
-    def record_export(self, export_id: str, entry: dict[str, Any]) -> None:
+    def record_export(self, export_id: str, entry: dict[str, Any], *, persist: bool = True) -> None:
         """Record export metadata by export_id without ever evicting exported files."""
         copy = dict(entry)
         with self._lock:
@@ -154,7 +154,8 @@ class ExportOutputStore:
                         self._reserved.discard(str(Path(raw_path).expanduser().resolve()))
                     except OSError:
                         self._reserved.discard(raw_path)
-            self._persist_locked()
+            if persist:
+                self._persist_locked()
 
     def get_export(self, export_id: str) -> dict[str, Any] | None:
         with self._lock:

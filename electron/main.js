@@ -1,7 +1,7 @@
 "use strict";
 
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require("electron");
-const { spawn } = require("child_process");
+const { app, BrowserWindow, Menu, dialog, ipcMain, session } = require("electron");
+const { execFile, spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
 const net = require("net");
@@ -24,7 +24,7 @@ function readAppVersion() {
       // ignore missing file
     }
   }
-  return "v0.1-beta";
+  return "v0.2-beta";
 }
 
 const APP_VERSION = readAppVersion();
@@ -89,10 +89,14 @@ let shutdownInProgress = false;
 let shutdownDone = false;
 let isReopening = false;
 let pendingStopPromise = null;
+let pendingRestartPromise = null;
+let pendingForwardedSource = null;
+let windowAllClosedSeq = 0;
 let backendCrashListener = null;
 let currentAppearance = {
   transparentMode: false,
   blurEnabled: true,
+  blurRadius: 16,
   blurType: "under-window",
 };
 
@@ -110,7 +114,10 @@ function getCliArg(name, argv = process.argv) {
 
 function parseOptions() {
   const host = "127.0.0.1";
-  const rawPort = getCliArg("port") || process.env.BROMIDELAB_PORT || "8765";
+  const rawPort = String(getCliArg("port") || process.env.BROMIDELAB_PORT || "8765").trim();
+  if (!/^\d+$/.test(rawPort)) {
+    throw new Error(`Invalid port value: ${rawPort}`);
+  }
   const port = Number.parseInt(rawPort, 10);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`Invalid port value: ${rawPort}`);
@@ -133,6 +140,12 @@ function parseOptions() {
   const explicitCdp = getCliArg("cdp-port") || process.env.BROMIDELAB_CDP_PORT;
   const rawCdp = explicitCdp !== undefined ? explicitCdp : devMode ? "9222" : "0";
   const cdpPort = String(rawCdp).trim() || "0";
+  if (cdpPort !== "0") {
+    const cdpNum = /^\d+$/.test(cdpPort) ? Number.parseInt(cdpPort, 10) : NaN;
+    if (!Number.isInteger(cdpNum) || cdpNum < 1 || cdpNum > 65535) {
+      throw new Error(`Invalid CDP port value: ${cdpPort}`);
+    }
+  }
 
   return {
     host,
@@ -257,7 +270,11 @@ function probeHealth(url) {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk) => {
-        if (body.length < 4096) body += chunk;
+        body += chunk;
+        if (body.length > 65536) {
+          req.destroy();
+          finish(false);
+        }
       });
       res.on("end", () => {
         try {
@@ -309,16 +326,27 @@ function findFreePort(host) {
   });
 }
 
+const MAX_LINE_BUFFER_CHARS = 16 * 1024;
+const MAX_LOG_LINE_CHARS = 1024;
+
+function isProcRunning(proc) {
+  return Boolean(proc && proc.exitCode === null && proc.signalCode === null);
+}
+
 function attachLineReader(stream, onLine) {
   if (!stream) return;
   let buffer = "";
   stream.setEncoding("utf8");
   stream.on("data", (chunk) => {
     buffer += chunk;
-    const lines = buffer.split(/\r?\n/);
+    const lines = buffer.split(/\r\n|\n|\r/);
     buffer = lines.pop() ?? "";
     for (const line of lines) {
       if (line) onLine(line);
+    }
+    if (buffer.length > MAX_LINE_BUFFER_CHARS) {
+      onLine(buffer);
+      buffer = "";
     }
   });
   stream.on("end", () => {
@@ -331,7 +359,7 @@ async function probeBackendReady(host, port) {
   return probeHealth(`http://${host}:${port}/api/health`);
 }
 
-function waitForBackendReady(proc, host, port, recentLogs) {
+function waitForBackendReady(proc, host, port, recentLogs, startSeq = windowAllClosedSeq) {
   const healthUrl = `http://${host}:${port}/api/health`;
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -366,7 +394,7 @@ function waitForBackendReady(proc, host, port, recentLogs) {
     };
 
     const onExit = (code, signal) => {
-      if (isQuitting) {
+      if (isQuitting || windowAllClosedSeq !== startSeq) {
         fail(new Error("Startup cancelled."));
         return;
       }
@@ -383,7 +411,11 @@ function waitForBackendReady(proc, host, port, recentLogs) {
     proc.on("exit", onExit);
 
     const poll = async () => {
-      if (settled || isQuitting) return;
+      if (settled) return;
+      if (isQuitting || windowAllClosedSeq !== startSeq) {
+        fail(new Error("Startup cancelled."));
+        return;
+      }
       if (await probeBackendReady(host, port)) {
         if (!settled) {
           sendSplash("Darkroom workspace ready", 1.0);
@@ -391,7 +423,11 @@ function waitForBackendReady(proc, host, port, recentLogs) {
         }
         return;
       }
-      if (settled || isQuitting) return;
+      if (settled) return;
+      if (isQuitting || windowAllClosedSeq !== startSeq) {
+        fail(new Error("Startup cancelled."));
+        return;
+      }
       if (Date.now() >= deadline) {
         const tail = recentLogs.slice(-8).join("\n").trim();
         fail(
@@ -431,8 +467,19 @@ function attachPostStartupCrashListener(proc, recentLogs) {
   proc.once("exit", backendCrashListener);
 }
 
-async function ensureBackendRunning({ host, port, sourceDir }) {
-  if (await probeBackendReady(host, port)) {
+async function ensureBackendRunning({
+  host,
+  port,
+  sourceDir,
+  alreadyProbed = false,
+  backendUp = false,
+  startSeq = windowAllClosedSeq,
+}) {
+  const isUp = alreadyProbed ? Boolean(backendUp) : await probeBackendReady(host, port);
+  if (isQuitting || windowAllClosedSeq !== startSeq) {
+    return;
+  }
+  if (isUp) {
     ownsBackend = false;
     sendSplash("Attached to running BromideLab server…", 0.9);
     return;
@@ -493,7 +540,7 @@ async function ensureBackendRunning({ host, port, sourceDir }) {
 
   const recentLogs = [];
   const handleOutputLine = (line) => {
-    recentLogs.push(line);
+    recentLogs.push(line.slice(0, MAX_LOG_LINE_CHARS));
     if (recentLogs.length > 30) recentLogs.shift();
 
     if (line.includes("Warming preview cache")) {
@@ -506,8 +553,15 @@ async function ensureBackendRunning({ host, port, sourceDir }) {
   attachLineReader(proc.stdout, handleOutputLine);
   attachLineReader(proc.stderr, handleOutputLine);
 
-  await waitForBackendReady(proc, host, port, recentLogs);
-  if (!isQuitting && ownsBackend && proc.exitCode === null) {
+  try {
+    await waitForBackendReady(proc, host, port, recentLogs, startSeq);
+  } catch (err) {
+    if (isQuitting || windowAllClosedSeq !== startSeq) {
+      return;
+    }
+    throw err;
+  }
+  if (!isQuitting && windowAllClosedSeq === startSeq && ownsBackend && isProcRunning(proc)) {
     attachPostStartupCrashListener(proc, recentLogs);
   }
 }
@@ -570,98 +624,53 @@ function normalizeAppearance(raw, fallback = currentAppearance) {
   const src = raw && typeof raw === "object" ? raw : {};
   const rawTransparent = src.transparentMode ?? src.transparent_mode;
   const rawBlurEnabled = src.blurEnabled ?? src.blur_enabled;
+  const rawBlurRadius = src.blurRadius ?? src.blur_radius;
   const rawBlurType = src.blurType ?? src.blur_type;
+  const fallbackRadius = Number.isFinite(Number(fallback.blurRadius)) ? Number(fallback.blurRadius) : 16;
+  const parsedRadius = Number(rawBlurRadius);
   return {
     transparentMode:
       rawTransparent === undefined ? Boolean(fallback.transparentMode) : Boolean(rawTransparent),
     blurEnabled:
       rawBlurEnabled === undefined ? Boolean(fallback.blurEnabled) : Boolean(rawBlurEnabled),
+    blurRadius: Number.isFinite(parsedRadius) ? Math.max(0, Math.min(40, Math.round(parsedRadius))) : fallbackRadius,
     blurType: typeof rawBlurType === "string" ? rawBlurType : fallback.blurType,
   };
 }
 
 function applyWindowAppearance(win, appearance) {
-  const normalized = normalizeAppearance(appearance, currentAppearance);
-  currentAppearance = normalized;
-
-  const isMac = process.platform === "darwin";
-  const isWin = process.platform === "win32";
-  const winGlassSupported = isWin11MaterialSupported() && Boolean(win && typeof win.setBackgroundMaterial === "function");
-  const targetVibrancy =
-    isMac &&
-    normalized.transparentMode &&
-    normalized.blurEnabled &&
-    MACOS_VIBRANCY_MATERIALS.has(normalized.blurType)
-      ? normalized.blurType
-      : null;
-  const targetWinMaterial =
-    winGlassSupported &&
-    normalized.transparentMode &&
-    normalized.blurEnabled
-      ? WINDOWS_BACKGROUND_MATERIALS.has(normalized.blurType)
-        ? normalized.blurType
-        : "acrylic"
-      : null;
-
-  if (!win || win.isDestroyed()) {
-    return {
-      ok: false,
-      appliedVibrancy: null,
-      appliedMaterial: null,
-      supportsVibrancy: isMac,
-      supportsBackgroundMaterial: winGlassSupported,
-      transparentWindow: isMac || winGlassSupported,
-    };
-  }
-
-  try {
-    win.setBackgroundColor(isMac || targetWinMaterial ? "#00000000" : "#0f0f0e");
-  } catch {
-    // Ignore if platform rejects transparent hex background
-  }
-
-  if (isMac && typeof win.setVibrancy === "function") {
+  currentAppearance = {
+    ...normalizeAppearance(appearance, currentAppearance),
+    transparentMode: false,
+  };
+  if (win && !win.isDestroyed()) {
     try {
-      if (targetVibrancy) {
-        win.setVibrancy(targetVibrancy, { animationDuration: 120 });
-      } else {
-        win.setVibrancy(null);
-      }
+      win.setBackgroundColor("#181715");
     } catch {
+      // Ignore if platform rejects background update
+    }
+    if (process.platform === "darwin" && typeof win.setVibrancy === "function") {
       try {
-        win.setVibrancy(targetVibrancy);
+        win.setVibrancy(null);
       } catch {
         // Ignore vibrancy errors on unsupported window/OS configurations
       }
     }
-  }
-
-  if (isWin && winGlassSupported) {
-    try {
-      win.setBackgroundMaterial(targetWinMaterial || "none");
-    } catch {
-      // Ignore if Windows rejects background material
-    }
-    if (typeof win.setTitleBarOverlay === "function") {
+    if (process.platform === "win32" && typeof win.setBackgroundMaterial === "function") {
       try {
-        win.setTitleBarOverlay({
-          color: targetWinMaterial ? "#00000000" : "#161615",
-          symbolColor: "#d6d3cd",
-          height: 44,
-        });
+        win.setBackgroundMaterial("none");
       } catch {
-        // Ignore overlay update errors
+        // Ignore if Windows rejects background material
       }
     }
   }
-
   return {
-    ok: true,
-    appliedVibrancy: targetVibrancy,
-    appliedMaterial: targetWinMaterial,
-    supportsVibrancy: isMac,
-    supportsBackgroundMaterial: winGlassSupported,
-    transparentWindow: isMac || winGlassSupported,
+    ok: Boolean(win && !win.isDestroyed()),
+    appliedVibrancy: null,
+    appliedMaterial: null,
+    supportsVibrancy: false,
+    supportsBackgroundMaterial: false,
+    transparentWindow: false,
   };
 }
 
@@ -679,11 +688,17 @@ function makeEditUndoRedoItem(label, accelerator, action, ipcChannel) {
             if (!el) return false;
             if (el.isContentEditable) return true;
             const tag = el.tagName;
-            return (tag === "INPUT" || tag === "TEXTAREA") && !el.readOnly && !el.disabled;
+            if (el.readOnly || el.disabled) return false;
+            if (tag === "TEXTAREA") return true;
+            if (tag === "INPUT") {
+              return !["range", "checkbox", "radio", "button"].includes((el.type || "").toLowerCase());
+            }
+            return false;
           })()`,
           true
         )
         .catch(() => false);
+      if (!mainWin || mainWin.isDestroyed() || !wc || wc.isDestroyed()) return;
       if (isEditable) {
         if (action === "undo") wc.undo();
         else wc.redo();
@@ -749,7 +764,7 @@ function buildAppMenu() {
         makeEditUndoRedoItem("Undo", "CommandOrControl+Z", "undo", "bromide:menu-undo"),
         makeEditUndoRedoItem(
           "Redo",
-          isMac ? "Shift+CommandOrControl+Z" : "Control+Y",
+          isMac ? "Shift+CommandOrControl+Z" : "CmdOrCtrl+Shift+Z",
           "redo",
           "bromide:menu-redo"
         ),
@@ -804,15 +819,14 @@ async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initia
     minWidth: 1120,
     minHeight: 720,
     show: false,
-    transparent: isMac,
-    backgroundColor: isMac ? "#00000000" : "#0f0f0e",
+    transparent: false,
+    backgroundColor: "#181715",
     ...(HAS_ICON_PNG ? { icon: ICON_PNG } : {}),
     hasShadow: true,
     ...(isMac
       ? {
           titleBarStyle: "hiddenInset",
           trafficLightPosition: { x: 14, y: 14 },
-          visualEffectState: "active",
         }
       : {}),
     ...(isWin
@@ -869,6 +883,15 @@ async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initia
     if (mainWin === win) mainWin = null;
   });
 
+  const wc = win.webContents;
+  wc.on("did-finish-load", () => {
+    if (pendingForwardedSource && !win.isDestroyed() && !wc.isDestroyed()) {
+      const sourceDir = pendingForwardedSource;
+      pendingForwardedSource = null;
+      wc.send("bromide:menu-open-project", { sourceDir });
+    }
+  });
+
   await new Promise((resolve, reject) => {
     let settled = false;
     let fallbackTimer = null;
@@ -878,10 +901,14 @@ async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initia
         clearTimeout(fallbackTimer);
         fallbackTimer = null;
       }
-      win.removeListener("ready-to-show", onReady);
-      win.removeListener("closed", onClosed);
-      win.webContents.removeListener("did-finish-load", onDidFinishLoad);
-      win.webContents.removeListener("did-fail-load", onFail);
+      if (!win.isDestroyed()) {
+        win.removeListener("ready-to-show", onReady);
+        win.removeListener("closed", onClosed);
+      }
+      if (wc && !wc.isDestroyed()) {
+        wc.removeListener("did-finish-load", onDidFinishLoad);
+        wc.removeListener("did-fail-load", onFail);
+      }
     };
 
     const onReady = () => {
@@ -912,8 +939,8 @@ async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initia
 
     win.once("ready-to-show", onReady);
     win.once("closed", onClosed);
-    win.webContents.once("did-finish-load", onDidFinishLoad);
-    win.webContents.on("did-fail-load", onFail);
+    wc.once("did-finish-load", onDidFinishLoad);
+    wc.on("did-fail-load", onFail);
 
     win.loadURL(uiUrl).catch((err) => {
       if (settled) return;
@@ -923,9 +950,11 @@ async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initia
     });
   });
 
-  const wait = Math.max(0, MIN_SPLASH_MS - (Date.now() - splashShownAt));
-  if (wait > 0) {
-    await new Promise((resolve) => setTimeout(resolve, wait));
+  if (splashWin && !splashWin.isDestroyed()) {
+    const wait = Math.max(0, MIN_SPLASH_MS - (Date.now() - splashShownAt));
+    if (wait > 0) {
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
   }
 
   if (isQuitting || win.isDestroyed()) return;
@@ -939,15 +968,30 @@ async function createMainWindow({ uiUrl, uiOrigin, uiPathname, devMode }, initia
   }
 }
 
-function assertMainSender(ev) {
+function assertMainSender(ev, opts = options) {
   if (!mainWin || mainWin.isDestroyed() || ev?.sender !== mainWin.webContents) {
     throw new Error("Unauthorized IPC sender");
+  }
+  const frame = ev?.senderFrame;
+  if (!frame || frame !== mainWin.webContents.mainFrame) {
+    throw new Error("Unauthorized IPC frame");
+  }
+  if (opts?.uiOrigin) {
+    let frameOrigin = "";
+    try {
+      frameOrigin = new URL(frame.url || "").origin;
+    } catch {
+      frameOrigin = "";
+    }
+    if (frameOrigin !== opts.uiOrigin) {
+      throw new Error("Unauthorized IPC origin");
+    }
   }
 }
 
 function registerIpcHandlers(opts) {
   ipcMain.handle("bromide:pick-folder", async (ev) => {
-    assertMainSender(ev);
+    assertMainSender(ev, opts);
     const dialogOpts = {
       title: "Select Project Folder (Folder of Images)",
       properties: ["openDirectory"],
@@ -963,14 +1007,14 @@ function registerIpcHandlers(opts) {
   });
 
   ipcMain.handle("bromide:toggle-devtools", (ev) => {
-    assertMainSender(ev);
+    assertMainSender(ev, opts);
     if (mainWin && !mainWin.isDestroyed()) {
       mainWin.webContents.toggleDevTools();
     }
   });
 
   ipcMain.handle("bromide:app-info", (ev) => {
-    assertMainSender(ev);
+    assertMainSender(ev, opts);
     return {
       isElectron: true,
       versions: process.versions,
@@ -982,41 +1026,46 @@ function registerIpcHandlers(opts) {
   });
 
   ipcMain.handle("bromide:set-window-appearance", (ev, payload) => {
-    assertMainSender(ev);
+    assertMainSender(ev, opts);
     return applyWindowAppearance(mainWin, payload);
   });
 
   ipcMain.handle("bromide:appearance-capabilities", (ev) => {
-    assertMainSender(ev);
-    const isMac = process.platform === "darwin";
-    const winGlass = isWin11MaterialSupported() && Boolean(mainWin && typeof mainWin.setBackgroundMaterial === "function");
-    const platformBlurTypes = isMac
-      ? [...MACOS_VIBRANCY_MATERIALS]
-      : winGlass
-        ? [...WINDOWS_BACKGROUND_MATERIALS]
-        : [];
+    assertMainSender(ev, opts);
     return {
       isElectron: true,
-      isMac,
+      isMac: process.platform === "darwin",
       isWin: process.platform === "win32",
-      supportsVibrancy: isMac,
-      supportsBackgroundMaterial: winGlass,
-      transparentWindow: isMac || winGlass,
-      blurTypes: platformBlurTypes,
+      supportsVibrancy: false,
+      supportsBackgroundMaterial: false,
+      transparentWindow: false,
+      blurTypes: [],
     };
   });
 
   ipcMain.handle("bromide:restart-backend", async (ev, rawDir) => {
-    assertMainSender(ev);
-    try {
-      await stopBackend();
-      const sourceDir =
-        typeof rawDir === "string" && rawDir.trim() ? rawDir.trim() : opts.sourceDir;
-      await ensureBackendRunning({ ...opts, sourceDir });
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    assertMainSender(ev, opts);
+    if (pendingRestartPromise) {
+      return pendingRestartPromise;
     }
+    pendingRestartPromise = (async () => {
+      try {
+        await stopBackendTracked();
+        if (isQuitting) {
+          return { ok: false, error: "Application is quitting." };
+        }
+        const sourceDir =
+          typeof rawDir === "string" && rawDir.trim() ? rawDir.trim() : opts.sourceDir;
+        await ensureBackendRunning({ ...opts, sourceDir });
+        return { ok: true };
+      } catch (err) {
+        await stopBackendTracked();
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        pendingRestartPromise = null;
+      }
+    })();
+    return pendingRestartPromise;
   });
 }
 
@@ -1030,8 +1079,41 @@ function isPgidAlive(pgid) {
   }
 }
 
-function killProcessGroup(pgid, proc, signal) {
-  if (process.platform !== "win32" && pgid) {
+function killProcessGroup(pgid, proc, signal, onDone) {
+  if (process.platform === "win32") {
+    if (proc && proc.pid) {
+      try {
+        execFile(
+          "taskkill",
+          ["/PID", String(proc.pid), "/T", "/F"],
+          { windowsHide: true },
+          (err) => {
+            if (err && isProcRunning(proc)) {
+              try {
+                proc.kill(signal);
+              } catch {
+                // Ignore if already exited
+              }
+            }
+            onDone?.();
+          }
+        );
+        return;
+      } catch {
+        // Fall through to direct proc.kill if taskkill cannot be launched
+      }
+    }
+    if (proc) {
+      try {
+        proc.kill(signal);
+      } catch {
+        // Ignore if already exited
+      }
+    }
+    onDone?.();
+    return;
+  }
+  if (pgid) {
     try {
       process.kill(-pgid, signal);
       return;
@@ -1050,7 +1132,7 @@ function killProcessGroup(pgid, proc, signal) {
 function stopBackend() {
   const proc = pyProc;
   const pgid = lastBackendPgid || (process.platform !== "win32" && proc?.pid ? proc.pid : null);
-  const procAlive = Boolean(proc && proc.exitCode === null);
+  const procAlive = isProcRunning(proc);
   const pgidAlive = isPgidAlive(pgid);
 
   if (!ownsBackend || (!procAlive && !pgidAlive)) {
@@ -1063,13 +1145,19 @@ function stopBackend() {
   return new Promise((resolve) => {
     let settled = false;
     let killTimer = null;
+    let postKillTimer = null;
     let pollTimer = null;
     let escalated = false;
+    let winTaskkillPending = process.platform === "win32" && Boolean(proc && proc.pid);
 
     const cleanup = () => {
       if (killTimer) {
         clearTimeout(killTimer);
         killTimer = null;
+      }
+      if (postKillTimer) {
+        clearTimeout(postKillTimer);
+        postKillTimer = null;
       }
       if (pollTimer) {
         clearInterval(pollTimer);
@@ -1088,15 +1176,18 @@ function stopBackend() {
     };
 
     const checkGone = () => {
-      const stillProc = Boolean(proc && proc.exitCode === null);
+      const stillProc = isProcRunning(proc);
       const stillGroup = isPgidAlive(pgid);
-      if (!stillProc && !stillGroup) {
+      if (!stillProc && !stillGroup && !winTaskkillPending) {
         finish(true);
       }
     };
 
     if (proc) proc.once("exit", checkGone);
-    killProcessGroup(pgid, proc, "SIGTERM");
+    killProcessGroup(pgid, proc, "SIGTERM", () => {
+      winTaskkillPending = false;
+      checkGone();
+    });
 
     pollTimer = setInterval(checkGone, PGID_POLL_MS);
     pollTimer.unref?.();
@@ -1104,13 +1195,17 @@ function stopBackend() {
     killTimer = setTimeout(() => {
       if (settled) return;
       escalated = true;
-      if ((proc && proc.exitCode === null) || isPgidAlive(pgid)) {
-        killProcessGroup(pgid, proc, "SIGKILL");
+      if (isProcRunning(proc) || isPgidAlive(pgid)) {
+        killProcessGroup(pgid, proc, "SIGKILL", () => {
+          winTaskkillPending = false;
+          checkGone();
+        });
       }
       // Give kernel a brief moment to reap, then release caller regardless.
-      setTimeout(() => {
+      postKillTimer = setTimeout(() => {
         if (!settled && escalated) finish(!isPgidAlive(pgid));
-      }, 250).unref?.();
+      }, 250);
+      postKillTimer.unref?.();
     }, SIGKILL_GRACE_MS);
     killTimer.unref?.();
   });
@@ -1120,24 +1215,39 @@ function beginGracefulQuit() {
   if (shutdownDone || shutdownInProgress) return;
   shutdownInProgress = true;
   isQuitting = true;
-  void stopBackend().finally(() => {
+  void stopBackendTracked().finally(() => {
     shutdownDone = true;
     app.quit();
   });
 }
 
 app.on("second-instance", (_ev, argv) => {
-  const forwardedSource = getCliArg("source", argv);
-  if (forwardedSource && forwardedSource.trim() && mainWin && !mainWin.isDestroyed()) {
-    mainWin.webContents.send("bromide:menu-open-project", {
-      sourceDir: forwardedSource.trim(),
-    });
+  const forwardedSource = getCliArg("source", argv)?.trim() || "";
+  if (mainWin && !mainWin.isDestroyed()) {
+    const wc = mainWin.webContents;
+    if (forwardedSource) {
+      if (wc && !wc.isDestroyed() && !wc.isLoadingMainFrame()) {
+        wc.send("bromide:menu-open-project", { sourceDir: forwardedSource });
+      } else {
+        pendingForwardedSource = forwardedSource;
+      }
+    }
+    if (mainWin.isMinimized()) mainWin.restore();
+    mainWin.show();
+    mainWin.focus();
+    return;
   }
-  const target = mainWin && !mainWin.isDestroyed() ? mainWin : splashWin;
-  if (target && !target.isDestroyed()) {
-    if (target.isMinimized()) target.restore();
-    target.show();
-    target.focus();
+  if (forwardedSource) {
+    pendingForwardedSource = forwardedSource;
+  }
+  if (splashWin && !splashWin.isDestroyed()) {
+    if (splashWin.isMinimized()) splashWin.restore();
+    splashWin.show();
+    splashWin.focus();
+    return;
+  }
+  if (process.platform === "darwin" && !isQuitting) {
+    void launchFreshLauncherWindow();
   }
 });
 
@@ -1160,24 +1270,30 @@ async function launchFreshLauncherWindow() {
     if (isQuitting) return;
     // Open fresh Select Project launcher (do not reopen the previously closed CLI --source project).
     options.sourceDir = null;
+    let alreadyProbed = false;
+    let backendUp = false;
     const hasExplicitUiUrl = Boolean(getCliArg("ui-url") || process.env.BROMIDELAB_UI_URL);
-    if (!hasExplicitUiUrl && !(await probeBackendReady(options.host, options.port))) {
-      const free = await isPortFree(options.host, options.port);
-      if (!free) {
-        const altPort = await findFreePort(options.host);
-        if (altPort > 0) {
-          options.port = altPort;
-          options.uiUrl = `http://${options.host}:${altPort}/`;
-          options.uiOrigin = `http://${options.host}:${altPort}`;
+    if (!hasExplicitUiUrl) {
+      alreadyProbed = true;
+      backendUp = await probeBackendReady(options.host, options.port);
+      if (!backendUp) {
+        const free = await isPortFree(options.host, options.port);
+        if (!free) {
+          const altPort = await findFreePort(options.host);
+          if (altPort > 0) {
+            options.port = altPort;
+            options.uiUrl = `http://${options.host}:${altPort}/`;
+            options.uiOrigin = `http://${options.host}:${altPort}`;
+          }
         }
       }
     }
+    if (isQuitting) return;
+    const startSeq = windowAllClosedSeq;
     createSplashWindow();
-    await ensureBackendRunning(options);
-    if (isQuitting) return;
-    const initialSettings = await fetchInitialSettings(options.uiOrigin);
-    if (isQuitting) return;
-    await createMainWindow(options, initialSettings);
+    await ensureBackendRunning({ ...options, alreadyProbed, backendUp, startSeq });
+    if (isQuitting || windowAllClosedSeq !== startSeq) return;
+    await createMainWindow(options);
   } catch (err) {
     if (!isQuitting) {
       const message = err instanceof Error ? err.message : String(err);
@@ -1191,6 +1307,7 @@ async function launchFreshLauncherWindow() {
 }
 
 app.on("window-all-closed", () => {
+  windowAllClosedSeq += 1;
   if (process.platform === "darwin" && !isQuitting) {
     mainWin = null;
     splashWin = null;
@@ -1216,7 +1333,7 @@ app.on("activate", () => {
 });
 
 app.on("before-quit", (ev) => {
-  if (!shutdownDone && ownsBackend && ((pyProc && pyProc.exitCode === null) || isPgidAlive(lastBackendPgid))) {
+  if (!shutdownDone && ownsBackend && (isProcRunning(pyProc) || isPgidAlive(lastBackendPgid))) {
     ev.preventDefault();
     beginGracefulQuit();
     return;
@@ -1226,7 +1343,7 @@ app.on("before-quit", (ev) => {
 
 app.on("will-quit", () => {
   isQuitting = true;
-  if (!shutdownDone) void stopBackend();
+  if (!shutdownDone) void stopBackendTracked();
 });
 
 process.on("SIGINT", () => {
@@ -1244,6 +1361,15 @@ app
       throw optionError;
     }
 
+    if (session?.defaultSession) {
+      session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => {
+        callback(false);
+      });
+      if (typeof session.defaultSession.setPermissionCheckHandler === "function") {
+        session.defaultSession.setPermissionCheckHandler(() => false);
+      }
+    }
+
     buildAppMenu();
     if (process.platform === "darwin" && HAS_ICON_PNG && app.dock && typeof app.dock.setIcon === "function") {
       try {
@@ -1252,25 +1378,31 @@ app
         // Non-fatal if dock icon cannot be set
       }
     }
+    let alreadyProbed = false;
+    let backendUp = false;
     const hasExplicitUiUrl = Boolean(getCliArg("ui-url") || process.env.BROMIDELAB_UI_URL);
-    if (!hasExplicitUiUrl && !(await probeBackendReady(options.host, options.port))) {
-      const free = await isPortFree(options.host, options.port);
-      if (!free) {
-        const altPort = await findFreePort(options.host);
-        if (altPort > 0) {
-          options.port = altPort;
-          options.uiUrl = `http://${options.host}:${altPort}/`;
-          options.uiOrigin = `http://${options.host}:${altPort}`;
+    if (!hasExplicitUiUrl) {
+      alreadyProbed = true;
+      backendUp = await probeBackendReady(options.host, options.port);
+      if (!backendUp) {
+        const free = await isPortFree(options.host, options.port);
+        if (!free) {
+          const altPort = await findFreePort(options.host);
+          if (altPort > 0) {
+            options.port = altPort;
+            options.uiUrl = `http://${options.host}:${altPort}/`;
+            options.uiOrigin = `http://${options.host}:${altPort}`;
+          }
         }
       }
     }
     registerIpcHandlers(options);
+    if (isQuitting) return;
+    const startSeq = windowAllClosedSeq;
     createSplashWindow();
-    await ensureBackendRunning(options);
-    if (isQuitting) return;
-    const initialSettings = await fetchInitialSettings(options.uiOrigin);
-    if (isQuitting) return;
-    await createMainWindow(options, initialSettings);
+    await ensureBackendRunning({ ...options, alreadyProbed, backendUp, startSeq });
+    if (isQuitting || windowAllClosedSeq !== startSeq) return;
+    await createMainWindow(options);
   })
   .catch((err) => {
     if (!isQuitting) {
@@ -1278,7 +1410,7 @@ app
       dialog.showErrorBox("BromideLab Failed to Start", message);
     }
     isQuitting = true;
-    void stopBackend().finally(() => {
+    void stopBackendTracked().finally(() => {
       if (splashWin && !splashWin.isDestroyed()) splashWin.destroy();
       if (mainWin && !mainWin.isDestroyed()) mainWin.destroy();
       shutdownDone = true;

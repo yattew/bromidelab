@@ -9,23 +9,34 @@ if (process.platform !== "win32") {
   process.exit(0);
 }
 
+const isReleaseBuild = Boolean(process.env.BROMIDELAB_BRAND_EXE);
 const exePath =
   process.env.BROMIDELAB_BRAND_EXE ||
   path.resolve(__dirname, "..", "node_modules", "electron", "dist", "electron.exe");
 const iconPath = path.resolve(__dirname, "..", "assets", "icon.ico");
 
 if (!fs.existsSync(exePath)) {
+  if (isReleaseBuild) {
+    console.error(`[brand-windows] Target executable not found: ${exePath}`);
+    process.exit(1);
+  }
   process.exit(0);
 }
 
 const versionFile = path.resolve(__dirname, "..", "..", "VERSION");
-let displayVersion = "v0.1-beta";
+let displayVersion = "v0.2-beta";
 try {
   const val = fs.readFileSync(versionFile, "utf8").trim();
   if (val) displayVersion = val;
 } catch {
   // fallback
 }
+
+const productVersionText = displayVersion.replace(/^v/i, "");
+const versionMatch = productVersionText.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?/);
+const numericVersion = versionMatch
+  ? `${versionMatch[1]}.${versionMatch[2] ?? "0"}.${versionMatch[3] ?? "0"}.${versionMatch[4] ?? "0"}`
+  : "0.0.0.0";
 
 const args = [
   "--set-version-string", "FileDescription", "BromideLab",
@@ -34,15 +45,16 @@ const args = [
   "--set-version-string", "OriginalFilename", "BromideLab.exe",
   "--set-version-string", "CompanyName", "BromideLab",
   "--set-version-string", "LegalCopyright", "MIT-CC v1.0",
-  "--set-file-version", "0.1.0",
-  "--set-product-version", displayVersion.replace(/^v/, ""),
+  "--set-version-string", "ProductVersion", productVersionText,
+  "--set-file-version", numericVersion,
+  "--set-product-version", numericVersion,
 ];
 if (fs.existsSync(iconPath)) {
   args.push("--set-icon", iconPath);
 }
 
 async function main() {
-  const localRcedit = path.resolve(__dirname, "..", "node_modules", "rcedit", "bin", "rcedit-x64.exe");
+  const localRcedit = path.resolve(__dirname, "..", "node_modules", "rcedit", "bin", "rcedit.exe");
   if (fs.existsSync(localRcedit)) {
     execFileSync(localRcedit, [exePath, ...args], { stdio: "inherit" });
     console.log(`[brand-windows] Branded ${exePath}`);
@@ -57,14 +69,19 @@ async function main() {
       OriginalFilename: "BromideLab.exe",
       CompanyName: "BromideLab",
       LegalCopyright: "MIT-CC v1.0",
+      ProductVersion: productVersionText,
     },
-    "file-version": "0.1.0",
-    "product-version": displayVersion.replace(/^v/, ""),
+    "file-version": numericVersion,
+    "product-version": numericVersion,
     ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
   });
   console.log(`[brand-windows] Branded ${exePath}`);
 }
 
 main().catch((err) => {
+  if (isReleaseBuild) {
+    console.error(`[brand-windows] Branding failed (${err.message})`);
+    process.exit(1);
+  }
   console.warn(`[brand-windows] Skipped branding (${err.message})`);
 });

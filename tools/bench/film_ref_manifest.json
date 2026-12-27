@@ -1,0 +1,2421 @@
+{
+  "schema_version": 1,
+  "description": "Reference-only manifest of 114 visually verified digital-vs-real-film scan pairs across 20 film stocks for Suite 4 (tools/bench/suite_film_sim.py), plus 1 quarantined cinema-print caveat pair(s) excluded from baseline scoring. Binaries are NEVER committed to git; cached into gitignored .bench/corpus/film_ref/ and verified by SHA-256 with Accept: image/avif,image/webp,image/*,*/*;q=0.8.",
+  "pairs": [
+    {
+      "pair_id": "pixls_gold_pond",
+      "stock_id": "kodak_gold_200",
+      "scene": "Pond / outdoor daylight (Canon digital SOOC vs Kodak Gold 200)",
+      "source_page": "https://discuss.pixls.us/t/48707",
+      "credit": "discuss.pixls.us #48707",
+      "license_note": "CC BY-SA (discuss.pixls.us post #1); reference-only URL",
+      "digital_url": "https://d2x313g9lpht1q.cloudfront.net/original/3X/c/2/c2a8e1fb939eec61ecd22dfce31f898330d3ca9c.jpeg",
+      "digital_sha256": "838f12454ce491f5b9c2f0aadacd334f3f5135661ee0fe9501bd44b7e0a0fceb",
+      "film_url": "https://d2x313g9lpht1q.cloudfront.net/original/3X/b/4/b493509a4c0727acc5a861ebbcd2c4e59ed64aad.jpeg",
+      "film_sha256": "4fe5c2df383cf39cc736ab6557161dde511b9cfaa95bd91d4961bfb121a0e2fe",
+      "notes": "In post #1, 0V2A7101 (6720x4480 MPO) is digital SOOC (cached as pixls_gold_pond_digital.jpg) and 0V2A7304 (6270x4181 JPEG) is real Kodak Gold 200 film scan (cached as pixls_gold_pond_film.jpg)."
+    },
+    {
+      "pair_id": "ss_1001_portra400",
+      "stock_id": "kodak_portra_400",
+      "scene": "Scene 1001 (Nikon Z6 @ ISO 400 vs Kodak Portra 400)",
+      "source_page": "https://www.streetsilhouettes.com/home/2019/7/31/digital-sensors-vs-color-film-why-i-switched-to-film",
+      "credit": "Street Silhouettes (2019)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564634580060-4DULMDD85M5ROPWT2FHP/image-asset.jpeg",
+      "digital_sha256": "9e543d26c1ef8ddc612194dc7d4cf994075825216bd8fa188755d60955c9b232",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564732568509-KWHBCAGXIDUEY4LIM83G/image-asset.jpeg",
+      "film_sha256": "667156d4f572643062d37d46e9463f56e945a84926f144ef013a4095292bfd5b"
+    },
+    {
+      "pair_id": "ss_1002_portra400",
+      "stock_id": "kodak_portra_400",
+      "scene": "Scene 1002 (Canon EOS-R @ ISO 400 vs Kodak Portra 400)",
+      "source_page": "https://www.streetsilhouettes.com/home/2019/7/31/digital-sensors-vs-color-film-why-i-switched-to-film",
+      "credit": "Street Silhouettes (2019)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564756238939-9TXZT4TXLEO812XZT4AI/03-EOS-1002.jpg",
+      "digital_sha256": "63bc25a1fd62b5a20abd5eb007e51794639cdbb0f390c10e91f56e9d61ebe411",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564794997764-DA0BFYOGBNWN2COO9X8X/07-Provia-1002.jpg",
+      "film_sha256": "b26c4e0759397d77447b217755f0f69a245618d9eadae0210dc05bc57a734780",
+      "notes": "Source filename has typo '07-Provia-1002.jpg'; visually verified alt label on source page is Kodak Portra 400."
+    },
+    {
+      "pair_id": "ss_1005_portra400",
+      "stock_id": "kodak_portra_400",
+      "scene": "Scene 1005 (Leica M10 @ ISO 400 vs Kodak Portra 400)",
+      "source_page": "https://www.streetsilhouettes.com/home/2019/7/31/digital-sensors-vs-color-film-why-i-switched-to-film",
+      "credit": "Street Silhouettes (2019)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564734817035-3ENK1PC96XMMUHS0RG3H/image-asset.jpeg",
+      "digital_sha256": "9865fcde82f5ae1d7f82e03f7463e0bce5fae18d5e7ee0c92c12ec8b898a84ea",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564734870154-LICBSI6WEDJSH389T3NJ/07-Portra-1005.jpg",
+      "film_sha256": "a8d41987316894853a6d45e29f978a3cbc605bd8a1a05d31fbc83b925a735bbd"
+    },
+    {
+      "pair_id": "ss_1001_superia400",
+      "stock_id": "fujifilm_superia_400",
+      "scene": "Scene 1001 (Nikon Z6 @ ISO 400 vs Fujifilm Superia 400)",
+      "source_page": "https://www.streetsilhouettes.com/home/2019/7/31/digital-sensors-vs-color-film-why-i-switched-to-film",
+      "credit": "Street Silhouettes (2019)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564634580060-4DULMDD85M5ROPWT2FHP/image-asset.jpeg",
+      "digital_sha256": "9e543d26c1ef8ddc612194dc7d4cf994075825216bd8fa188755d60955c9b232",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564732617114-3C0DPE0V2A12E4NLR1X8/image-asset.jpeg",
+      "film_sha256": "6339f083f728c43fe2e302db2256cf63a2b158fc67d6dbf40ceecc5ce1f7cfc4"
+    },
+    {
+      "pair_id": "ss_1002_superia400",
+      "stock_id": "fujifilm_superia_400",
+      "scene": "Scene 1002 (Canon EOS-R @ ISO 400 vs Fujifilm Superia 400)",
+      "source_page": "https://www.streetsilhouettes.com/home/2019/7/31/digital-sensors-vs-color-film-why-i-switched-to-film",
+      "credit": "Street Silhouettes (2019)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564756238939-9TXZT4TXLEO812XZT4AI/03-EOS-1002.jpg",
+      "digital_sha256": "63bc25a1fd62b5a20abd5eb007e51794639cdbb0f390c10e91f56e9d61ebe411",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564796066523-8REGECD4MIRY8Q61DF08/09-Superia-1002.jpg",
+      "film_sha256": "db33ccff94ac5aa8d43236d817a4896fd56c12fbd7e93392f78bfa960db43a36"
+    },
+    {
+      "pair_id": "ss_1005_superia400",
+      "stock_id": "fujifilm_superia_400",
+      "scene": "Scene 1005 (Leica M10 @ ISO 400 vs Fujifilm Superia 400)",
+      "source_page": "https://www.streetsilhouettes.com/home/2019/7/31/digital-sensors-vs-color-film-why-i-switched-to-film",
+      "credit": "Street Silhouettes (2019)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564734817035-3ENK1PC96XMMUHS0RG3H/image-asset.jpeg",
+      "digital_sha256": "9865fcde82f5ae1d7f82e03f7463e0bce5fae18d5e7ee0c92c12ec8b898a84ea",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5739407e7c65e49dc22407aa/1564734915623-RINBDHGD7L22IKMDRAGU/image-asset.jpeg",
+      "film_sha256": "68af17aa393bfd0bd95775a9d688bf347f4ddbe806f4623eb2543ee7e11f5afc"
+    },
+    {
+      "pair_id": "jt_p160_sweater",
+      "stock_id": "kodak_portra_160",
+      "scene": "Portrait in sweater (digital vs Kodak Portra 160)",
+      "source_page": "https://juliatrotti.com/blogs/photography/film-vs-digital-portrait-photography",
+      "credit": "Julia Trotti",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.shopify.com/s/files/1/0694/2503/7398/files/film-vs-digital-portrait-digital-03488.webp",
+      "digital_sha256": "9323b883b3c2de0750a4ef3ecf05146fec4fbe11bf5d4f5b788564bcb7c26266",
+      "film_url": "https://cdn.shopify.com/s/files/1/0694/2503/7398/files/film-vs-digital-portrait-film-27-03.webp",
+      "film_sha256": "8a96d98820bc6cf65c4301e67e346a4fbf6086f6568e93e788d0b7f63494cb08",
+      "notes": "CDN serves AVIF for digital URL when Accept includes image/avif and WebP for film URL."
+    },
+    {
+      "pair_id": "note_cp2_bike_hallway",
+      "stock_id": "kodak_colorplus_200",
+      "scene": "Bike hallway (digital vs Kodak ColorPlus 200)",
+      "source_page": "https://note.com/dailynotebook/n/nd6a5f8a87e37?hl=en",
+      "credit": "dailynotebook (note.com)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://assets.st-note.com/img/1790084345-2umF1hzLBw3nOrWxRNatDeQI.jpg",
+      "digital_sha256": "4b5c9116cd980f1e3545481906457fd0ef9b9ae731c52a0f865591c5ea230888",
+      "film_url": "https://assets.st-note.com/img/1790083997-Mrg4kj1COs0HF2RN3hybEeJd.jpg",
+      "film_sha256": "7a96d242d060611154e4e36a1944ecba6af653ee5141b3d23a6a7386ee082fb9",
+      "notes": "CDN serves full-res WebP when Accept includes image/avif,image/webp; SHA-256 matches that response."
+    },
+    {
+      "pair_id": "note_cp3_cafe",
+      "stock_id": "kodak_colorplus_200",
+      "scene": "Cafe (digital vs Kodak ColorPlus 200)",
+      "source_page": "https://note.com/dailynotebook/n/nd6a5f8a87e37?hl=en",
+      "credit": "dailynotebook (note.com)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://assets.st-note.com/img/1790082233-YBRUK2xiOeoWTDH8GmbIzZM6.jpg",
+      "digital_sha256": "8b5615e4b9b3807a309fba51846b2b3a9ad725894a143ec699ab291679000aab",
+      "film_url": "https://assets.st-note.com/img/1790082187-nZxLJQlPf8V4C2N9jpRHudti.jpg",
+      "film_sha256": "a85bf8eefc0d97dd13cdc21cc2e03b2e305557643f223631b1685a5a6f24d96f",
+      "notes": "CDN serves full-res WebP when Accept includes image/avif,image/webp; SHA-256 matches that response."
+    },
+    {
+      "pair_id": "rl_400h_d21_beach_house",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Beach house (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711426953-1W2L9UDW16EQ95JSIH1A/d21.jpg",
+      "digital_sha256": "e198d755c6501eeb8cbc1f3b26c5668b3346c3ce64a14a434ea250d1b767bb1d",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711426953-1W2L9UDW16EQ95JSIH1A/d21.jpg",
+      "film_sha256": "e198d755c6501eeb8cbc1f3b26c5668b3346c3ce64a14a434ea250d1b767bb1d",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.935
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.935
+      ],
+      "notes": "Side-by-side composite; crops split digital (left) and film (right) and trim bottom text labels."
+    },
+    {
+      "pair_id": "rl_400h_d31_tiles",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Tiles (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711426321-14AJUI39QH1YPQP555TG/d31.jpg",
+      "digital_sha256": "84e98355a63bec855972eed91bf2ccd1ea97efdc7ac9693a8b0f3353f6c247d9",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711426321-14AJUI39QH1YPQP555TG/d31.jpg",
+      "film_sha256": "84e98355a63bec855972eed91bf2ccd1ea97efdc7ac9693a8b0f3353f6c247d9",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.935
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.935
+      ],
+      "notes": "Side-by-side composite; crops split digital (left) and film (right) and trim bottom text labels."
+    },
+    {
+      "pair_id": "rl_400h_d41_flowers",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Flowers (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711428267-RT4PTEC3RXMOBXPN6RAB/d41.jpg",
+      "digital_sha256": "e44a67f2a7bf53bfe55f30af5756483df56ae785afe2b1eeb3dc1487858f1892",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711428267-RT4PTEC3RXMOBXPN6RAB/d41.jpg",
+      "film_sha256": "e44a67f2a7bf53bfe55f30af5756483df56ae785afe2b1eeb3dc1487858f1892",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.935
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.935
+      ],
+      "notes": "Side-by-side composite; crops split digital (left) and film (right) and trim bottom text labels."
+    },
+    {
+      "pair_id": "rl_400h_d51_ferry",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Ferry (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711428368-OIETPQLGUJ5V1VGK95AO/d51.jpg",
+      "digital_sha256": "f9432b95ec2ab973842e02101becc319b9146d0d0b2916776ec66fd36a821883",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711428368-OIETPQLGUJ5V1VGK95AO/d51.jpg",
+      "film_sha256": "f9432b95ec2ab973842e02101becc319b9146d0d0b2916776ec66fd36a821883",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.935
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.935
+      ],
+      "notes": "Side-by-side composite; crops split digital (left) and film (right) and trim bottom text labels."
+    },
+    {
+      "pair_id": "lc_velvia_slovakia_trees",
+      "stock_id": "fujifilm_velvia_50",
+      "scene": "Slovakia trees (Phase One digital vs Hasselblad H1 Fuji Velvia 50)",
+      "source_page": "https://www.landandcolors.com/blog/film-or-digital",
+      "credit": "Land and Colors",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/54104693e4b0aa2fd302187e/1411239244614-BG32MI1FNSQO7VUU4GYY/Povraznik_001_LC.jpg",
+      "digital_sha256": "2bd400489ec8f1f7737b30b9dafd79c42a25ff65a368a204447027cb4c59145d",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/54104693e4b0aa2fd302187e/1411239245130-PE309NJ3UJBXNYCT5LS6/Povraznik_002_LC1.jpg",
+      "film_sha256": "3a873552ab895dc1ab5e005e3d5ae47be1d41a6065b25b4d0ef4fbc62005af6b"
+    },
+    {
+      "pair_id": "lp_trix_canopy",
+      "stock_id": "kodak_trix_400",
+      "scene": "Canopy (Leica Monochrom vs Leica M2 Kodak Tri-X 400)",
+      "source_page": "https://leicaphilia.com/leica-monochrom-vs-a-leica-m2-and-tri-x/",
+      "credit": "Leicaphilia",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://leicaphilia.com/wp-content/uploads/2016/01/Templeton-MM.jpg",
+      "digital_sha256": "4bc7123886d18b1f328c7c7280df55e2a0c04b26521045382d302c735ddce879",
+      "film_url": "https://leicaphilia.com/wp-content/uploads/2016/01/Templeton-Tri-X.jpg",
+      "film_sha256": "09cd9696756d676e9e01c1081bb525c103c6b323dee9b5c59673a538a6b0f120"
+    },
+    {
+      "pair_id": "fxp_acros_tree",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Tree (digital Fuji Acros vs Fujifilm Acros 100 film)",
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/Tree_Digita-1024x683.jpg",
+      "digital_sha256": "74808464c7d7c2c43ba97492dedd6809dc15b4c6dd7e0958ba7dd5f23be16802",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/Tree_Film-1017x1024.jpg",
+      "film_sha256": "87bf8ce8ed7edbf06365b40e722be52027ff04f97087a7826944a12c86204618",
+      "film_crop": [
+        0.036,
+        0.035,
+        0.964,
+        0.964
+      ],
+      "notes": "film_crop trims scan border.",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "ektar_ai_moraine_lake",
+      "stock_id": "kodak_ektar_100",
+      "scene": "Moraine Lake (digital vs Kodak Ektar 100)",
+      "source_page": "https://www.anthonyintraversato.com/blog/kodak-ektar-100-review-the-best-film-for-landscapes",
+      "credit": "Anthony Intraversato",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.anthonyintraversato.com/_astro/moraine-lake-_1.-resized.DtP40ZnJ_2jbW3I.webp",
+      "digital_sha256": "855a06f7efcdc6bb3fda903a5faa8849425fb630585b9b86e32fdaa4ddcc2d10",
+      "film_url": "https://www.anthonyintraversato.com/_astro/prophototifs-32-2.DYu5sT-M_ZMaxEe.webp",
+      "film_sha256": "b5a78dd80140dbd778838db51d0fa20f6083769a8cd78cdaf007abc1425b2a01"
+    },
+    {
+      "pair_id": "c200_hatena_coast",
+      "stock_id": "fujifilm_c200",
+      "scene": "Coast (digital vs Fujifilm C200)",
+      "source_page": "https://tabing.hatenablog.com/entry/syasinhikaku",
+      "credit": "tetsujin96 (tabing)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191023/20191023183043.jpg",
+      "digital_sha256": "e121c7e3f7ce6272f694c0d0cc2d37a8c4d0ad622e2536fc1b3923b7a9a859fe",
+      "film_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191020/20191020141249.jpg",
+      "film_sha256": "d1868086a03f6c402d8aadd8200dccb986ea9a6ab16906dc8e34d6f345e16eb0",
+      "film_crop": [
+        0.015,
+        0.015,
+        0.985,
+        0.985
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "c200_hatena_torii_rock",
+      "stock_id": "fujifilm_c200",
+      "scene": "Torii rock (digital vs Fujifilm C200)",
+      "source_page": "https://tabing.hatenablog.com/entry/syasinhikaku",
+      "credit": "tetsujin96 (tabing)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191023/20191023183046.jpg",
+      "digital_sha256": "98a354be7807e1ded1abe9ad94496120323f349ef01128edc2ab793ce4e788da",
+      "film_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191020/20191020141253.jpg",
+      "film_sha256": "f66c5f2a3b4425448b65f136f3fc02d001fc9c186597f04c8b07328b73c50cd3",
+      "film_crop": [
+        0.015,
+        0.015,
+        0.985,
+        0.985
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "c200_hatena_shimenawa",
+      "stock_id": "fujifilm_c200",
+      "scene": "Shimenawa (digital vs Fujifilm C200)",
+      "source_page": "https://tabing.hatenablog.com/entry/syasinhikaku",
+      "credit": "tetsujin96 (tabing)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191023/20191023183028.jpg",
+      "digital_sha256": "2a65ff4f26df761ba7b5347153ee0c259ae0c44aa050222b16d559a538ba80a2",
+      "film_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191020/20191020141305.jpg",
+      "film_sha256": "8dcef9e87f69a36337d3dd954abb06b81e8da830784212c65edd792c2f909112",
+      "film_crop": [
+        0.015,
+        0.015,
+        0.985,
+        0.985
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "c200_hatena_d51774",
+      "stock_id": "fujifilm_c200",
+      "scene": "D51 774 locomotive (digital vs Fujifilm C200)",
+      "source_page": "https://tabing.hatenablog.com/entry/syasinhikaku",
+      "credit": "tetsujin96 (tabing)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191023/20191023183057.jpg",
+      "digital_sha256": "5072f0fa9523856fa0458b35d89fa9a264b054d36b6102da29d54e4d7689027c",
+      "film_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191020/20191020141347.jpg",
+      "film_sha256": "7d411eba6e193d2523c89838863167ca313616ec2a7f562115ee3ddace8cb156",
+      "film_crop": [
+        0.015,
+        0.015,
+        0.985,
+        0.985
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "provia100f_wbs_snow_chapel",
+      "stock_id": "fujifilm_provia_100f",
+      "scene": "Snow chapel (digital LR 3.6 Auto Tone vs Fujifilm Provia 100F)",
+      "source_page": "https://widebrightsun.wordpress.com/2012/01/14/film-vs-digital/",
+      "credit": "Hiroaki Kobayashi (Wide Bright Pass Photography)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://widebrightsun.wordpress.com/wp-content/uploads/2012/01/01.jpg",
+      "digital_sha256": "ee4fc21371014b332df1f585270b449ceab8258e7439044b9641a80883301955",
+      "film_url": "https://widebrightsun.wordpress.com/wp-content/uploads/2012/01/01.jpg",
+      "film_sha256": "ee4fc21371014b332df1f585270b449ceab8258e7439044b9641a80883301955",
+      "digital_crop": [
+        0.499,
+        0.002,
+        0.998,
+        0.92
+      ],
+      "film_crop": [
+        0.002,
+        0.002,
+        0.489,
+        0.92
+      ],
+      "notes": "Side-by-side composite; digital side is LR 3.6 Auto Tone (no film preset).",
+      "lr_autotone_baseline": true
+    },
+    {
+      "pair_id": "provia100f_wbs_tipis_sunset",
+      "stock_id": "fujifilm_provia_100f",
+      "scene": "Tipis sunset (digital LR 3.6 Auto Tone vs Fujifilm Provia 100F)",
+      "source_page": "https://widebrightsun.wordpress.com/2012/01/14/film-vs-digital/",
+      "credit": "Hiroaki Kobayashi (Wide Bright Pass Photography)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://widebrightsun.wordpress.com/wp-content/uploads/2012/01/02.jpg",
+      "digital_sha256": "d6d323d2fff225aea59a37ec7b5647953997a1942554997bb88ab61f6ed9a0bc",
+      "film_url": "https://widebrightsun.wordpress.com/wp-content/uploads/2012/01/02.jpg",
+      "film_sha256": "d6d323d2fff225aea59a37ec7b5647953997a1942554997bb88ab61f6ed9a0bc",
+      "digital_crop": [
+        0.499,
+        0.002,
+        0.998,
+        0.92
+      ],
+      "film_crop": [
+        0.002,
+        0.002,
+        0.492,
+        0.92
+      ],
+      "notes": "Side-by-side composite; digital side is LR 3.6 Auto Tone (no film preset).",
+      "lr_autotone_baseline": true
+    },
+    {
+      "pair_id": "hb_cs800t_corridor",
+      "stock_id": "cinestill_800t",
+      "scene": "Corridor (digital vs CineStill 800T)",
+      "source_page": "https://arxiv.org/html/2411.15967v1",
+      "credit": "arXiv:2411.15967v1",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://arxiv.org/html/2411.15967v1/digital1.jpeg",
+      "digital_sha256": "be28a046cdad27372ccc3e1aec5484c461e1d26c6458960d5d55fc3a6e5e6c8a",
+      "film_url": "https://arxiv.org/html/2411.15967v1/film1.jpeg",
+      "film_sha256": "4a18f33385147cadf47d1132d1684ba30adf70a111dcf0bebf4900649c769983"
+    },
+    {
+      "pair_id": "hb_cs800t_chart",
+      "stock_id": "cinestill_800t",
+      "scene": "Color chart (digital vs CineStill 800T)",
+      "source_page": "https://arxiv.org/html/2411.15967v1",
+      "credit": "arXiv:2411.15967v1",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://arxiv.org/html/2411.15967v1/digital2.jpeg",
+      "digital_sha256": "199edef1a64a21157f600955da9e3051aa731ced80ba9791f01249b11b0fac8e",
+      "film_url": "https://arxiv.org/html/2411.15967v1/film2.jpeg",
+      "film_sha256": "ff0706dab0bb3b01846946d74c151efbd28cea2174731e8ec510c95c5078a512"
+    },
+    {
+      "pair_id": "hb_cs800t_buildings",
+      "stock_id": "cinestill_800t",
+      "scene": "Buildings (digital vs CineStill 800T)",
+      "source_page": "https://arxiv.org/html/2411.15967v1",
+      "credit": "arXiv:2411.15967v1",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://arxiv.org/html/2411.15967v1/digital3.jpeg",
+      "digital_sha256": "43c9668e824c953eccb9521f43e5a21a807caec057adb067f508e870c32cc66f",
+      "film_url": "https://arxiv.org/html/2411.15967v1/film3.jpeg",
+      "film_sha256": "b2a09a957c5dc2eee2d23f3cef878a01e2a508584d3c4f86ac60bdcba5ab7635"
+    },
+    {
+      "pair_id": "hb_cs800t_scooters",
+      "stock_id": "cinestill_800t",
+      "scene": "Scooters (digital vs CineStill 800T)",
+      "source_page": "https://arxiv.org/html/2411.15967v1",
+      "credit": "arXiv:2411.15967v1",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://arxiv.org/html/2411.15967v1/digital4.jpeg",
+      "digital_sha256": "0028d9fb48d0b7bc85308d75ab5cb8e3906b8eb4c60eac888d2fdcc06e64198b",
+      "film_url": "https://arxiv.org/html/2411.15967v1/film4.jpeg",
+      "film_sha256": "34894dbc04135499ce7d6bfb84e8c6f6cf2267d7245ad23d7b154c0ab0f547f0"
+    },
+    {
+      "pair_id": "hb_cs800t_neon",
+      "stock_id": "cinestill_800t",
+      "scene": "Neon (digital vs CineStill 800T)",
+      "source_page": "https://arxiv.org/html/2411.15967v1",
+      "credit": "arXiv:2411.15967v1",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://arxiv.org/html/2411.15967v1/digital5.jpeg",
+      "digital_sha256": "c68444530b82f9cb1fae4ebb62f8e229bf3bb29838e1b17e7ff1a7f1734147a5",
+      "film_url": "https://arxiv.org/html/2411.15967v1/film5.jpeg",
+      "film_sha256": "08c2554d675f73ffaf00d2fe1b50ec3bb5c84ad31a0cb9a237c43ea990f7596e"
+    },
+    {
+      "pair_id": "hb_lcp_plaza",
+      "stock_id": "lomochrome_purple",
+      "scene": "Plaza (digital vs LomoChrome Purple)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/68/c070bd1962ba82d816d778a6f8179d891c062f/1216x805x2.jpg",
+      "digital_sha256": "806e2606c46bbb81f4e7d710bd32b6a4900034a1e84cf13e79b04940b1403ebd",
+      "film_url": "https://cdn.assets.lomography.com/f7/2f853ceaf227b52fd6836524925460484c66ee/1216x821x1.jpg",
+      "film_sha256": "2ce772b9d6f490c0dfa72c9799ec855719c2a9f5974a0863d3d63978eeb843dd"
+    },
+    {
+      "pair_id": "hb_lcp_temple",
+      "stock_id": "lomochrome_purple",
+      "scene": "Temple (digital vs LomoChrome Purple)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/ad/fb97503f6f9aa04277b648b35b2fe5bb25c3ce/879x576x2.jpg",
+      "digital_sha256": "62e5312e5ffb3c0bd0d55ea0eb1440eda0b56448bea4138cd86fa7ff9fc9c839",
+      "film_url": "https://cdn.assets.lomography.com/14/296ec0d10cae5289a0967ff636a69bc8fde99e/1216x821x1.jpg",
+      "film_sha256": "4a74f3e1f596508de4b6f37130ed63c14aff35f65e5cea200fd445e89ba41773"
+    },
+    {
+      "pair_id": "hb_lcp_cathedral",
+      "stock_id": "lomochrome_purple",
+      "scene": "Cathedral (digital vs LomoChrome Purple)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/0d/197ad192cc3a381afc57c05b72f085fe2a0ff8/809x1216x2.jpg",
+      "digital_sha256": "34296240bb0734bd957aeb2391351218a9d13c60c24b774bb9a1c5f12df5a0d1",
+      "film_url": "https://cdn.assets.lomography.com/c2/7db81ed7e33cdba243b98e2a73a9331eb75cc6/821x1216x1.jpg",
+      "film_sha256": "1db56888e0706aa2f41e837ed406fae69d46ce4046744548b34c03a6f17c0427"
+    },
+    {
+      "pair_id": "hb_lcm_plaza",
+      "stock_id": "lomochrome_metropolis",
+      "scene": "Plaza (digital vs LomoChrome Metropolis)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/68/c070bd1962ba82d816d778a6f8179d891c062f/1216x805x2.jpg",
+      "digital_sha256": "806e2606c46bbb81f4e7d710bd32b6a4900034a1e84cf13e79b04940b1403ebd",
+      "film_url": "https://cdn.assets.lomography.com/72/4c3becee86d6305e2d88554312e9757a2da22d/1216x821x1.jpg",
+      "film_sha256": "eb1f31dc2591f9175ab32421de9c848f33cb4c929aa343ccf8d9dfa7f3547ae6"
+    },
+    {
+      "pair_id": "hb_lcm_temple",
+      "stock_id": "lomochrome_metropolis",
+      "scene": "Temple (digital vs LomoChrome Metropolis)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/ad/fb97503f6f9aa04277b648b35b2fe5bb25c3ce/879x576x2.jpg",
+      "digital_sha256": "62e5312e5ffb3c0bd0d55ea0eb1440eda0b56448bea4138cd86fa7ff9fc9c839",
+      "film_url": "https://cdn.assets.lomography.com/78/ea43c1b1c8f8f0b4cb82d5ec27d306f98d6375/1216x821x1.jpg",
+      "film_sha256": "39f98f77c2448c4a4bc6c61855619b1ddefb0b428ea83819cc12594c182a0574"
+    },
+    {
+      "pair_id": "hb_lcm_cathedral",
+      "stock_id": "lomochrome_metropolis",
+      "scene": "Cathedral (digital vs LomoChrome Metropolis)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/0d/197ad192cc3a381afc57c05b72f085fe2a0ff8/809x1216x2.jpg",
+      "digital_sha256": "34296240bb0734bd957aeb2391351218a9d13c60c24b774bb9a1c5f12df5a0d1",
+      "film_url": "https://cdn.assets.lomography.com/1b/01e1eacc9463990e3bbb0bfb2fcefd74cd89b5/821x1216x1.jpg",
+      "film_sha256": "d31da5f15920bdc669e5536fb9f5cf8c60595066845ffd9d574a0fd5a63d3926"
+    },
+    {
+      "pair_id": "fxp_acros_road",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Road (digital Fuji Acros vs Fujifilm Acros 100 film)",
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/Road_Digital-1024x683.jpg",
+      "digital_sha256": "82999f2378f937e171e60062dcc414204c2f7d9a3d0d0ee0b76f0a14c0f21e67",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/Road_Film-1013x1024.jpg",
+      "film_sha256": "97ae3e2b1dbf8dc9a8f4081b730829ecb30907b62af5d5b83eac387f98dabe21",
+      "film_crop": [
+        0.039,
+        0.039,
+        0.962,
+        0.959
+      ],
+      "notes": "film_crop trims scan border.",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "fxp_acros_church",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Olmo church (digital Fuji Acros vs Fujifilm Acros 100 film)",
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/OlmoChurch_Digital-1024x683.jpg",
+      "digital_sha256": "8ca096c1cb3fe275e3f05170c75eb05f6729f4a41e6da8087409536e4c4d996f",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/OlmoChurch_Film-999x1024.jpg",
+      "film_sha256": "22b70b47c3566f0e42f4bb1945b456e58c3626f4cf1541c7067145791facf114",
+      "film_crop": [
+        0.04,
+        0.043,
+        0.961,
+        0.95
+      ],
+      "notes": "film_crop trims scan border.",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "bb_fp4_sun",
+      "stock_id": "ilford_fp4_plus_125",
+      "scene": "Sun road (digital Fuji Acros vs Ilford FP4 Plus 125)",
+      "source_page": "https://barbano.com/2018/01/digital-fuji-acros-vs-ilford-fp4-film/",
+      "credit": "Barbano (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://barbano.com/wp-content/uploads/2018/01/SunRoadDigital.jpg",
+      "digital_sha256": "7412af01ce1805dadea8a1ff77cf11cffa01f7874b6cd95ef1e5fb41c44032a7",
+      "film_url": "https://barbano.com/wp-content/uploads/2018/01/SunRoadFilmResized24MP.jpg",
+      "film_sha256": "c8d25f9469a6a8dc8068dd1a1fbad817e186c9e6bfb39001e8cfecd6d1c0cf20",
+      "film_crop": [
+        0.041,
+        0.04,
+        0.965,
+        0.959
+      ],
+      "notes": "film_crop trims scan border; full-res source URLs (SunRoadDigital.jpg / SunRoadFilmResized24MP.jpg)."
+    },
+    {
+      "pair_id": "bb_fp4_cad",
+      "stock_id": "ilford_fp4_plus_125",
+      "scene": "Caduti (digital Fuji Acros vs Ilford FP4 Plus 125)",
+      "source_page": "https://barbano.com/2018/01/digital-fuji-acros-vs-ilford-fp4-film/",
+      "credit": "Barbano (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://barbano.com/wp-content/uploads/2018/01/CadutiDigital.jpg",
+      "digital_sha256": "dcb5173356c45ab7abe049a681794dabb5274f608b03a9da5a13a7ed0adda262",
+      "film_url": "https://barbano.com/wp-content/uploads/2018/01/CadutiFilm.jpg",
+      "film_sha256": "cd0fe6fb560b301e556b7963c279eeb69cb6b54e92c417cd526908a61d798222",
+      "film_crop": [
+        0.037,
+        0.037,
+        0.963,
+        0.963
+      ],
+      "notes": "film_crop trims scan border; full-res source URLs (CadutiDigital.jpg / CadutiFilm.jpg)."
+    },
+    {
+      "pair_id": "bb_fp4_alb",
+      "stock_id": "ilford_fp4_plus_125",
+      "scene": "Albero Sole (digital Fuji Acros vs Ilford FP4 Plus 125)",
+      "source_page": "https://barbano.com/2018/01/digital-fuji-acros-vs-ilford-fp4-film/",
+      "credit": "Barbano (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://barbano.com/wp-content/uploads/2018/01/AlberoSOleDigitalRAW.jpg",
+      "digital_sha256": "d1ff5bb02491f26a019c65e6165b87bce269c7e7d042bb507a50fac9f29344af",
+      "film_url": "https://barbano.com/wp-content/uploads/2018/01/AlberoSOleFilmResized.jpg",
+      "film_sha256": "51103dd6737744469357b3344a68e3a234d7584c4c4776c10e5bdec998fbd73e",
+      "film_crop": [
+        0.043,
+        0.036,
+        0.963,
+        0.958
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "bb_fp4_bis",
+      "stock_id": "ilford_fp4_plus_125",
+      "scene": "Bisalta (digital Fuji Acros vs Ilford FP4 Plus 125)",
+      "source_page": "https://barbano.com/2018/01/digital-fuji-acros-vs-ilford-fp4-film/",
+      "credit": "Barbano (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://barbano.com/wp-content/uploads/2018/01/BisaltaDigital.jpg",
+      "digital_sha256": "4a043a7a6260a2eb9f9ba49134eada5968ae8a80a77e08784bd745b3dd3274e3",
+      "film_url": "https://barbano.com/wp-content/uploads/2018/01/BisaltaFilResized.jpg",
+      "film_sha256": "2f38f7f33cf39c14c25cc2903b2590a1bc4d4d7c42645a90d72441bd3ecd7903",
+      "film_crop": [
+        0.038,
+        0.038,
+        0.962,
+        0.952
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "bb_fp4_mul",
+      "stock_id": "ilford_fp4_plus_125",
+      "scene": "Mulino (digital Fuji Acros vs Ilford FP4 Plus 125)",
+      "source_page": "https://barbano.com/2018/01/digital-fuji-acros-vs-ilford-fp4-film/",
+      "credit": "Barbano (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://barbano.com/wp-content/uploads/2018/01/MulinoDigital.jpg",
+      "digital_sha256": "b44fe6057098f72bd98f4630789b62bfbca48a338cc31f277d0b1ad42827ad06",
+      "film_url": "https://barbano.com/wp-content/uploads/2018/01/MulinoFilm.jpg",
+      "film_sha256": "98911d135c32119df7870c831b721d3cc7d8dbbff509854e7d0c0b2b3432ae0f",
+      "film_crop": [
+        0.038,
+        0.038,
+        0.962,
+        0.952
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "rl_400h_d1_pier",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Pier bollards & chains (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "scene_bucket": [
+        "overcast_flat",
+        "bright_highlight"
+      ],
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711399818-NYWOJZ3UM87QQTGNO1B7/d1.jpg",
+      "digital_sha256": "0853d0de86b3860ccaa82d7a240360b1466fc0bd6daf1633fd9636787f30f145",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711399818-NYWOJZ3UM87QQTGNO1B7/d1.jpg",
+      "film_sha256": "0853d0de86b3860ccaa82d7a240360b1466fc0bd6daf1633fd9636787f30f145",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.96
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.96
+      ],
+      "notes": "Side-by-side composite; left=Fuji X-E1 digital, right=Fujifilm Pro 400H film; bottom text label trimmed."
+    },
+    {
+      "pair_id": "rl_400h_d61_crosswalk",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Harbor crosswalk & boats (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "scene_bucket": [
+        "overcast_flat",
+        "daylight_balanced"
+      ],
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711431088-0XGF09OCJ4TM7KW0QREK/d61.jpg",
+      "digital_sha256": "a2d1da1ebb17ad990e99b9e40daa30a699d27ae2c0cd65542c30cadd30e5ce77",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711431088-0XGF09OCJ4TM7KW0QREK/d61.jpg",
+      "film_sha256": "a2d1da1ebb17ad990e99b9e40daa30a699d27ae2c0cd65542c30cadd30e5ce77",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.935
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.935
+      ],
+      "notes": "Side-by-side composite; left=Fuji X-E1 digital, right=Fujifilm Pro 400H film; bottom text label trimmed."
+    },
+    {
+      "pair_id": "rl_400h_d71_lucy_boat",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Red hull boat LUCY (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711429768-M7D4B7C0CB5Y5S546LQ2/d71.jpg",
+      "digital_sha256": "5c2f008f224bb8e4984a0918696295a697d2893e73b2e19d2467d6675e411fd9",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711429768-M7D4B7C0CB5Y5S546LQ2/d71.jpg",
+      "film_sha256": "5c2f008f224bb8e4984a0918696295a697d2893e73b2e19d2467d6675e411fd9",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.91
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.91
+      ],
+      "notes": "Side-by-side composite; left=Fuji X-E1 digital, right=Fujifilm Pro 400H film; bottom text label trimmed."
+    },
+    {
+      "pair_id": "rl_400h_d81_mural_door",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Starfish mural & blue door (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711431836-D98W3V1M12WWBHRKSP33/d81.jpg",
+      "digital_sha256": "99e9e0e41dd350554b03d50065d58a5cd4c06ffbcd996b232413da5743e0159b",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711431836-D98W3V1M12WWBHRKSP33/d81.jpg",
+      "film_sha256": "99e9e0e41dd350554b03d50065d58a5cd4c06ffbcd996b232413da5743e0159b",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.91
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.91
+      ],
+      "notes": "Side-by-side composite; left=Fuji X-E1 digital, right=Fujifilm Pro 400H film; bottom text label trimmed."
+    },
+    {
+      "pair_id": "rl_400h_d91_container",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Blue container & coiled ropes (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711434977-GYACDH9UPBFOIAXPA1ZK/d91.jpg",
+      "digital_sha256": "1aae55cc61271f73ffc09350a5242b231df51cff3bc278fc59880263518547e5",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711434977-GYACDH9UPBFOIAXPA1ZK/d91.jpg",
+      "film_sha256": "1aae55cc61271f73ffc09350a5242b231df51cff3bc278fc59880263518547e5",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.935
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.935
+      ],
+      "notes": "Side-by-side composite; left=Fuji X-E1 digital, right=Fujifilm Pro 400H film; bottom text label trimmed."
+    },
+    {
+      "pair_id": "rl_400h_d101_nets",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Teal fishing nets on bright concrete (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "scene_bucket": [
+        "bright_highlight",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711434571-ROHKFQDI6D74HY9SEMTE/d101.jpg",
+      "digital_sha256": "cfa1357022bdfacfd3f49424b97e5817435ab325db54d81d6a0f10217acdbd3c",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711434571-ROHKFQDI6D74HY9SEMTE/d101.jpg",
+      "film_sha256": "cfa1357022bdfacfd3f49424b97e5817435ab325db54d81d6a0f10217acdbd3c",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.91
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.91
+      ],
+      "notes": "Side-by-side composite; left=Fuji X-E1 digital, right=Fujifilm Pro 400H film; bottom text label trimmed."
+    },
+    {
+      "pair_id": "rl_400h_d111_horizon",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Sea horizon & overcast sky (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "scene_bucket": [
+        "overcast_flat",
+        "bright_highlight"
+      ],
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711436356-PDLN9ICBLXKD5BBNRYR6/d111.jpg",
+      "digital_sha256": "d7a051d997b010f9a817078b41fd97266a5364e729c1111ae288049dc9d2af6a",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711436356-PDLN9ICBLXKD5BBNRYR6/d111.jpg",
+      "film_sha256": "d7a051d997b010f9a817078b41fd97266a5364e729c1111ae288049dc9d2af6a",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.91
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.91
+      ],
+      "notes": "Side-by-side composite; left=Fuji X-E1 digital, right=Fujifilm Pro 400H film; bottom text label trimmed."
+    },
+    {
+      "pair_id": "rl_400h_d121_trawler",
+      "stock_id": "fujifilm_pro_400h",
+      "scene": "Red trawler at dock (Fuji X-E1 digital vs Fujifilm Pro 400H)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "bright_highlight"
+      ],
+      "source_page": "https://www.rebeccalily.com/blog/film-digital-fuji-xe1-400h",
+      "credit": "Rebecca Lily",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711437386-WLTN1OBLBOTE53RSUVKB/d121.jpg",
+      "digital_sha256": "386294f88e51b5fcff293dc2a74c69bc097228d4c7dbef024d9a27e81a88306b",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/5cb7a4c4fb22a56e483334ab/1555711437386-WLTN1OBLBOTE53RSUVKB/d121.jpg",
+      "film_sha256": "386294f88e51b5fcff293dc2a74c69bc097228d4c7dbef024d9a27e81a88306b",
+      "digital_crop": [
+        0.0,
+        0.0,
+        0.494,
+        0.935
+      ],
+      "film_crop": [
+        0.506,
+        0.0,
+        1.0,
+        0.935
+      ],
+      "notes": "Side-by-side composite; left=Fuji X-E1 digital, right=Fujifilm Pro 400H film; bottom text label trimmed."
+    },
+    {
+      "pair_id": "gf_p400_beer",
+      "stock_id": "kodak_portra_400",
+      "scene": "Green bottle & red strap on patio table (Canon 5D Mark IV AWB vs Kodak Portra 400)",
+      "scene_bucket": [
+        "high_contrast",
+        "mixed_weird_color",
+        "bright_highlight"
+      ],
+      "source_page": "https://gotfilm.org/2018/08/06/digital-vs-analog-side-by-side/",
+      "credit": "Mostly Film Photography (GotFilm.org)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://gotfilm.org/wp-content/uploads/2018/08/beer-5d.jpg",
+      "digital_sha256": "6992ef814cbef239ceb8988460ec54dfff5841802789ab16f5bbb8e57f53da41",
+      "film_url": "https://gotfilm.org/wp-content/uploads/2018/08/beer-film.jpg",
+      "film_sha256": "42265609f404be8bbb44afc1d4c4b49a4da9a4c58b36853d0118420c91d7b59f",
+      "notes": "Unedited Canon 5D Mark IV ISO 400 AWB vs Olympus OM-4 Kodak Portra 400.",
+      "thorium_lens_caveat": true
+    },
+    {
+      "pair_id": "gf_p400_crape",
+      "stock_id": "kodak_portra_400",
+      "scene": "Pink crape myrtle against bright sky (Canon 5D Mark IV AWB vs Kodak Portra 400)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "bright_highlight"
+      ],
+      "source_page": "https://gotfilm.org/2018/08/06/digital-vs-analog-side-by-side/",
+      "credit": "Mostly Film Photography (GotFilm.org)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://gotfilm.org/wp-content/uploads/2018/08/crape-5d.jpg",
+      "digital_sha256": "be2e2d56280720a6ccf96221bc002f84f00428310c647d3a3477ad01363a39b8",
+      "film_url": "https://gotfilm.org/wp-content/uploads/2018/08/crape-film.jpg",
+      "film_sha256": "5fc1e0667a7a97e34c4d7b9d861b0be0c8d619081d8459a74edfdae50445efc6",
+      "notes": "Unedited Canon 5D Mark IV ISO 400 AWB vs Olympus OM-4 Kodak Portra 400.",
+      "thorium_lens_caveat": true
+    },
+    {
+      "pair_id": "gf_p400_sage",
+      "stock_id": "kodak_portra_400",
+      "scene": "Purple sage & ceramic pot (Canon 5D Mark IV AWB vs Kodak Portra 400)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://gotfilm.org/2018/08/06/digital-vs-analog-side-by-side/",
+      "credit": "Mostly Film Photography (GotFilm.org)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://gotfilm.org/wp-content/uploads/2018/08/sage-5d.jpg",
+      "digital_sha256": "96379b5e00b4b7cc9db16bdbeb68ff4cdb4bfd30cc403a7d018b96f4c907d04a",
+      "film_url": "https://gotfilm.org/wp-content/uploads/2018/08/sage-film.jpg",
+      "film_sha256": "e7b541fccab5ec5331b9928eb2e92fe7fd514340a565b6d1ac84e1cd9d840bb8",
+      "notes": "Unedited Canon 5D Mark IV ISO 400 AWB vs Olympus OM-4 Kodak Portra 400.",
+      "thorium_lens_caveat": true
+    },
+    {
+      "pair_id": "gf_p400_leash",
+      "stock_id": "kodak_portra_400",
+      "scene": "Red strap macro on towel, sunlit patio (Canon 5D Mark IV AWB vs Kodak Portra 400)",
+      "scene_bucket": [
+        "bright_highlight",
+        "high_contrast"
+      ],
+      "source_page": "https://gotfilm.org/2018/08/06/digital-vs-analog-side-by-side/",
+      "credit": "Mostly Film Photography (GotFilm.org)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://gotfilm.org/wp-content/uploads/2018/08/leash-5d.jpg",
+      "digital_sha256": "5ea72265128e31ce2cef5a5b6f526719a3d013ae258e1e36b2844adea81f0409",
+      "film_url": "https://gotfilm.org/wp-content/uploads/2018/08/leash-film.jpg",
+      "film_sha256": "ee0393004fa7e7296e17f6cc69f2ad30ae5fed732d99382bca3403e8b903c1f5",
+      "notes": "Unedited Canon 5D Mark IV ISO 400 AWB vs Olympus OM-4 Kodak Portra 400.",
+      "thorium_lens_caveat": true
+    },
+    {
+      "pair_id": "gf_p400_jars",
+      "stock_id": "kodak_portra_400",
+      "scene": "Mason jars in shade (Canon 5D Mark IV AWB vs Kodak Portra 400)",
+      "scene_bucket": [
+        "overcast_flat"
+      ],
+      "source_page": "https://gotfilm.org/2018/08/06/digital-vs-analog-side-by-side/",
+      "credit": "Mostly Film Photography (GotFilm.org)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://gotfilm.org/wp-content/uploads/2018/08/jars-5d.jpg",
+      "digital_sha256": "206e6f90051c64f4883760a3dd6cbab6d26bbf76570cef6251045f55cc2bf8d3",
+      "film_url": "https://gotfilm.org/wp-content/uploads/2018/08/jars-film.jpg",
+      "film_sha256": "c2c3927d2391dc10b5b7542c480bd83aee52fb975c4eee904974fc9e3f360f69",
+      "notes": "Unedited Canon 5D Mark IV ISO 400 AWB vs Olympus OM-4 Kodak Portra 400.",
+      "thorium_lens_caveat": true
+    },
+    {
+      "pair_id": "gf_p400_holly",
+      "stock_id": "kodak_portra_400",
+      "scene": "Dog on sunlit lawn (Canon 5D Mark IV AWB vs Kodak Portra 400)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://gotfilm.org/2018/08/06/digital-vs-analog-side-by-side/",
+      "credit": "Mostly Film Photography (GotFilm.org)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://gotfilm.org/wp-content/uploads/2018/08/holly-5d.jpg",
+      "digital_sha256": "b3e4e803fdf194699a6d785d5771fb628fe7d617ac003d7d99a9e5c2984bc2b4",
+      "film_url": "https://gotfilm.org/wp-content/uploads/2018/08/holly-film.jpg",
+      "film_sha256": "1d97faaff574784bb132653d620dd54ade62a8cb88a35abe660bd1069c40a166",
+      "notes": "Unedited Canon 5D Mark IV ISO 400 AWB vs Olympus OM-4 Kodak Portra 400.",
+      "thorium_lens_caveat": true
+    },
+    {
+      "pair_id": "gf_p400_duck",
+      "stock_id": "kodak_portra_400",
+      "scene": "Plush duck indoor dark background (Canon 5D Mark IV AWB vs Kodak Portra 400)",
+      "scene_bucket": [
+        "dark_low_light",
+        "high_contrast",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://gotfilm.org/2018/08/06/digital-vs-analog-side-by-side/",
+      "credit": "Mostly Film Photography (GotFilm.org)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://gotfilm.org/wp-content/uploads/2018/08/duck-5d.jpg",
+      "digital_sha256": "4e3e87d45ae068eee71523c74450d3b61fbd681667b3adfe6137d70f59ad08a1",
+      "film_url": "https://gotfilm.org/wp-content/uploads/2018/08/duck-film.jpg",
+      "film_sha256": "cebd25e4d086a940b83f68e6dd055fb4f95b1732f62193fe8eded54ac0a0303b",
+      "notes": "Unedited Canon 5D Mark IV ISO 400 AWB vs Olympus OM-4 Kodak Portra 400.",
+      "thorium_lens_caveat": true
+    },
+    {
+      "pair_id": "gf_p400_ball",
+      "stock_id": "kodak_portra_400",
+      "scene": "Orange & teal dog ball on patio table (Canon 5D Mark IV AWB vs Kodak Portra 400)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://gotfilm.org/2018/08/06/digital-vs-analog-side-by-side/",
+      "credit": "Mostly Film Photography (GotFilm.org)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://gotfilm.org/wp-content/uploads/2018/08/ball-5d.jpg",
+      "digital_sha256": "23d7ebbefbdfa2007708b64581382a198c0e7ddb36823a3b591c7d551fcdbaa1",
+      "film_url": "https://gotfilm.org/wp-content/uploads/2018/08/ball-film.jpg",
+      "film_sha256": "b9a617fb15168e78c6f8806ebdd75a503faf90f922dba0c89ddef4f56c7eb97a",
+      "notes": "Unedited Canon 5D Mark IV ISO 400 AWB vs Olympus OM-4 Kodak Portra 400.",
+      "thorium_lens_caveat": true
+    },
+    {
+      "pair_id": "fxp_acros_fountain",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Snow fountain & church (Fuji X-Pro2 Acros vs Hasselblad Acros 100 film)",
+      "scene_bucket": [
+        "bright_highlight",
+        "overcast_flat"
+      ],
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Luigi Barbano / Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/FilmVSDigitalFuji3-1024x683.jpg",
+      "digital_sha256": "2e0b4a1e9a9fc945c389cb3ca4f3e241c84f570a9444f26aee2f3699ff496cdb",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/FilmVSDigitalHass3-1008x1024.jpg",
+      "film_sha256": "08ea091d1407fa3218e60f8e0576679b50d22f33b61f6e50f3e6918e40173a48",
+      "film_crop": [
+        0.042,
+        0.042,
+        0.958,
+        0.958
+      ],
+      "notes": "film_crop trims Hasselblad black/white scan border; note digital side uses Fuji X-Pro2 in-camera Acros profile (matches existing fxp_acros_* manifest convention).",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "fxp_acros_caserma",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Snow orchard avenue Caserma (Fuji X-Pro2 Acros vs Hasselblad Acros 100 film)",
+      "scene_bucket": [
+        "bright_highlight",
+        "overcast_flat"
+      ],
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Luigi Barbano / Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/FilmVSDigitalFuji_Caserma-1024x1024.jpg",
+      "digital_sha256": "91afe07b5ccf414ffc4599d01cd700a99678225332da4d78b9a740c0af815df9",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/FilmVSDigitalHas_Caserma-1018x1024.jpg",
+      "film_sha256": "af9196cdf9bcd54e16df26f480891d4b5872ad3cd85fc02447ddc2d639ce8817",
+      "film_crop": [
+        0.042,
+        0.042,
+        0.958,
+        0.958
+      ],
+      "notes": "film_crop trims Hasselblad black/white scan border; note digital side uses Fuji X-Pro2 in-camera Acros profile (matches existing fxp_acros_* manifest convention).",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "fxp_acros_chiesa",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Chiesa Vecchia bell tower in snow (Fuji X-Pro2 Acros vs Hasselblad Acros 100 film)",
+      "scene_bucket": [
+        "bright_highlight",
+        "overcast_flat"
+      ],
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Luigi Barbano / Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/ChiesaVecchia_Digital-768x1152.jpg",
+      "digital_sha256": "d2e29eafead7c195920efe229f1257cdcb9417836faabbef40519617b76d5707",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/ChiesaVecchia_Film-1022x1024.jpg",
+      "film_sha256": "68c9e6064029833db81551e8bea05e609a39f7998d135bfc70fe9637eb30c14a",
+      "film_crop": [
+        0.042,
+        0.042,
+        0.958,
+        0.958
+      ],
+      "notes": "film_crop trims Hasselblad black/white scan border; note digital side uses Fuji X-Pro2 in-camera Acros profile (matches existing fxp_acros_* manifest convention).",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "fxp_acros_livingroom",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Backlit indoor pitcher & grapes (Fuji X-Pro2 Acros vs Hasselblad Acros 100 film)",
+      "scene_bucket": [
+        "high_contrast",
+        "bright_highlight",
+        "dark_low_light"
+      ],
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Luigi Barbano / Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/Livingroom_Digital-1024x683.jpg",
+      "digital_sha256": "dcd19f58c0c97c61f5dfee281d3ae2fcf1d60f5662ead3bbd706c888aa9d11a9",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/Livingroom_Film-1004x1024.jpg",
+      "film_sha256": "f39f0d89a3c0f17fb42550823e457d75d1242729c51dc6eb90d44cdb05715a14",
+      "film_crop": [
+        0.042,
+        0.042,
+        0.958,
+        0.958
+      ],
+      "notes": "film_crop trims Hasselblad black/white scan border; note digital side uses Fuji X-Pro2 in-camera Acros profile (matches existing fxp_acros_* manifest convention).",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "fxp_acros_roadsun",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Backlit winter sun road flare (Fuji X-Pro2 Acros vs Hasselblad SWC Acros 100 film)",
+      "scene_bucket": [
+        "high_contrast",
+        "bright_highlight"
+      ],
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Luigi Barbano / Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/RoadSunDigital-768x1152.jpg",
+      "digital_sha256": "afa31aca33a23f77b3b5d7a2e81476e28d5c2d976498b235ade0421675195940",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/FilmVSDigitalSWC2-1012x1024.jpg",
+      "film_sha256": "290b8e8059016ced585820283093e4561c082fb2d22ad4eb03e21f0f78baf0bb",
+      "film_crop": [
+        0.042,
+        0.042,
+        0.958,
+        0.958
+      ],
+      "notes": "film_crop trims Hasselblad black/white scan border; note digital side uses Fuji X-Pro2 in-camera Acros profile (matches existing fxp_acros_* manifest convention).",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "fxp_acros_caged",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Snow field & fence frame (Fuji X-Pro2 Acros vs Hasselblad SWC Acros 100 film)",
+      "scene_bucket": [
+        "bright_highlight",
+        "daylight_balanced"
+      ],
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Luigi Barbano / Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/CagedSpring-1024x683.jpg",
+      "digital_sha256": "0df6909050fa1c3081e711b7243953777f9d2c1ec008e0e690e7acced529fd44",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/FilmVSDigitalSWC3-1014x1024.jpg",
+      "film_sha256": "7c10fb520ca8388aac03e55effd286c5afafc9e7d33af6953ec52de58fccfedb",
+      "film_crop": [
+        0.042,
+        0.042,
+        0.958,
+        0.958
+      ],
+      "notes": "film_crop trims Hasselblad black/white scan border; note digital side uses Fuji X-Pro2 in-camera Acros profile (matches existing fxp_acros_* manifest convention).",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "pp_trix_3",
+      "stock_id": "kodak_trix_400",
+      "scene": "Dune road sign (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat",
+        "daylight_balanced"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-3.jpg",
+      "digital_sha256": "8451ef9277f9b6ae8e070330693897c7de5103af71b51729c40dacf67e403891",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-3.jpg",
+      "film_sha256": "c9565a9bf49cbea06442b747525eb2d117108f2c72a5e936c9108657fe5544e7",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_4",
+      "stock_id": "kodak_trix_400",
+      "scene": "Beach dune traffic pole (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat",
+        "bright_highlight"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-4.jpg",
+      "digital_sha256": "4ce6698976814bd14055e3a6acbbcc4e71dafce80259782fa1371bb3b06947c8",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-4.jpg",
+      "film_sha256": "dad11aa6e3f650bd05a5e9e08666cf7999585a2a7ba77d17d479df3086c0d626",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_5",
+      "stock_id": "kodak_trix_400",
+      "scene": "Two pedestrians on coastal road (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-5.jpg",
+      "digital_sha256": "e5a120221ae524f76a0ad8453be25363d826c39d1ad4751613b93344bfdb66d9",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-5.jpg",
+      "film_sha256": "90820668bbe07e6cb69f3fa502d5845018a90eaf447671ed05ae7e391042e47b",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_8",
+      "stock_id": "kodak_trix_400",
+      "scene": "Beach grass dunes (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat",
+        "bright_highlight"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-8.jpg",
+      "digital_sha256": "59b1ee5a5d2bc11fd1d735b4d64d0049c971ef5dc4a3bec97e2590de1621cace",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-8.jpg",
+      "film_sha256": "8082661fa1b6d82e75afdc462ccb29fc7368c8d165221dbab6dab5137c4a7495",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_9",
+      "stock_id": "kodak_trix_400",
+      "scene": "Ocean path between dunes (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat",
+        "bright_highlight"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-9.jpg",
+      "digital_sha256": "0dcf15a6b47461c4f4b2123b4840ab580e89fc438c4c9d0ad1bf409bcd1bbe9c",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-9.jpg",
+      "film_sha256": "dd5fb7b84ff7ac6596e5d83cb544362a4ea0e6eab8c07d14c35b4234024357b0",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_13",
+      "stock_id": "kodak_trix_400",
+      "scene": "Coastal road traffic light (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat",
+        "bright_highlight"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-13.jpg",
+      "digital_sha256": "96dd877af393aba1607bf2bc3799d6c470be5c920a5e21cb0409e41add072433",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-13.jpg",
+      "film_sha256": "4c62b0130c6645443105042c29eb5d3f29fbe3d6184bad8f5cb1612b41cb4cf2",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_15",
+      "stock_id": "kodak_trix_400",
+      "scene": "Fence post & flying bird (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-15.jpg",
+      "digital_sha256": "c3c442f888c64b1a393f119b72faea3b14a16952a598c52bb07cf8252c55c070",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-15.jpg",
+      "film_sha256": "fc92b00dba837df08a1b2d1fa2aef9ebeb19781c5be07c27cf847baa92533c3a",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_18",
+      "stock_id": "kodak_trix_400",
+      "scene": "Stop sign intersection (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-18.jpg",
+      "digital_sha256": "2855f304b391ed2e71d59b335e1ccf4a32239ec8317f1a76125bddae92a6e9a5",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-18.jpg",
+      "film_sha256": "2843f6a1e757c637f1840929522cc7f508b014f451e5381cde05408b47af7c8b",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_20",
+      "stock_id": "kodak_trix_400",
+      "scene": "Car windshield interior (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "dark_low_light",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-20.jpg",
+      "digital_sha256": "ecc55d9b81b2b8d5a989352e33956fc2a3fd5d67b0be9bda82abf4efd05418db",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-20.jpg",
+      "film_sha256": "1a2e6ba08960a1b48578057d2d12b28afbf47a91ba77677926b6780681a00a0e",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_23",
+      "stock_id": "kodak_trix_400",
+      "scene": "Van under utility pole (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat",
+        "daylight_balanced"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-23.jpg",
+      "digital_sha256": "ae64904fd56e773f7b694a9f7bc5096537c1dac0447e113af8c2ba4a8915573a",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-23.jpg",
+      "film_sha256": "070e7276b3f2e0ae7bba7a0e01bd52234e3fc8111bfedc39b4a52f9fb1c4418f",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_24",
+      "stock_id": "kodak_trix_400",
+      "scene": "Van window curtains & house wall (Leica M10 Monochrom ISO 400 vs Kodak Tri-X 400)",
+      "scene_bucket": [
+        "overcast_flat",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-24.jpg",
+      "digital_sha256": "beaff56f42a564e8b8e91ae4bcb7edd085286a1691ba8394309e47d3230ca9d4",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-24.jpg",
+      "film_sha256": "1a1cf794e5830035a6209a13bcb89c87d792231568ab3eb23fcb79b721ef1455",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label."
+    },
+    {
+      "pair_id": "pp_trix_26",
+      "stock_id": "kodak_trix_400",
+      "scene": "Utility wires against bright sky (Leica M10 Monochrom ISO 800 vs Kodak Tri-X 400 +1 stop)",
+      "scene_bucket": [
+        "bright_highlight",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-26.jpg",
+      "digital_sha256": "2aee6b4bba33e4a8583dbea9b954abfa06b001b692f438bc7f1ed7d40f657b6c",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-26.jpg",
+      "film_sha256": "9607d3e3bbc2d920d1d130b0367779c0127c623330aa07a2f954a89a804a91c3",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label. Pushed +1 stop (ISO 800 comparison)."
+    },
+    {
+      "pair_id": "pp_trix_29",
+      "stock_id": "kodak_trix_400",
+      "scene": "Marlin wall sculpture (Leica M10 Monochrom ISO 800 vs Kodak Tri-X 400 +1 stop)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-29.jpg",
+      "digital_sha256": "16ac085887678e387bd79a8d96acb34604812311da5722ecc67ba85e34cfb8fa",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-29.jpg",
+      "film_sha256": "f31966164f8d9a407abff01b8682408f2c89ca13c5a1f337018779f6a791b73a",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label. Pushed +1 stop (ISO 800 comparison)."
+    },
+    {
+      "pair_id": "pp_trix_30",
+      "stock_id": "kodak_trix_400",
+      "scene": "Painter portrait inside dark garage (Leica M10 Monochrom ISO 800 vs Kodak Tri-X 400 +1 stop)",
+      "scene_bucket": [
+        "dark_low_light",
+        "portrait_skin",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-30.jpg",
+      "digital_sha256": "db182f5dabf85e21909c5969511fd424263f6bc1cf545d791d69c1ec78e997dd",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-30.jpg",
+      "film_sha256": "6d9be9bbcf7c02f7afcfc88a52407236915b1d2e68c0004fa0b680f86bb36a3c",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label. Pushed +1 stop (ISO 800 comparison)."
+    },
+    {
+      "pair_id": "pp_trix_31",
+      "stock_id": "kodak_trix_400",
+      "scene": "Moraga & 47th Ave street sign backlit (Leica M10 Monochrom ISO 800 vs Kodak Tri-X 400 +1 stop)",
+      "scene_bucket": [
+        "bright_highlight",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-31.jpg",
+      "digital_sha256": "dcbd1b222bb21e8327fe4b3263d5ae167bc3012bdf9d93831bab0aeb41bc0087",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-31.jpg",
+      "film_sha256": "7ba918676d139d7f5748faa00e8e42e43225ae04c587e30f5ec330047b6dc3fd",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label. Pushed +1 stop (ISO 800 comparison)."
+    },
+    {
+      "pair_id": "pp_trix_32",
+      "stock_id": "kodak_trix_400",
+      "scene": "Dark corner house high contrast (Leica M10 Monochrom ISO 800 vs Kodak Tri-X 400 +1 stop)",
+      "scene_bucket": [
+        "dark_low_light",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-32.jpg",
+      "digital_sha256": "455cc78f7e360c8b801ba6ce71c73430d869ce8472ffe80144d6af90f2830cdc",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-32.jpg",
+      "film_sha256": "a6868400bf7a6cf3f5bc7a85e8fde167430ab33e7e605c5da89b3df4c7fcccdd",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label. Pushed +1 stop (ISO 800 comparison)."
+    },
+    {
+      "pair_id": "pp_trix_34",
+      "stock_id": "kodak_trix_400",
+      "scene": "Shaded stone planter & agave (Leica M10 Monochrom ISO 800 vs Kodak Tri-X 400 +1 stop)",
+      "scene_bucket": [
+        "dark_low_light",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-34.jpg",
+      "digital_sha256": "46ef00c9106ba80a5c989189d241574d878affc811406509812228d9807a9287",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-34.jpg",
+      "film_sha256": "f3771391aa6357e3955231acc7a352e57c441d4f3e0d4fcc3cdd7ff9a36b3407",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label. Pushed +1 stop (ISO 800 comparison)."
+    },
+    {
+      "pair_id": "pp_trix_35",
+      "stock_id": "kodak_trix_400",
+      "scene": "Security gate & garage walkway (Leica M10 Monochrom ISO 800 vs Kodak Tri-X 400 +1 stop)",
+      "scene_bucket": [
+        "dark_low_light",
+        "high_contrast"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-35.jpg",
+      "digital_sha256": "0c82e829112b55f17b8b6bb33bbd7bea4643f649150b11a281c86f98c2a9600c",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-35.jpg",
+      "film_sha256": "3a673f54bd150d4a2399e31df42533c44f0a64256fd517169b676ffebc685c38",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label. Pushed +1 stop (ISO 800 comparison)."
+    },
+    {
+      "pair_id": "pp_trix_36",
+      "stock_id": "kodak_trix_400",
+      "scene": "Backlit tree over parked car & hoop (Leica M10 Monochrom ISO 800 vs Kodak Tri-X 400 +1 stop)",
+      "scene_bucket": [
+        "high_contrast",
+        "bright_highlight",
+        "dark_low_light"
+      ],
+      "source_page": "https://petapixel.com/2021/08/18/leica-m10-monochrom-vs-kodak-tri-x-400-bw-digital-vs-film/",
+      "credit": "Carlo Velasquez / Camera West / PetaPixel (2021)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2021/08/Digital-36.jpg",
+      "digital_sha256": "456124f8c89f084233c17680fbb8fb36d7a0e76291fa86b27d9a6bd49d4a0058",
+      "film_url": "https://petapixel.com/assets/uploads/2021/08/Film-36.jpg",
+      "film_sha256": "e28ecc515ca28f472fa910adeaa10b782a9b7efbc17bba1d55d7aa86c0cdc200",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.93
+      ],
+      "notes": "Trim bottom 7% to remove yellow corner label. Pushed +1 stop (ISO 800 comparison)."
+    },
+    {
+      "pair_id": "lp_m6_trix_portrait",
+      "stock_id": "kodak_trix_400",
+      "scene": "Woman portrait in denim top (Leica Monochrom vs Leica M6 Kodak Tri-X 400)",
+      "scene_bucket": [
+        "portrait_skin",
+        "overcast_flat"
+      ],
+      "source_page": "https://leicaphilia.com/a-leica-m6-and-tri-x-v-the-leica-monochrom/",
+      "credit": "Alexandre Maller / Leicaphilia (2014)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://leicaphilia.com/wp-content/uploads/2014/05/MM-1.jpg",
+      "digital_sha256": "faf7f61f4deb489b8974ad4916a13bc0f1ea0d660342b23392e8dbca10c5a68b",
+      "film_url": "https://leicaphilia.com/wp-content/uploads/2014/05/TX-1.jpg",
+      "film_sha256": "91f8f4f274143c207265d34c4c2e0070cc425b04283822b6ffdeedb073002e6a",
+      "notes": "SFW portrait pair #1 from comparison; remaining #2-#4 omitted (artistic nudes)."
+    },
+    {
+      "pair_id": "be_lcp_ferns",
+      "stock_id": "lomochrome_purple",
+      "scene": "Forest trail ferns (digital vs LomoChrome Purple)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "overcast_flat"
+      ],
+      "source_page": "https://burntembers.com/2014/10/07/lomochrome-test/",
+      "credit": "Burnt Embers (2014)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://burntembers.com/wp-content/uploads/2014/10/img_6606.jpg",
+      "digital_sha256": "588bf7d817f45ac688993bd0e57932cdb83eac69b0cda5d74a941265cf8ebc8b",
+      "film_url": "https://burntembers.com/wp-content/uploads/2014/10/2014-gs-002-015.jpg",
+      "film_sha256": "5a188b37d1a0d48571b9ddae65c14be7d24111ed623d5cf5d68bd6ab04250e1a",
+      "notes": "Single film scan (no WB variant)."
+    },
+    {
+      "pair_id": "be_lcp_chairs",
+      "stock_id": "lomochrome_purple",
+      "scene": "Yellow/blue/pink plastic chairs (digital vs LomoChrome Purple)",
+      "scene_bucket": [
+        "mixed_weird_color",
+        "high_contrast"
+      ],
+      "source_page": "https://burntembers.com/2014/10/07/lomochrome-test/",
+      "credit": "Burnt Embers (2014)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://burntembers.com/wp-content/uploads/2014/10/img_6644.jpg",
+      "digital_sha256": "c6622f3a71b4b4048125da909faadd7dd8a10dbe8ef92c4f8be1d75ec25c6242",
+      "film_url": "https://burntembers.com/wp-content/uploads/2014/10/2014-gs-002-035.jpg",
+      "film_sha256": "b5200b759fbb355eee90b58791c96288fd7f82af958f68631b389c70a8678814",
+      "notes": "Raw as-scanned version (non -2 suffix)."
+    },
+    {
+      "pair_id": "be_lcp_flags_cones",
+      "stock_id": "lomochrome_purple",
+      "scene": "Construction flags & orange cones (digital vs LomoChrome Purple)",
+      "scene_bucket": [
+        "mixed_weird_color",
+        "daylight_balanced"
+      ],
+      "source_page": "https://burntembers.com/2014/10/07/lomochrome-test/",
+      "credit": "Burnt Embers (2014)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://burntembers.com/wp-content/uploads/2014/10/img_6643.jpg",
+      "digital_sha256": "9792b41ccbf4f389f025ee3875288e2f36a44f3223210b626af7e2ad5a4847cf",
+      "film_url": "https://burntembers.com/wp-content/uploads/2014/10/2014-gs-002-034.jpg",
+      "film_sha256": "9494801ed7b7b042ff7215d31b920b89fb560d5f402d97eb94ae7aedbd7852ec",
+      "notes": "Raw as-scanned version (non -2 suffix)."
+    },
+    {
+      "pair_id": "be_lcp_flags_lawn",
+      "stock_id": "lomochrome_purple",
+      "scene": "Flags & traffic cone on lawn (digital vs LomoChrome Purple)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://burntembers.com/2014/10/07/lomochrome-test/",
+      "credit": "Burnt Embers (2014)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://burntembers.com/wp-content/uploads/2014/10/img_6642.jpg",
+      "digital_sha256": "adce93251c8123a1814004bea6dcd0fe4a786f7eb459a02a2a4452815a7b6206",
+      "film_url": "https://burntembers.com/wp-content/uploads/2014/10/2014-gs-002-033.jpg",
+      "film_sha256": "2dfe3baec442595ca19116b4792b689e606a348e4a35dab2468ac671a4fe028b",
+      "notes": "Raw as-scanned version (non -2 suffix)."
+    },
+    {
+      "pair_id": "be_lcp_lanterns",
+      "stock_id": "lomochrome_purple",
+      "scene": "Building entrance with glowing hanging spheres (digital vs LomoChrome Purple)",
+      "scene_bucket": [
+        "bright_highlight",
+        "mixed_weird_color",
+        "high_contrast"
+      ],
+      "source_page": "https://burntembers.com/2014/10/07/lomochrome-test/",
+      "credit": "Burnt Embers (2014)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://burntembers.com/wp-content/uploads/2014/10/img_6632.jpg",
+      "digital_sha256": "5280b0341a804829591af14c8c697f5fea32d5b383c4fc36a87e4a95581e94b2",
+      "film_url": "https://burntembers.com/wp-content/uploads/2014/10/2014-gs-002-025.jpg",
+      "film_sha256": "0213ee6347ca5a9c1ed42bc35e5adc55fdf33b302fccc8792e104e94689b6733",
+      "notes": "Single film scan (no WB variant)."
+    },
+    {
+      "pair_id": "be_lcp_field",
+      "stock_id": "lomochrome_purple",
+      "scene": "Golden field with flags & bright sky (digital vs LomoChrome Purple)",
+      "scene_bucket": [
+        "bright_highlight",
+        "daylight_balanced"
+      ],
+      "source_page": "https://burntembers.com/2014/10/07/lomochrome-test/",
+      "credit": "Burnt Embers (2014)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://burntembers.com/wp-content/uploads/2014/10/img_6625.jpg",
+      "digital_sha256": "0ec090e27caf384db23263111e62823b2276c83bde1db50519b7da4191f1b599",
+      "film_url": "https://burntembers.com/wp-content/uploads/2014/10/2014-gs-002-020.jpg",
+      "film_sha256": "4cc868e79ab080107160b2f793dddfcf064bd8d7bf11a2ed827452185cd21dce",
+      "notes": "Raw as-scanned version (non -2 suffix)."
+    },
+    {
+      "pair_id": "c200_hatena_shimenawa_wide",
+      "stock_id": "fujifilm_c200",
+      "scene": "Izumo Taisha shimenawa wide (digital vs Fujifilm C200)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://tabing.hatenablog.com/entry/syasinhikaku",
+      "credit": "tetsujin96 (tabing)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191023/20191023183025.jpg",
+      "digital_sha256": "c1a04d54175a1e1f39cdb0daecf8c82806a8295645b9a37a6ae4b25644a6db3f",
+      "film_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191020/20191020141259.jpg",
+      "film_sha256": "a39e02cf4f2e61dbadb158ce027af5978012b87faa5e054e2ce82e6a042081db",
+      "film_crop": [
+        0.015,
+        0.015,
+        0.985,
+        0.985
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "c200_hatena_shimenawa_detail",
+      "stock_id": "fujifilm_c200",
+      "scene": "Izumo Taisha shimenawa straw detail (digital vs Fujifilm C200)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "overcast_flat"
+      ],
+      "source_page": "https://tabing.hatenablog.com/entry/syasinhikaku",
+      "credit": "tetsujin96 (tabing)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191023/20191023183031.jpg",
+      "digital_sha256": "32e0e66f07a9ad5fc7eb15978bdc26e56aad7fc16b3a89ff9f0d111b24af1834",
+      "film_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191020/20191020141309.jpg",
+      "film_sha256": "1732c6060244ac4a540989d59e9d9f4490dc3dbf06f67db275658cc11af949ff",
+      "film_crop": [
+        0.015,
+        0.015,
+        0.985,
+        0.985
+      ],
+      "notes": "film_crop trims scan border."
+    },
+    {
+      "pair_id": "c200_hatena_station_hall",
+      "stock_id": "fujifilm_c200",
+      "scene": "Dark indoor station hallway with glowing lanterns (digital vs Fujifilm C200)",
+      "scene_bucket": [
+        "dark_low_light",
+        "high_contrast",
+        "bright_highlight",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://tabing.hatenablog.com/entry/syasinhikaku",
+      "credit": "tetsujin96 (tabing)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191023/20191023183102.jpg",
+      "digital_sha256": "bb688f9eaa1ac66b7d031de211820ee81f26add20319b47c0603f4322a1bd09d",
+      "film_url": "https://cdn-ak.f.st-hatena.com/images/fotolife/t/tetsujin96/20191020/20191020141350.jpg",
+      "film_sha256": "bc26d765166e10f7e524107fcdd79518e580367e307f426f361188ad5ae3b3da",
+      "film_crop": [
+        0.015,
+        0.015,
+        0.985,
+        0.985
+      ],
+      "notes": "Challenging low-light indoor + blown doorway + tungsten/green shadow shift."
+    },
+    {
+      "pair_id": "bb_fp4_phoenix_box",
+      "stock_id": "ilford_fp4_plus_125",
+      "scene": "Black leather camera box & sunlit envelope (Fuji X-Pro2 Acros vs Ilford FP4 Plus 125)",
+      "scene_bucket": [
+        "high_contrast",
+        "bright_highlight"
+      ],
+      "source_page": "https://barbano.com/2018/01/digital-fuji-acros-vs-ilford-fp4-film/",
+      "credit": "Barbano (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://barbano.com/wp-content/uploads/2018/01/PhoenixBoxDigital.jpg",
+      "digital_sha256": "c1cf1a85414f70bdb082b2c03ad6cc9ff114cb0a62e0551eea36d72d723604b1",
+      "film_url": "https://barbano.com/wp-content/uploads/2018/01/PhoenixBox.jpg",
+      "film_sha256": "b10efff4f3f6eb3a1f938e8628f1d6e8d0257424a7fdc41334a5c7dd1445bd6f",
+      "film_crop": [
+        0.025,
+        0.025,
+        0.975,
+        0.96
+      ],
+      "notes": "film_crop trims scan border and bottom copyright watermark."
+    },
+    {
+      "pair_id": "val_ektar_swamp",
+      "stock_id": "kodak_ektar_100",
+      "scene": "Cypress swamp pond overcast sunrise (Nikon D800E vs Mamiya 645 Kodak Ektar 100)",
+      "scene_bucket": [
+        "overcast_flat",
+        "dark_low_light",
+        "mixed_weird_color"
+      ],
+      "source_page": "http://valdostafilm.blogspot.com/2012/11/mamiya-645-and-ektar-film-vs-nikon-d800e.html",
+      "credit": "Bryan Garris / Valdosta in Film (2012)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjoqpoYBWbgM2EgVr-AINarkIoV5n7AmQOXOzf7NX9TZ53LkpH_5nu3K7syviI1oCE7o16ilDUHmZMsCj1n8lq2YhgqiXw6LqBt_kH2jVsON9TqdqT065MovdR-8E9QHYml6PG07ZwGXFl-/s1600/d1.jpg",
+      "digital_sha256": "1e549769f61daec05c5b90e090f698203a6dea4492bedc3c7926d3193a6f011f",
+      "film_url": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEjt_s681immcGWZSOgGjZRs2aajROBFtxZuencpEDdQYa-5ZuBlHS8NmB2gCO7SPshkMWfQ1-3m_rS3WDIuC8MJu3j3HGtQ6hEwnbO39KxilqJTgL0U9D5KuW1nNEkGRjoTdzw65y-HrK-q/s1600/1.jpg",
+      "film_sha256": "437ffffe8e3f41c6f727b556c74ef7e9ccce0fcaf9d41e0b35235012ccb0eb8c",
+      "notes": "Author noted magenta shadow cast on Ektar 100 at sunrise."
+    },
+    {
+      "pair_id": "val_ektar_sunstar",
+      "stock_id": "kodak_ektar_100",
+      "scene": "Backlit sunstar through oak tree & sandy path (Nikon D800E vs Mamiya 645 Kodak Ektar 100)",
+      "scene_bucket": [
+        "bright_highlight",
+        "high_contrast",
+        "daylight_balanced"
+      ],
+      "source_page": "http://valdostafilm.blogspot.com/2012/11/mamiya-645-and-ektar-film-vs-nikon-d800e.html",
+      "credit": "Bryan Garris / Valdosta in Film (2012)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEhYv7Jv3kUrJTzYIQKjcKiKDviq8CANPprcL3dW1ETUy9X_d8ducjqJA3s8DPct-n2wIgmU2kfcAEFRcdjiefEtHeQYfpznwyLersOJp6p49bjoUgz5wYq_aFzjQX1rdH3N95kLAsxcZQvh/s1600/d4.jpg",
+      "digital_sha256": "337d62552e06460d0feab6d5a68516255b1e41fb6219844b46a9dccf4a952c9e",
+      "film_url": "https://blogger.googleusercontent.com/img/b/R29vZ2xl/AVvXsEh3Wsw6S494D2XZwRb8Klt-FVrB0Y3k6sDmolA6QyB7R1F0Wswfv6M2jtLuoARAknfEzu7gD5ULlpjY0NlFutCsTfKEVvmjoOE_wqhEQ91fOp8kOI6DFldMg-cziSc7MYxDFqK0mdeshK3B/s1600/5.jpg",
+      "film_sha256": "a8ce673f94ded6af47355f26788e767271bd33b98ad9d1e1b81a666be7e4034d",
+      "notes": "Strong backlit sunstar dynamic-range stress scene."
+    },
+    {
+      "pair_id": "mmc_ektar_sunset",
+      "stock_id": "kodak_ektar_100",
+      "scene": "Mountain lake sunset reflection (untouched iPhone XR vs Argoflex Kodak Ektar 100)",
+      "scene_bucket": [
+        "bright_highlight",
+        "dark_low_light",
+        "high_contrast",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://www.35mmc.com/15/05/2022/1-sunset-2-mediums-4-cameras-by-charlie-bierwirth/",
+      "credit": "Charlie Bierwirth / 35mmc (2022)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.35mmc.com/wp-content/uploads/2023/09/2022-04-12-20.11.05.jpeg",
+      "digital_sha256": "486466635c992da3a49b1cc03533d3f48514c742e0ef5527d450ad310b44d615",
+      "film_url": "https://www.35mmc.com/wp-content/uploads/2023/09/2022-04-12-20.10.10.jpeg",
+      "film_sha256": "37f6e486a8828f163fb80ec0716e3af5b37217a6e79ec40bbffcf05c3135d7f0",
+      "notes": "Used untouched iPhone XR (20.11.05) instead of LR-developed X-T30; State Film Lab untouched Ektar 100 scan."
+    },
+    {
+      "pair_id": "mmc_fuji400_sunset",
+      "stock_id": "fujifilm_superia_400",
+      "scene": "Mountain lake sunset reflection (untouched iPhone XR vs Canon SureShot MAX Fujicolor 400)",
+      "scene_bucket": [
+        "bright_highlight",
+        "dark_low_light",
+        "high_contrast"
+      ],
+      "source_page": "https://www.35mmc.com/15/05/2022/1-sunset-2-mediums-4-cameras-by-charlie-bierwirth/",
+      "credit": "Charlie Bierwirth / 35mmc (2022)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.35mmc.com/wp-content/uploads/2023/09/2022-04-12-20.11.05.jpeg",
+      "digital_sha256": "486466635c992da3a49b1cc03533d3f48514c742e0ef5527d450ad310b44d615",
+      "film_url": "https://www.35mmc.com/wp-content/uploads/2023/09/2022-04-12-20.10.53.jpeg",
+      "film_sha256": "97a6b0256b0b15192b597756a5f3f6711fa2374ac6650ead2f5f916378632703",
+      "notes": "Untouched iPhone XR baseline vs State Film Lab untouched Fujicolor 400 scan."
+    },
+    {
+      "pair_id": "sub_p160_venice_gondolas",
+      "stock_id": "kodak_portra_160",
+      "scene": "Venice Grand Canal gondolas (Sony a7RII vs Canon AE-1 Kodak Portra 160)",
+      "scene_bucket": [
+        "overcast_flat",
+        "daylight_balanced",
+        "bright_highlight"
+      ],
+      "source_page": "https://analogreference.substack.com/p/kodak-portra-160-vs-sony-a7rii-quick",
+      "credit": "Analog Reference (Substack)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://substack-post-media.s3.amazonaws.com/public/images/a28a07c0-362b-4130-b2ca-0129a4119af4_1456x720.png",
+      "digital_sha256": "e56a576cf79c7535a888d326b4e16f8ee1323fe79f6c56074b41ae48f998c81d",
+      "film_url": "https://substack-post-media.s3.amazonaws.com/public/images/a28a07c0-362b-4130-b2ca-0129a4119af4_1456x720.png",
+      "film_sha256": "e56a576cf79c7535a888d326b4e16f8ee1323fe79f6c56074b41ae48f998c81d",
+      "digital_crop": [
+        0.505,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        0.495,
+        1.0
+      ],
+      "notes": "Side-by-side composite PNG (1456x720); left=Kodak Portra 160, right=Sony a7RII; trims 16px center white divider."
+    },
+    {
+      "pair_id": "sub_p160_venice_bridge",
+      "stock_id": "kodak_portra_160",
+      "scene": "Venice side canal bridge (Sony a7RII vs Canon AE-1 Kodak Portra 160)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://analogreference.substack.com/p/kodak-portra-160-vs-sony-a7rii-quick",
+      "credit": "Analog Reference (Substack)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://substack-post-media.s3.amazonaws.com/public/images/67650d44-8dc8-4e2e-ace9-e15c9abb0785_1456x720.png",
+      "digital_sha256": "f5d71b0898be100f8afdff87b7f9f3e3119377c3e8a2b293e85b1de83ba84748",
+      "film_url": "https://substack-post-media.s3.amazonaws.com/public/images/67650d44-8dc8-4e2e-ace9-e15c9abb0785_1456x720.png",
+      "film_sha256": "f5d71b0898be100f8afdff87b7f9f3e3119377c3e8a2b293e85b1de83ba84748",
+      "digital_crop": [
+        0.505,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        0.495,
+        1.0
+      ],
+      "notes": "Side-by-side composite PNG (1456x720); left=Kodak Portra 160, right=Sony a7RII; trims 16px center white divider."
+    },
+    {
+      "pair_id": "sub_p160_venice_salute",
+      "stock_id": "kodak_portra_160",
+      "scene": "Venice Basilica della Salute at dusk (Sony a7RII vs Canon AE-1 Kodak Portra 160)",
+      "scene_bucket": [
+        "bright_highlight",
+        "dark_low_light",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://analogreference.substack.com/p/kodak-portra-160-vs-sony-a7rii-quick",
+      "credit": "Analog Reference (Substack)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://substack-post-media.s3.amazonaws.com/public/images/2d6b4c94-e621-45b2-b168-32ac3a604553_1456x720.png",
+      "digital_sha256": "6e6fcbede25736b84c1bcfa58e1951c15ff369548dd5508c0cd6165cd0eb872e",
+      "film_url": "https://substack-post-media.s3.amazonaws.com/public/images/2d6b4c94-e621-45b2-b168-32ac3a604553_1456x720.png",
+      "film_sha256": "6e6fcbede25736b84c1bcfa58e1951c15ff369548dd5508c0cd6165cd0eb872e",
+      "digital_crop": [
+        0.505,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        0.495,
+        1.0
+      ],
+      "notes": "Side-by-side composite PNG (1456x720); left=Kodak Portra 160, right=Sony a7RII; trims 16px center white divider."
+    },
+    {
+      "pair_id": "fxp_acros_library",
+      "stock_id": "fujifilm_acros_100",
+      "scene": "Indoor library bookshelves (Fuji X-Pro2 Acros vs Hasselblad Acros 100 film)",
+      "scene_bucket": [
+        "dark_low_light",
+        "high_contrast"
+      ],
+      "source_page": "https://www.fujixpassion.com/2018/02/26/fuji-acros-digital-vs-fuji-acros-film/",
+      "credit": "Luigi Barbano / Fuji X Passion (2018)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/Library_Digital-1024x683.jpg",
+      "film_url": "https://www.fujixpassion.com/wp-content/uploads/2018/02/Library_Film-1014x1024.jpg",
+      "film_crop": [
+        0.042,
+        0.042,
+        0.958,
+        0.958
+      ],
+      "notes": "film_crop trims Hasselblad black/white scan border; note digital side uses Fuji X-Pro2 in-camera Acros profile (matches existing fxp_acros_* manifest convention).",
+      "digital_sha256": "8f818e687b924b896852f888acaa64a5c03a40ad517844b0afbfdf089387cb38",
+      "film_sha256": "9f8a191dff07b999bc87f125e19d9f507ce353cc84fb04f3436652e9934ee6d7",
+      "double_simmed": true
+    },
+    {
+      "pair_id": "em_e100_stairs",
+      "stock_id": "kodak_ektachrome_e100",
+      "scene": "Portrait of man seated on indoor concrete stairs with flash (Nikon Z6 vs Nikon F6 + Ektachrome E100)",
+      "scene_bucket": [
+        "portrait_skin",
+        "mixed_weird_color"
+      ],
+      "source_page": "https://emulsive.org/reviews/camera-reviews/nikon-camera-reviews/best-of-both-the-nikon-z6-vs-the-nikon-f6-in-a-portrait-session",
+      "credit": "Dave Faulkner / EMULSIVE",
+      "license_note": "Public editorial blog review; referenced for non-commercial benchmarking only",
+      "digital_url": "https://emulsive.org/wp-content/uploads/2021/10/Stairs-Portrait-Z6.jpg",
+      "film_url": "https://emulsive.org/wp-content/uploads/2021/10/Stairs-Portrait-F6-1.jpg",
+      "film_crop": [
+        0.155,
+        0.015,
+        0.848,
+        0.985
+      ],
+      "notes": "Confirmed Kodak Ektachrome E100 (box speed on this roll; home-scanned with Nikon Z6). film_crop trims black sprocket borders and KODAK E100 rebate text.",
+      "digital_sha256": "b71aa364b07715d7c2090af5dbd5396a03aec4a883a0e6998071d2ca9f437ce3",
+      "film_sha256": "b7d64ed8b2be9fdf2192972d005b96439c80eac8d6a0a7ef6ba07c3a1232a413"
+    },
+    {
+      "pair_id": "em_e100_reception",
+      "stock_id": "kodak_ektachrome_e100",
+      "scene": "Portrait against textured orange wall with flash (Nikon Z6 vs Nikon F6 + Ektachrome E100)",
+      "scene_bucket": [
+        "portrait_skin",
+        "mixed_weird_color",
+        "high_contrast"
+      ],
+      "source_page": "https://emulsive.org/reviews/camera-reviews/nikon-camera-reviews/best-of-both-the-nikon-z6-vs-the-nikon-f6-in-a-portrait-session",
+      "credit": "Dave Faulkner / EMULSIVE",
+      "license_note": "Public editorial blog review; referenced for non-commercial benchmarking only",
+      "digital_url": "https://emulsive.org/wp-content/uploads/2021/10/Reception-Portrait-Z6-1.jpg",
+      "film_url": "https://emulsive.org/wp-content/uploads/2021/10/Reception-Portrait-F6.jpg",
+      "film_crop": [
+        0.156,
+        0.005,
+        0.846,
+        0.952
+      ],
+      "notes": "Confirmed Kodak Ektachrome E100 (home-scanned with Nikon Z6). Slight head-turn difference (3/4 vs profile), identical outfit/orange wall/flash lighting. film_crop trims sprocket borders and rebate text.",
+      "digital_sha256": "0397dc751dbee1057b0fddbe17450d2524d0c71bfb246eccd99722d259716dff",
+      "film_sha256": "de97b9d1fb5a2ec7c0dfce35f8b8f060cda867969f7ab1541e5d37e38791feb5"
+    },
+    {
+      "pair_id": "em_e100_umbrella",
+      "stock_id": "kodak_ektachrome_e100",
+      "scene": "Full-body portrait with white umbrella in stone ruins (Nikon Z6 vs Nikon F6 + Ektachrome E100 pushed +1)",
+      "scene_bucket": [
+        "portrait_skin",
+        "dark_low_light",
+        "high_contrast"
+      ],
+      "source_page": "https://emulsive.org/reviews/camera-reviews/nikon-camera-reviews/best-of-both-the-nikon-z6-vs-the-nikon-f6-in-a-portrait-session",
+      "credit": "Dave Faulkner / EMULSIVE",
+      "license_note": "Public editorial blog review; referenced for non-commercial benchmarking only",
+      "digital_url": "https://emulsive.org/wp-content/uploads/2021/10/Umbrella-Pose-Z6.jpg",
+      "film_url": "https://emulsive.org/wp-content/uploads/2021/10/Umbrella-Pose-F6.jpg",
+      "notes": "Confirmed Kodak Ektachrome E100 (home-scanned with Nikon Z6). Caveat: ruins roll was pushed +1 stop per author note, and softbox stand is visible on left edge of film frame.",
+      "digital_sha256": "b22fb66bbda8fff0f440c39a95ea896c619e6af0da3bf166cce55ed9d2b49573",
+      "film_sha256": "726f01c7acaaa71add9643972db3d3b5f4899b3c78890049c351adc987b5ffa7"
+    },
+    {
+      "pair_id": "rn_hp5_sink",
+      "stock_id": "ilford_hp5_plus_400",
+      "scene": "Top-down glassware stacked in stainless steel kitchen sink (Canon 60D vs Canon AE-1 Program + Ilford HP5+)",
+      "scene_bucket": [
+        "high_contrast",
+        "dark_low_light"
+      ],
+      "source_page": "http://www.robnguyenphotography.com/blog/2021/12/11/canon-ae-1-program-1981-ilford-hp5-2021",
+      "credit": "Rob Nguyen Photography",
+      "license_note": "Public photography blog post; referenced for non-commercial benchmarking only",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/56351732e4b0d0d5bc1827cb/f6c32586-4136-47f0-b203-96eb206c16e7/2021-11-04+Canon+60D+sink+-+1.jpeg",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/56351732e4b0d0d5bc1827cb/9c2ea0e6-7a8d-4ad9-a9d0-8ff64cfd71b2/2021-10-31+Ilford+HP5+-+2.jpeg",
+      "notes": "Nearly pixel-identical framing of glasses in sink. Squarespace CDN serves WebP when Accept includes image/webp; SHA-256 matches exact suite_film_sim.py Accept header. Orientation double-checked against HTML order and article text (film frame top, digital bottom).",
+      "digital_sha256": "eabd13466d977f2a41e7762fc78c384e85c299e6b4837ccc27798aed2310d96b",
+      "film_sha256": "ee2872ff954f58259f51279b8ff396738db6510938b501d80a537c1891644536"
+    },
+    {
+      "pair_id": "muada_hp5_museum",
+      "stock_id": "ilford_hp5_plus_400",
+      "scene": "Gemeentemuseum The Hague facade reflected in pond (Nikon D7100 vs Nikon FE + Ilford HP5 Plus)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "overcast_flat"
+      ],
+      "source_page": "http://www.muada.com/2014/07-13-comparing-black-and-white-film-and-digital.html",
+      "credit": "Iljitsch van Beijnum / muada.com",
+      "license_note": "Public blog comparison; referenced for non-commercial benchmarking only",
+      "digital_url": "http://www.muada.com/2014/gmzw/gemeentemuseum-zw-d7100-m.jpg",
+      "film_url": "http://www.muada.com/2014/gmzw/gemeentemuseum-zw-fe-hp5-m.jpg",
+      "notes": "Same-spot museum reflection test. Author notes HP5+ looks slightly overexposed/low-contrast and was scanned at 2400 DPI; D7100 used a soft lens. Same page also provides SX280 HS digital alternative (not duplicated here) and Ilford XP2 Super (different stock).",
+      "digital_sha256": "0ccac0e4c591dcaeefc3ac6d2500be47431e45c183b8e441d8257090ff516c2a",
+      "film_sha256": "f6324cc50fd54861c8946ccc48af0fc3302733ce1b4b01dbfa50401fbce7691c"
+    },
+    {
+      "pair_id": "moja_400d_platas",
+      "stock_id": "cinestill_400d",
+      "scene": "Route 66 Platas Mexican restaurant with palm trees under clear blue sky (Leica M10-P vs Rollei 35S + CineStill 400D)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://note.com/mojamojataron/n/n480c9ed70b37",
+      "credit": "MOJA MOJA (note.com/mojamojataron)",
+      "license_note": "Public note.com blog post; referenced for non-commercial benchmarking only",
+      "digital_url": "https://assets.st-note.com/img/1666018759971-z1Asu30U7m.jpg",
+      "film_url": "https://assets.st-note.com/img/1666018696570-pVQJhR517q.jpg",
+      "notes": "Barstow, CA, 2022-09-25. CineStill 400 Dynamic developed by The Darkroom, scanned on Plustek OpticFilm 8200i SE / SilverFast SE Plus 9. Same-moment Leica M10-P digital baseline (5677x3784).",
+      "digital_sha256": "a8317d4d615c35accbcaddb1f33e18e63e9ff1705a3145a660665fa01f655b18",
+      "film_sha256": "98922ededc8f16f6219cbe3b148738fd4da5fcb3f4a989cbb095fb23deedf5d3"
+    },
+    {
+      "pair_id": "sana_ultramax_yokohama",
+      "stock_id": "kodak_ultramax_400",
+      "scene": "Green-shuttered historic building windows with dappled sunlight and shadows (Nikon Z5 SOOC vs Canon Autoboy 3 + Kodak UltraMax 400)",
+      "scene_bucket": [
+        "high_contrast",
+        "daylight_balanced"
+      ],
+      "source_page": "https://note.com/sana_0411_photo/n/n85950a96cfc1",
+      "credit": "Sana Hayakawa / \u65e9\u5ddd \u6c99\u5948 (note.com/sana_0411_photo)",
+      "license_note": "Public note.com blog post; referenced for non-commercial benchmarking only",
+      "digital_url": "https://assets.st-note.com/production/uploads/images/97339730/picture_pc_f53d37a1b74994c783e5b443c9434d10.png",
+      "film_url": "https://assets.st-note.com/production/uploads/images/97339856/picture_pc_d403e74f7829c36b2ee1548e355648ba.png",
+      "digital_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.86
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        1.0,
+        0.86
+      ],
+      "notes": "Confirmed unretouched SOOC Nikon Z5 ISO 400 (IMG 01, NOT retouched IMG 02!) vs Canon Autoboy 3 loaded with Kodak UltraMax 400. Matched bottom crop [0,0,1,0.86] cleanly removes orange 23 2 4 date stamp from film scan while keeping framing identical.",
+      "digital_sha256": "301ae3091bf5309dd59822a2851b4452462748edbe53a1ee2d649e608fd5e01a",
+      "film_sha256": "15577cdbf969b10bc8e8cf8092a37028e05bcbfe370bdb2d685aa979cc43231a"
+    },
+    {
+      "pair_id": "moja_trix_platas",
+      "stock_id": "kodak_trix_400",
+      "scene": "Route 66 Platas Mexican restaurant with palm trees under clear blue sky (Leica M10-P vs Leica MP 0.72 + Kodak Tri-X 400)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://note.com/mojamojataron/n/n480c9ed70b37",
+      "credit": "MOJA MOJA (note.com/mojamojataron)",
+      "license_note": "Public note.com blog post; referenced for non-commercial benchmarking only",
+      "digital_url": "https://assets.st-note.com/img/1666018759971-z1Asu30U7m.jpg",
+      "film_url": "https://assets.st-note.com/img/1666018812061-mIRrd18RoC.jpg",
+      "notes": "Barstow, CA, 2022-09-25. Same-moment triplet with Leica M10-P and CineStill 400D. Strengthens thin stock kodak_trix_400 (previously 1 pair).",
+      "digital_sha256": "a8317d4d615c35accbcaddb1f33e18e63e9ff1705a3145a660665fa01f655b18",
+      "film_sha256": "9882a8000fec2b5eb9d1c821e9e81ebbf8e5b61f429593b7957d41ecf2edc3ad"
+    },
+    {
+      "pair_id": "jb_p160_full_m240",
+      "stock_id": "kodak_portra_160",
+      "scene": "Tripod-locked hillside playground and meadow landscape (Leica M240 vs Leica M7 + Kodak Portra 160 @ EI 100)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "overcast_flat"
+      ],
+      "source_page": "https://www.joerg-bergs.de/analog-versus-digital-ein-praxisvergleich/",
+      "credit": "J\u00f6rg Bergs (joerg-bergs.de)",
+      "license_note": "Public photography blog comparison; referenced for non-commercial benchmarking only",
+      "digital_url": "https://www.joerg-bergs.de/wp-content/uploads/2020/05/M240-gro%C3%9F.jpg",
+      "film_url": "https://www.joerg-bergs.de/wp-content/uploads/2020/05/KodakPortra160-komplett.jpg",
+      "notes": "Unedited Lightroom RAW->JPG from Leica M240 vs Frontier MFL scan of Kodak Portra 160 shot at EI 100 on Leica M7. Strengthens thin stock kodak_portra_160 (previously 1 pair).",
+      "digital_sha256": "0fe37941241a92a3c62697b9ed7003272ba9681b0a303a7c2884c90b4c08759a",
+      "film_sha256": "4f8c384238c97db6b909e364843e16518f52b1734e4928fed4c5ab0392e1e0d3"
+    },
+    {
+      "pair_id": "jb_p160_crop_canon5d2",
+      "stock_id": "kodak_portra_160",
+      "scene": "Tight hillside forest and meadow crop from playground tripod test (Canon 5D MkII vs Leica M7 + Kodak Portra 160 @ EI 100)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "overcast_flat"
+      ],
+      "source_page": "https://www.joerg-bergs.de/analog-versus-digital-ein-praxisvergleich/",
+      "credit": "J\u00f6rg Bergs (joerg-bergs.de)",
+      "license_note": "Public photography blog comparison; referenced for non-commercial benchmarking only",
+      "digital_url": "https://www.joerg-bergs.de/wp-content/uploads/2020/05/Canon5DKMKII.jpg",
+      "film_url": "https://www.joerg-bergs.de/wp-content/uploads/2020/05/KodakPortra160.jpg",
+      "notes": "Unedited Lightroom RAW->JPG from Canon 5D MkII vs Frontier MFL scan of Portra 160 @ EI 100. Alt Leica M240 crop also exists on same page (not duplicated). Strengthens thin stock kodak_portra_160.",
+      "digital_sha256": "d6d53535560b08ce953c6e0aa621ae5bd96d4d4a41f6dff9821c942030270e7c",
+      "film_sha256": "dbe61f5d900e314a26dbfe32350274b3fbec518e2aa84cd8e84692ee03224c95"
+    },
+    {
+      "pair_id": "af_gold_01",
+      "stock_id": "kodak_gold_200",
+      "scene": "Historic town tower behind bushes and graffiti wall (Nikon D7100 vs Kodak Gold)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "bright_highlight"
+      ],
+      "source_page": "https://analoge-fotografie.net/blog/vergleich-analog-digital/",
+      "credit": "analoge-fotografie.net",
+      "license_note": "Public photography blog comparison; referenced for non-commercial benchmarking only",
+      "digital_url": "https://analoge-fotografie.net/inhalte/uploads/farbfoto-digital-01.jpg",
+      "film_url": "https://analoge-fotografie.net/inhalte/uploads/farbfoto-analog-01.jpg",
+      "notes": "Parallel same-spot shot, Nikon D7100 vs analog Kodak Gold (ISO 200). Strengthens thin stock kodak_gold_200 (previously 1 pair).",
+      "digital_sha256": "8952e9536f707089136a5f21a3d22e3714a43761db5639bba500566a1677028c",
+      "film_sha256": "f592146b3d22c4105548a891e3d0c4b58ce2dd8fba9399aaaf8f619551022f80"
+    },
+    {
+      "pair_id": "af_gold_02",
+      "stock_id": "kodak_gold_200",
+      "scene": "Yellow excavator at tree-lined construction site (Nikon D7100 vs Kodak Gold)",
+      "scene_bucket": [
+        "daylight_balanced",
+        "high_contrast"
+      ],
+      "source_page": "https://analoge-fotografie.net/blog/vergleich-analog-digital/",
+      "credit": "analoge-fotografie.net",
+      "license_note": "Public photography blog comparison; referenced for non-commercial benchmarking only",
+      "digital_url": "https://analoge-fotografie.net/inhalte/uploads/farbfoto-digital-02.jpg",
+      "film_url": "https://analoge-fotografie.net/inhalte/uploads/farbfoto-analog-02.jpg",
+      "notes": "Parallel same-spot shot, Nikon D7100 vs analog Kodak Gold (ISO 200). Note: author remarks digital colors appear harsh/saturated compared to film. Strengthens thin stock kodak_gold_200.",
+      "digital_sha256": "992c06a39a82e28de41a414c5ebd708112dd6ebf867b14bfe891221e2da492e1",
+      "film_sha256": "b81b31911ddc9f925ba5f96c569d4f64221fc7398ba78523d8f75e642627b59c"
+    }
+  ],
+  "quarantined_pairs": [
+    {
+      "pair_id": "fm_500t_sofa_print2383",
+      "stock_id": "kodak_vision3_500t",
+      "scene": "Controlled studio portrait of woman holding ColorChecker chart on sofa under warm practical lamps (Sony FX3 S-Log3->Rec.709 vs Kodak Vision3 500T scan + custom 2383 print LUT)",
+      "scene_bucket": [
+        "color_chart",
+        "portrait_skin",
+        "mixed_weird_color",
+        "dark_low_light"
+      ],
+      "source_page": "https://www.film-match.com/blog/blog-post-one",
+      "credit": "Gianmarco Della Calce / FilmMatch",
+      "license_note": "Public technical blog article; referenced for non-commercial benchmarking only",
+      "digital_url": "https://images.squarespace-cdn.com/content/v1/633bde64e432a20b1cfb848d/1743955698866-R02P9ZWKELDG3TAZKD73/Untitled_1.16.1.jpg",
+      "film_url": "https://images.squarespace-cdn.com/content/v1/633bde64e432a20b1cfb848d/1743955698686-YLC6RPXP12FYHWXRLP33/prime2_1.1.1.jpg",
+      "digital_crop": [
+        0.075,
+        0.0,
+        0.895,
+        0.875
+      ],
+      "film_crop": [
+        0.075,
+        0.0,
+        0.895,
+        0.875
+      ],
+      "caveat": "cinema_negative_printed_with_custom_2383_lut",
+      "notes": "REAL Kodak Vision3 500T film negative scan (not FilmMatch synthetic emulation), printed via author custom Kodak 2383 print LUT because ECN-2 cinema negatives are flat log before printing. Compared to Sony FX3 S-Log3 converted via standard Rec.709 LUT. Kept separate from core C-41/E-6/B&W pairs so caller decides whether to include.",
+      "digital_sha256": "eaa70c776bf60115c56dd918d811cc5b68887546d671ef32a0f22e784f9b688f",
+      "film_sha256": "0cc7db143df09e3517201be69a913e8b92139544d9cd297b521495766f1c4558"
+    }
+  ]
+}

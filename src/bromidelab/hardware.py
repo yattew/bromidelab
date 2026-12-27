@@ -11,8 +11,11 @@ import ctypes
 from dataclasses import dataclass
 import math
 import os
+import platform
+import subprocess
 import sys
 import threading
+from typing import Any
 
 try:
     import psutil  # type: ignore[import-untyped]
@@ -43,6 +46,76 @@ class HardwareProfile:
     bh_max_entries: int
     clarity_max_entries: int
     level2_max_entries: int
+    os_name: str = "unknown"
+    arch: str = "unknown"
+    cpu_name: str = "unknown"
+    ipc_mode: str = "uds"
+    single_gpu_host: bool = True
+    has_posix_resource: bool = True
+    use_binary_open: bool = False
+
+    def to_runtime_dict(self) -> dict[str, Any]:
+        return {
+            "os_name": self.os_name,
+            "arch": self.arch,
+            "cpu_name": self.cpu_name,
+            "cpu_cores": self.cpu_cores,
+            "total_ram_gb": round(self.total_ram_gb, 1),
+            "ipc_mode": self.ipc_mode,
+            "single_gpu_host": self.single_gpu_host,
+            "tile_workers": self.tile_workers,
+            "cv2_threads": self.cv2_threads,
+        }
+
+
+def _detect_os_name() -> str:
+    plat = sys.platform.lower()
+    if plat == "darwin":
+        return "macos"
+    if plat == "win32":
+        return "windows"
+    if plat.startswith("linux"):
+        return "linux"
+    return plat
+
+
+def _detect_cpu_name(os_name: str, arch: str) -> str:
+    if os_name == "macos":
+        try:
+            out = subprocess.check_output(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=1.0,
+            ).strip()
+            if out:
+                return out
+        except Exception:
+            pass
+    elif os_name == "linux":
+        try:
+            with open("/proc/cpuinfo", encoding="utf-8", errors="ignore") as fh:
+                for line in fh:
+                    if line.startswith("model name") and ":" in line:
+                        name = line.split(":", 1)[1].strip()
+                        if name:
+                            return name
+        except Exception:
+            pass
+    elif os_name == "windows":
+        name = os.environ.get("PROCESSOR_IDENTIFIER", "").strip()
+        if name:
+            return name
+    return (platform.processor() or "").strip() or arch
+
+
+def _detect_has_posix_resource() -> bool:
+    try:
+        import resource  # noqa: F401
+
+        return True
+    except ImportError:
+        return False
 
 
 def detect_total_ram_gb() -> float:
@@ -108,16 +181,34 @@ def compute_hardware_profile(
     )
     tile_workers = min(8, max(2, cores))
     cv2_threads = max(1, cores // tile_workers)
-    max_full_frames = max(4, min(16, int(ram_gb * 0.25)))
-    max_half_frames = max_full_frames * 2
-    full_oidn_max_bytes = int(max(1.2, min(6.0, ram_gb * 0.12)) * 1_000_000_000)
-    oidn_tile_max_bytes = int(max(0.8, min(3.0, ram_gb * 0.06)) * 1_000_000_000)
-    dn_tile_max_bytes = int(max(0.6, min(2.5, ram_gb * 0.05)) * 1_000_000_000)
-    lin_core_max_bytes = int(max(0.256, min(1.0, ram_gb * 0.016)) * 1_000_000_000)
-    post_optics_max_bytes = int(max(0.256, min(1.0, ram_gb * 0.016)) * 1_000_000_000)
+    if ram_gb <= 16.5:
+        # Keep total 16 GB CPU cache budget around ~5.8 GB (~7-8 GB combined with OS/UI/GPU pools).
+        max_full_frames = 4
+        max_half_frames = 8
+        full_oidn_max_bytes = 1_800_000_000
+        oidn_tile_max_bytes = 768_000_000
+        dn_tile_max_bytes = 768_000_000
+        lin_core_max_bytes = 384_000_000
+        post_optics_max_bytes = 384_000_000
+    else:
+        max_full_frames = max(4, min(16, int(ram_gb * 0.25)))
+        max_half_frames = max_full_frames * 2
+        full_oidn_max_bytes = int(max(1.2, min(6.0, ram_gb * 0.12)) * 1_000_000_000)
+        oidn_tile_max_bytes = int(max(0.8, min(3.0, ram_gb * 0.06)) * 1_000_000_000)
+        dn_tile_max_bytes = int(max(0.6, min(2.5, ram_gb * 0.05)) * 1_000_000_000)
+        lin_core_max_bytes = int(max(0.256, min(1.0, ram_gb * 0.016)) * 1_000_000_000)
+        post_optics_max_bytes = int(max(0.256, min(1.0, ram_gb * 0.016)) * 1_000_000_000)
     bh_max_entries = max(16, min(48, int(ram_gb)))
     clarity_max_entries = max(16, min(48, int(ram_gb)))
     level2_max_entries = max(6, min(16, int(ram_gb * 0.4)))
+
+    os_name = _detect_os_name()
+    arch = (platform.machine() or "").strip().lower() or "unknown"
+    cpu_name = _detect_cpu_name(os_name, arch)
+    ipc_mode = "tcp_loopback" if os_name == "windows" else "uds"
+    single_gpu_host = True if (os_name == "macos" and arch == "arm64") else True
+    has_posix_resource = _detect_has_posix_resource()
+    use_binary_open = os_name == "windows"
 
     return HardwareProfile(
         cpu_cores=cores,
@@ -134,6 +225,13 @@ def compute_hardware_profile(
         bh_max_entries=bh_max_entries,
         clarity_max_entries=clarity_max_entries,
         level2_max_entries=level2_max_entries,
+        os_name=os_name,
+        arch=arch,
+        cpu_name=cpu_name,
+        ipc_mode=ipc_mode,
+        single_gpu_host=single_gpu_host,
+        has_posix_resource=has_posix_resource,
+        use_binary_open=use_binary_open,
     )
 
 

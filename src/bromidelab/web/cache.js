@@ -107,6 +107,7 @@ class LruTier {
     const ctrl = this._keyAborts.get(key);
     if (ctrl) {
       this._keyAborts.delete(key);
+      this.inflight.delete(key);
       try {
         ctrl.abort();
       } catch {
@@ -164,11 +165,15 @@ class LruTier {
     return promise;
   }
 
-  invalidatePhoto(photoId) {
+  invalidatePhoto(photoId, keepUrls = null) {
     if (!photoId) return;
     this.latestByPhoto.delete(photoId);
     for (const [key, entry] of Array.from(this.entries.entries())) {
       if (entry.photoId === photoId) {
+        if (keepUrls && keepUrls.has(entry.objectUrl)) {
+          this.pinned.add(key);
+          continue;
+        }
         this.pinned.delete(key);
         this.entries.delete(key);
         try {
@@ -245,10 +250,10 @@ export class MediaCache {
     }
   }
 
-  invalidatePhoto(photoId) {
-    this.thumbs.invalidatePhoto(photoId);
-    this.switching.invalidatePhoto(photoId);
-    this.tiles.invalidatePhoto(photoId);
+  invalidatePhoto(photoId, keepUrls = null) {
+    this.thumbs.invalidatePhoto(photoId, keepUrls);
+    this.switching.invalidatePhoto(photoId, keepUrls);
+    this.tiles.invalidatePhoto(photoId, keepUrls);
   }
 
   clearTier(tierName) {

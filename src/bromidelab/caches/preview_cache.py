@@ -186,7 +186,7 @@ class PreviewCache:
 
             self._evict_locked(keep=entry_key)
             self._index_dirty = True
-            self._maybe_persist_index_locked(force=len(self._entries) <= 5000)
+            self._maybe_persist_index_locked(force=False)
 
     def open_pinned(self, cache_key: str, fmt: str = "jpeg") -> tuple[int, int] | None:
         """Open artifact as a refcounted read-only OS fd (POSIX-safe even if evicted mid-stream)."""

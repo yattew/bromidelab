@@ -52,7 +52,7 @@ _EXIF_MODEL_TAG = 0x0110
 PRESET_DEFS: dict[str, dict[str, Any]] = {
     "p1_fast_gold": {
         "stock_id": "kodak_gold_200",
-        "modern_film": False,
+        "film_mode": "film_sim",
         "clarity": 0.0,
         "auto_nr": False,
         "chroma_nr": 0.0,
@@ -63,7 +63,7 @@ PRESET_DEFS: dict[str, dict[str, Any]] = {
     },
     "p2_heavy_modern_nr": {
         "stock_id": "kodak_portra_400",
-        "modern_film": True,
+        "film_mode": "film_base",
         "clarity": 28.0,
         "auto_nr": True,
         "chroma_nr": 0.0,
@@ -231,7 +231,8 @@ def _render_single_photo(
     quality = int(preset["quality"])
     max_edge = preset.get("max_edge")
     stock_id = str(preset["stock_id"])
-    modern = bool(preset.get("modern_film", False))
+    film_mode = str(preset.get("film_mode", "film_sim"))
+    is_film_base = film_mode == "film_base"
     clarity = float(preset.get("clarity", 0.0))
     auto_nr = bool(preset.get("auto_nr", False))
 
@@ -279,14 +280,24 @@ def _render_single_photo(
         c_nr = float(preset.get("chroma_nr", 0.0))
         l_nr = float(preset.get("luma_nr", 0.0))
         if auto_nr:
-            c_nr, l_nr = recommend_nr_for_sigma(analysis.noise_sigma, modern_film=modern)
+            nr_mode_kw = (
+                {"film_mode": film_mode}
+                if "film_mode" in inspect.signature(recommend_nr_for_sigma).parameters
+                else {"modern_film": is_film_base}
+            )
+            c_nr, l_nr = recommend_nr_for_sigma(analysis.noise_sigma, **nr_mode_kw)
 
+        edit_mode_kw = (
+            {"film_mode": film_mode}
+            if "film_mode" in getattr(EditParams, "model_fields", {})
+            else {"modern_film": is_film_base}
+        )
         edits = EditParams.sanitize(
             _filter_model_fields(
                 EditParams,
                 {
                     "stock_id": stock_id,
-                    "modern_film": modern,
+                    **edit_mode_kw,
                     "clarity": clarity,
                     "chroma_nr": c_nr,
                     "luma_nr": l_nr,

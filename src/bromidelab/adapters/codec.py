@@ -23,6 +23,7 @@ class CodecPort(Protocol):
         quality: int,
         exif_bytes: bytes | None = None,
         max_edge: int | None = None,
+        subsampling: int = 0,
     ) -> tuple[bytes, str, int, int]: ...
 
 
@@ -142,21 +143,74 @@ class PillowCodec:
         quality: int,
         exif_bytes: bytes | None = None,
         max_edge: int | None = None,
+        subsampling: int = 0,
     ) -> tuple[bytes, str, int, int]:
+        fmt_low = fmt.lower()
+        q = max(1, min(100, int(quality)))
+        pil_subsampling = int(subsampling) if int(subsampling) in (0, 1, 2) else 0
+        safe_exif = (
+            normalize_exif_orientation(exif_bytes)
+            if exif_bytes and fmt_low in ("jpg", "jpeg", "tif", "tiff", "webp")
+            else None
+        )
+        exif_oversized = False
+        if safe_exif and fmt_low in ("jpg", "jpeg"):
+            payload_len = (
+                len(safe_exif)
+                if safe_exif.startswith(b"Exif\x00\x00")
+                else len(safe_exif) + 6
+            )
+            exif_oversized = (payload_len + 2) > 0xFFFF
+
+        if max_edge is None and fmt_low in ("jpg", "jpeg"):
+            try:
+                import cv2
+
+                cv_sampling = (
+                    cv2.IMWRITE_JPEG_SAMPLING_FACTOR_420
+                    if pil_subsampling == 2
+                    else (
+                        cv2.IMWRITE_JPEG_SAMPLING_FACTOR_422
+                        if pil_subsampling == 1
+                        else cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444
+                    )
+                )
+                rgb_c = np.ascontiguousarray(rgb_u8, dtype=np.uint8)
+                bgr = cv2.cvtColor(rgb_c, cv2.COLOR_RGB2BGR)
+                ok, encoded = cv2.imencode(
+                    ".jpg",
+                    bgr,
+                    [
+                        cv2.IMWRITE_JPEG_QUALITY,
+                        q,
+                        cv2.IMWRITE_JPEG_SAMPLING_FACTOR,
+                        cv_sampling,
+                    ],
+                )
+                if ok:
+                    raw_jpg = encoded.tobytes()
+                    out_h, out_w = int(rgb_c.shape[0]), int(rgb_c.shape[1])
+                    if safe_exif and not exif_oversized:
+                        spliced = splice_jpeg_exif(raw_jpg, safe_exif)
+                        if spliced is not None:
+                            return spliced, "image/jpeg", out_w, out_h
+                    else:
+                        return raw_jpg, "image/jpeg", out_w, out_h
+            except Exception:
+                pass
+
         im = Image.fromarray(np.ascontiguousarray(rgb_u8, dtype=np.uint8), mode="RGB")
         try:
             if max_edge is not None and max(im.size) > int(max_edge):
                 edge = max(1, int(max_edge))
                 im.thumbnail((edge, edge), Image.Resampling.LANCZOS)
 
-            fmt_low = fmt.lower()
-            q = max(1, min(100, int(quality)))
             if fmt_low in ("jpg", "jpeg"):
                 mime = "image/jpeg"
                 save_kwargs: dict = {
                     "format": "JPEG",
                     "quality": q,
-                    "subsampling": 0,
+                    "subsampling": pil_subsampling,
                     # Pillow 13 hits libjpeg JERR_CANT_SUSPEND on BytesIO when optimize=True
                     # combines with subsampling=0 and output exceeds ImageFile.MAXBLOCK (64 KB).
                     "optimize": False,
@@ -173,17 +227,21 @@ class PillowCodec:
             else:
                 raise ValueError(f"Unsupported image format: {fmt!r}")
 
-            safe_exif = (
-                normalize_exif_orientation(exif_bytes)
-                if exif_bytes and fmt_low in ("jpg", "jpeg", "tif", "tiff", "webp")
-                else None
-            )
-            if safe_exif:
+            if safe_exif and not exif_oversized:
                 save_kwargs["exif"] = safe_exif
             if fmt_low in ("jpg", "jpeg"):
                 try:
                     import cv2
 
+                    cv_sampling = (
+                        cv2.IMWRITE_JPEG_SAMPLING_FACTOR_420
+                        if pil_subsampling == 2
+                        else (
+                            cv2.IMWRITE_JPEG_SAMPLING_FACTOR_422
+                            if pil_subsampling == 1
+                            else cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444
+                        )
+                    )
                     bgr = np.ascontiguousarray(np.asarray(im)[..., ::-1])
                     ok, encoded = cv2.imencode(
                         ".jpg",
@@ -192,12 +250,12 @@ class PillowCodec:
                             cv2.IMWRITE_JPEG_QUALITY,
                             q,
                             cv2.IMWRITE_JPEG_SAMPLING_FACTOR,
-                            cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444,
+                            cv_sampling,
                         ],
                     )
                     if ok:
                         raw_jpg = encoded.tobytes()
-                        if safe_exif:
+                        if safe_exif and not exif_oversized:
                             spliced = splice_jpeg_exif(raw_jpg, safe_exif)
                             if spliced is not None:
                                 out_w, out_h = im.size

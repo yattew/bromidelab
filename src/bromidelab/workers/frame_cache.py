@@ -35,6 +35,7 @@ class _InflightSlot:
     event: threading.Event = field(default_factory=threading.Event)
     waiters: int = 0
     done: bool = False
+    invalidated: bool = False
     entry: _FrameEntry | None = None
     error: BaseException | None = None
 
@@ -45,6 +46,7 @@ class FrameLease:
     def __init__(self, cache: FrameCache, key: FrameKey, entry: _FrameEntry) -> None:
         self._cache: FrameCache | None = cache
         self.key: FrameKey = key
+        self._entry: _FrameEntry = entry
         self.decoded: DecodedSource = entry.decoded
         self.analysis: FullFrameAnalysis = entry.analysis
         self._lock = threading.Lock()
@@ -60,9 +62,10 @@ class FrameLease:
                 return
             self._released = True
             cache = self._cache
+            entry = self._entry
             self._cache = None
         if cache is not None:
-            cache._release_entry(self.key)
+            cache._release_entry(self.key, entry)
 
     def __enter__(self) -> FrameLease:
         return self
@@ -85,6 +88,16 @@ class FrameCache:
     def entry_count(self) -> int:
         with self._lock:
             return len(self._entries)
+
+    def stats(self) -> dict[str, int]:
+        """Return a snapshot of current memory-cache occupancy and limits."""
+        with self._lock:
+            return {
+                "entries": len(self._entries),
+                "inflight": len(self._inflight),
+                "max_frames": self.max_frames,
+                "max_half_frames": self.max_half_frames,
+            }
 
     def acquire(
         self,
@@ -113,7 +126,7 @@ class FrameCache:
                     return FrameLease(self, key, existing)
 
                 inflight = self._inflight.get(key)
-                if inflight is not None:
+                if inflight is not None and not inflight.invalidated:
                     inflight.waiters += 1
                     slot = inflight
                     role = "waiter"
@@ -132,7 +145,7 @@ class FrameCache:
                                 slot.waiters = max(0, slot.waiters - 1)
                                 raise CancelledError("Cancelled while waiting for frame decode")
                             # Leader finished right as we checked cancel; reconcile handed-off pin.
-                            if slot.error is None and slot.entry is not None:
+                            if slot.error is None and not slot.invalidated and slot.entry is not None:
                                 slot.entry.refcount = max(0, slot.entry.refcount - 1)
                                 self._evict_tier_locked(key[2])
                             raise CancelledError("Cancelled while waiting for frame decode")
@@ -146,6 +159,10 @@ class FrameCache:
                             retry = True
                         else:
                             raise slot.error
+                    elif slot.invalidated:
+                        if cancel is not None and cancel.is_cancelled():
+                            raise CancelledError("Cancelled after invalidated frame decode")
+                        retry = True
                     else:
                         assert slot.entry is not None
                         entry = slot.entry
@@ -173,40 +190,54 @@ class FrameCache:
                     slot.event.set()
                 raise
 
+            retry_leader = False
             with self._lock:
-                # Hand off 1 pin for leader + 1 pin per currently waiting thread atomically.
-                entry = _FrameEntry(
-                    key=key,
-                    decoded=decoded,
-                    analysis=analysis,
-                    refcount=1 + slot.waiters,
-                )
-                prev = self._entries.get(key)
-                if prev is not None:
-                    entry.refcount += prev.refcount
-                self._entries[key] = entry
-                self._entries.move_to_end(key)
-                slot.entry = entry
-                slot.done = True
-                if self._inflight.get(key) is slot:
-                    self._inflight.pop(key, None)
-                slot.event.set()
+                if slot.invalidated:
+                    slot.entry = None
+                    slot.done = True
+                    if self._inflight.get(key) is slot:
+                        self._inflight.pop(key, None)
+                    slot.event.set()
+                    if cancel is not None and cancel.is_cancelled():
+                        raise CancelledError("Cancelled after invalidated frame decode")
+                    retry_leader = True
+                else:
+                    # Hand off 1 pin for leader + 1 pin per currently waiting thread atomically.
+                    entry = _FrameEntry(
+                        key=key,
+                        decoded=decoded,
+                        analysis=analysis,
+                        refcount=1 + slot.waiters,
+                    )
+                    prev = self._entries.get(key)
+                    if prev is not None:
+                        entry.refcount += prev.refcount
+                    self._entries[key] = entry
+                    self._entries.move_to_end(key)
+                    slot.entry = entry
+                    slot.done = True
+                    if self._inflight.get(key) is slot:
+                        self._inflight.pop(key, None)
+                    slot.event.set()
 
-                if cancel is not None and cancel.is_cancelled():
-                    entry.refcount = max(0, entry.refcount - 1)
+                    if cancel is not None and cancel.is_cancelled():
+                        entry.refcount = max(0, entry.refcount - 1)
+                        self._evict_tier_locked(key[2])
+                        raise CancelledError("Cancelled after frame decode")
+
                     self._evict_tier_locked(key[2])
-                    raise CancelledError("Cancelled after frame decode")
+                    return FrameLease(self, key, entry)
 
-                self._evict_tier_locked(key[2])
-                return FrameLease(self, key, entry)
+            if retry_leader:
+                continue
 
-    def _release_entry(self, key: FrameKey) -> None:
+    def _release_entry(self, key: FrameKey, entry: _FrameEntry | None = None) -> None:
         with self._lock:
-            entry = self._entries.get(key)
-            if entry is None:
+            current = self._entries.get(key)
+            if current is None or (entry is not None and current is not entry):
                 return
-            entry.refcount = max(0, entry.refcount - 1)
-            if entry.refcount == 0:
+            current.refcount = max(0, current.refcount - 1)
+            if current.refcount == 0:
                 self._evict_tier_locked(key[2])
 
     def _evict_tier_locked(self, half_size: bool) -> None:
@@ -233,6 +264,9 @@ class FrameCache:
                     continue
                 self._entries.pop(key, None)
                 removed += 1
+            for key, slot in self._inflight.items():
+                if key[0] == photo_id:
+                    slot.invalidated = True
         return removed
 
     def clear(self) -> int:

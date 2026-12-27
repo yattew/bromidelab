@@ -9,8 +9,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
@@ -23,6 +23,7 @@ from bromidelab.contracts import (
     EditParams,
     ExportStartRequest,
 )
+from bromidelab.hardware import get_hardware_profile
 from bromidelab.orchestrator.service import (
     EditFenceTimeoutError,
     NotFoundError,
@@ -43,6 +44,28 @@ STATIC_ALLOWLIST: dict[str, str] = {
 
 _IMMUTABLE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
 _NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _extract_host_port(raw_host: str) -> tuple[str, int | None]:
+    h = raw_host.strip().lower()
+    if not h:
+        return "", None
+    if h.startswith("["):
+        end = h.find("]")
+        if end < 0:
+            return h, None
+        host_part = h[1:end]
+        rest = h[end + 1 :]
+        if rest.startswith(":") and rest[1:].isdigit():
+            return host_part, int(rest[1:])
+        return host_part, None
+    if h.count(":") == 1:
+        host_part, port_str = h.rsplit(":", 1)
+        if port_str.isdigit():
+            return host_part, int(port_str)
+    return h, None
 
 
 async def _await_with_disconnect(request: Request, coro: Any) -> Any:
@@ -84,6 +107,7 @@ class RemoveProjectRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     folder_path: str
+    session_token: str = ""
 
 
 class WarmWindowRequest(BaseModel):
@@ -217,6 +241,24 @@ def create_app(
     app = FastAPI(title="BromideLab Orchestrator", lifespan=_lifespan)
     app.state.svc = svc
 
+    @app.middleware("http")
+    async def _loopback_guard(request: Request, call_next: Any) -> Response:
+        req_host, req_port = _extract_host_port(request.headers.get("host", ""))
+        if req_host not in _LOOPBACK_HOSTS:
+            return _json_no_store({"detail": "Forbidden host"}, status_code=403)
+        if request.method in _MUTATING_METHODS:
+            origin = request.headers.get("origin", "").strip()
+            if origin:
+                parsed = urlsplit(origin)
+                orig_host = (parsed.hostname or "").lower()
+                if parsed.scheme not in ("http", "https") or orig_host not in _LOOPBACK_HOSTS or orig_host != req_host:
+                    return _json_no_store({"detail": "Cross-origin request rejected"}, status_code=403)
+                if req_port is not None:
+                    orig_port = parsed.port if parsed.port is not None else (443 if parsed.scheme == "https" else 80)
+                    if orig_port != req_port:
+                        return _json_no_store({"detail": "Cross-origin request rejected"}, status_code=403)
+        return await call_next(request)
+
     # --- Static Frontend ---
 
     @app.get("/")
@@ -245,6 +287,10 @@ def create_app(
     @app.get("/api/config")
     def get_config() -> Response:
         return _json_no_store(svc.get_config_payload())
+
+    @app.get("/api/runtime")
+    def get_runtime() -> Response:
+        return _json_no_store(svc.get_runtime_payload())
 
     @app.post("/api/session/claim")
     async def claim_session(req: SessionClaimRequest | None = None) -> Response:
@@ -343,7 +389,10 @@ def create_app(
 
     @app.post("/api/projects/remove")
     async def remove_project(req: RemoveProjectRequest) -> Response:
-        return _json_no_store(await svc.remove_project(req.folder_path))
+        try:
+            return _json_no_store(await svc.remove_project(req.folder_path, session_token=req.session_token))
+        except SessionConflictError as exc:
+            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
 
     @app.post("/api/folder/pick")
     async def pick_folder(
@@ -351,20 +400,25 @@ def create_app(
         open_now: int = Query(default=1),
         session_token: str = Query(default=""),
     ) -> Response:
+        ct = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        if ct and ct != "application/json":
+            raise HTTPException(status_code=415, detail="Content-Type must be application/json")
         tok = session_token.strip()
-        try:
-            raw_body = await request.body()
-            if raw_body:
+        raw_body = await request.body()
+        if raw_body:
+            if ct != "application/json":
+                raise HTTPException(status_code=415, detail="Content-Type must be application/json")
+            try:
                 parsed = json.loads(raw_body)
-                if isinstance(parsed, dict) and not tok:
-                    val = parsed.get("session_token")
-                    if isinstance(val, str):
-                        tok = val.strip()
-        except Exception:
-            pass
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+            if isinstance(parsed, dict) and not tok:
+                val = parsed.get("session_token")
+                if isinstance(val, str):
+                    tok = val.strip()
 
         try:
-            if sys.platform == "win32":
+            if get_hardware_profile().os_name == "windows":
                 ps_script = (
                     "Add-Type -AssemblyName System.Windows.Forms; "
                     "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
@@ -428,8 +482,8 @@ def create_app(
     # --- Photos & Edits ---
 
     @app.get("/api/photos")
-    def list_photos() -> Response:
-        return _json_no_store(svc.list_photos_payload())
+    async def list_photos() -> Response:
+        return _json_no_store(await asyncio.to_thread(svc.list_photos_payload))
 
     @app.get("/api/photos/{photo_id}/info")
     async def get_photo_info_get(photo_id: str) -> Response:
@@ -593,7 +647,7 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/exports/{export_id}")
-    def get_export(export_id: str) -> Response:
+    async def get_export(export_id: str) -> Response:
         try:
             return _json_no_store(svc.get_export_status(export_id))
         except NotFoundError as exc:
@@ -673,9 +727,9 @@ def create_app(
         return _pinned_streaming_response(svc, cache_key, fd, size, mime, _IMMUTABLE_HEADERS)
 
     @app.get("/api/photos/{photo_id}/fast-preview")
-    def get_photo_fast_preview(photo_id: str) -> Response:
+    async def get_photo_fast_preview(photo_id: str) -> Response:
         try:
-            res = svc.get_fast_embedded_thumb(photo_id)
+            res = await asyncio.to_thread(svc.get_fast_embedded_thumb, photo_id)
         except NotFoundError:
             return Response(status_code=404, headers=_NO_STORE_HEADERS)
         if res is None:
@@ -700,35 +754,36 @@ def create_app(
         is_uncropped = bool(uncropped) or kind in ("edited_uncropped", "preview_uncropped", "original_uncropped")
         is_match = bool(match) and not is_uncropped
         try:
-            cache_key = svc.resolve_photo_media_key(photo_id, kind, uncropped=is_uncropped, match=is_match)
+            hit = svc.resolve_and_open_photo_media(photo_id, kind, uncropped=is_uncropped, match=is_match)
         except NotFoundError:
             return Response(status_code=404, headers=_NO_STORE_HEADERS)
-        if cache_key is None:
-            try:
-                job_id = await svc.dispatch_media_job(
-                    photo_id,
-                    kind,
-                    uncropped=is_uncropped,
-                    match=is_match,
-                    prefetch=bool(prefetch),
-                )
-            except NotFoundError:
-                return Response(status_code=404, headers=_NO_STORE_HEADERS)
-            # Instant upright embedded JPEG fallback on RAW thumb misses (<1ms, zero blank cards!)
-            if kind == "thumb":
-                try:
-                    fast = svc.get_fast_embedded_thumb(photo_id)
-                    if fast is not None:
-                        blob, mime = fast
-                        return Response(content=blob, media_type=mime, headers=_NO_STORE_HEADERS)
-                except NotFoundError:
-                    pass
-            return _json_no_store({"status": "pending", "job_id": job_id}, status_code=202)
-        opened = svc.open_media_pinned(cache_key)
-        if opened is None:
+        if hit is not None:
+            cache_key, fd, size, mime = hit
+            return _pinned_streaming_response(svc, cache_key, fd, size, mime, _NO_STORE_HEADERS)
+        try:
+            job_id = await svc.dispatch_media_job(
+                photo_id,
+                kind,
+                uncropped=is_uncropped,
+                match=is_match,
+                prefetch=bool(prefetch),
+            )
+        except NotFoundError:
             return Response(status_code=404, headers=_NO_STORE_HEADERS)
-        fd, size, mime = opened
-        return _pinned_streaming_response(svc, cache_key, fd, size, mime, _NO_STORE_HEADERS)
+        # Instant upright small embedded JPEG fallback on thumb misses (zero blank cards, avoids huge full-res JPEGs)
+        if kind == "thumb":
+            try:
+                fast = await asyncio.to_thread(svc.get_fast_filmstrip_thumb, photo_id)
+                if fast is not None:
+                    blob, mime = fast
+                    return Response(content=blob, media_type=mime, headers=_NO_STORE_HEADERS)
+            except NotFoundError:
+                pass
+        if job_id is None:
+            if svc.is_photo_quarantined(photo_id):
+                return _json_no_store({"status": "quarantined", "job_id": None}, status_code=409)
+            return _json_no_store({"status": "backpressured", "job_id": None}, status_code=503)
+        return _json_no_store({"status": "pending", "job_id": job_id}, status_code=202)
 
     @app.get("/api/photos/{photo_id}/roi")
     async def get_photo_roi(

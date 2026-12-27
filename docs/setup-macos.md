@@ -81,7 +81,7 @@ Useful flags for `ui`:
 
 ```bash
 uv run bromidelab stocks
-uv run bromidelab render ~/Pictures/my-raw-shoot --stock kodak_portra_400 --modern --auto-nr --out out/portra
+uv run bromidelab render ~/Pictures/my-raw-shoot --stock kodak_portra_400 --film-base --auto-nr --out out/portra
 ```
 
 ## 4. Environment Variables

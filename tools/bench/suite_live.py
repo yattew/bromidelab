@@ -106,6 +106,11 @@ def _filter_model_fields(model_cls: Any, kwargs: dict[str, Any]) -> dict[str, An
     return _filter_kwargs(model_cls, kwargs)
 
 
+def _film_base_override() -> dict[str, Any]:
+    fields = getattr(EditParams, "model_fields", {})
+    return {"film_mode": "film_base"} if "film_mode" in fields else {"modern_film": True}
+
+
 def _stock_edits(stock_id: str, **overrides: Any) -> EditParams:
     spec = get_stock_spec(stock_id)
     base: dict[str, Any] = {
@@ -593,7 +598,7 @@ def main() -> int:
             ("film_lomochrome_purple_24t", _stock_edits("lomochrome_purple"), "lomochrome_purple channel mix"),
             ("film_hp5_plus_400_24t", _stock_edits("ilford_hp5_plus_400"), "ilford_hp5_plus_400 B&W"),
             ("film_strength_06_24t", _stock_edits("kodak_portra_400", stock_strength=0.6), "stock_strength=0.6"),
-            ("film_modern_portra_24t", _stock_edits("kodak_portra_400", modern_film=True), "modern_film=True"),
+            ("film_modern_portra_24t", _stock_edits("kodak_portra_400", **_film_base_override()), "film_mode=film_base"),
         ]
         for name, edits, note in film_scenarios:
             _bench_tile_scenario(name, edits, notes=note)
@@ -624,8 +629,8 @@ def main() -> int:
         _bench_tile_scenario("clarity_max_60_24t", _stock_edits("kodak_portra_400", clarity=60.0), notes="clarity=+60")
         _bench_tile_scenario(
             "combo_modern_clarity_nr_24t",
-            _stock_edits("kodak_portra_400", modern_film=True, clarity=28.0, chroma_nr=60.0, luma_nr=20.0),
-            notes="modern_film + clarity=28 + NR 60/20",
+            _stock_edits("kodak_portra_400", **_film_base_override(), clarity=28.0, chroma_nr=60.0, luma_nr=20.0),
+            notes="film_mode=film_base + clarity=28 + NR 60/20",
         )
 
         # ---- 3. All sliders (8 scenarios) ----

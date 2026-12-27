@@ -33,6 +33,7 @@ import traceback
 from typing import Any
 
 from bromidelab.contracts import ComputeProfile, JobResult, JobSpec
+from bromidelab.hardware import get_hardware_profile
 from bromidelab.ipc.protocol import IpcEnvelope, MsgType
 from bromidelab.ipc.transport import TransportError, UdsConnection, connect_uds, make_envelope
 
@@ -68,7 +69,7 @@ def _rss_mb() -> float:
     if resource is None:
         return 0.0
     raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    divisor = (1024.0 * 1024.0) if sys.platform == "darwin" else 1024.0
+    divisor = (1024.0 * 1024.0) if get_hardware_profile().os_name == "macos" else 1024.0
     return round(float(raw) / divisor, 1)
 
 
@@ -129,6 +130,7 @@ class ExportWorkerApp:
         session_epoch: int,
         project_id: str,
         profile: ComputeProfile,
+        base_cache: Any | None = None,
     ) -> None:
         self.socket_path = socket_path
         self.worker_epoch = int(worker_epoch)
@@ -142,16 +144,20 @@ class ExportWorkerApp:
             os.environ["VECLIB_MAXIMUM_THREADS"] = val
             os.environ["OPENBLAS_NUM_THREADS"] = val
 
+        from bromidelab.adapters.base_cache import BaseFrameDiskCache, compute_demosaic_tag
         from bromidelab.adapters.compute import apply_thread_cap
+        from bromidelab.adapters.decoder import decode_image
         from bromidelab.adapters.denoiser import make_denoiser
         from bromidelab.pipeline.context import CancelledError, CancelToken
-        from bromidelab.pipeline.runner import analyze_full_frame, decode_source, render_job
+        from bromidelab.pipeline.runner import analyze_full_frame, render_job
 
         self._apply_thread_cap = apply_thread_cap
         self._apply_thread_cap(profile)
         self._CancelledError = CancelledError
         self._CancelToken = CancelToken
-        self._decode_source = decode_source
+        self._compute_demosaic_tag = compute_demosaic_tag
+        self._base_cache = base_cache if base_cache is not None else BaseFrameDiskCache()
+        self._decode_image = decode_image
         self._analyze_full_frame = analyze_full_frame
         self._render_job = render_job
         self._denoiser = make_denoiser("oidn_subgrid")
@@ -207,23 +213,37 @@ class ExportWorkerApp:
         with self._profile_lock:
             return self._profile
 
-    def _set_profile(self, profile: ComputeProfile) -> None:
+    def _set_profile(self, profile: ComputeProfile, *, background_release: bool = False) -> None:
         with self._profile_lock:
             self._profile = profile
         self._apply_thread_cap(profile)
-        if profile.device == "cpu":
-            try:
-                self._denoiser.release_device()
-            except Exception:
-                pass
-        if profile.device == "cpu" or profile.render_backend == "cpu":
+        release_denoiser = profile.device == "cpu"
+        release_gpu = profile.device == "cpu" or profile.render_backend == "cpu"
+        backend: Any = None
+        if release_gpu:
             with self._wgpu_lock:
                 backend = self._wgpu_backend
-            if backend is not None:
-                try:
-                    backend.release_device()
-                except Exception:
-                    pass
+        if release_denoiser or (release_gpu and backend is not None):
+            def _do_release() -> None:
+                if release_denoiser:
+                    try:
+                        self._denoiser.release_device()
+                    except Exception:
+                        pass
+                if release_gpu and backend is not None:
+                    try:
+                        backend.release_device()
+                    except Exception:
+                        pass
+
+            if background_release:
+                threading.Thread(
+                    target=_do_release,
+                    name="export-release-device",
+                    daemon=True,
+                ).start()
+            else:
+                _do_release()
 
     def _enqueue_threadsafe(self, env: IpcEnvelope) -> None:
         loop = self._loop
@@ -290,13 +310,14 @@ class ExportWorkerApp:
         active = _ActiveExport(job_id=job.job_id, cancel=cancel, t0=time.perf_counter())
         with self._jobs_lock:
             busy = sum(1 for item in self._active_jobs.values() if not item.cancel.is_cancelled())
-            if busy >= self._max_concurrent:
+            total = len(self._active_jobs)
+            if busy >= self._max_concurrent or total >= self._max_concurrent + 1:
                 self._emit_result(
                     MsgType.FAILED,
                     self._make_base_result(
                         job,
                         "failed",
-                        error=f"Export worker busy ({busy}/{self._max_concurrent})",
+                        error=f"Export worker busy ({busy}/{self._max_concurrent}, total={total})",
                         message="export_busy",
                     ),
                 )
@@ -378,14 +399,47 @@ class ExportWorkerApp:
                 MsgType.PROGRESS,
                 self._make_base_result(job, "progress", progress=0.05, message="decode"),
             )
-            decode_kwargs: dict[str, Any] = {
-                "compute": job_profile,
-                "cancel": cancel,
-                "half_size": False,
-            }
-            if wgpu_backend is not None:
-                decode_kwargs["wgpu_backend"] = wgpu_backend
-            decoded = self._decode_source(job.source_path, **decode_kwargs)
+            # Only apply thread cap when render stage isn't holding a different active profile.
+            if self._render_lock.acquire(blocking=False):
+                try:
+                    self._apply_thread_cap(job_profile)
+                finally:
+                    self._render_lock.release()
+            cancel.raise_if_cancelled("decode")
+            use_gpu_demosaic = (
+                job_profile.render_backend == "wgpu"
+                or (job_profile.render_backend == "auto" and wgpu_backend is not None)
+            )
+            demosaic_tag = self._compute_demosaic_tag(
+                job.source_path,
+                half_size=False,
+                fast_demosaic=False,
+                use_gpu_demosaic=use_gpu_demosaic,
+            )
+            source_tok = job.source_fp.token()
+            decoded = self._base_cache.get_decoded(
+                source_tok,
+                half_size=False,
+                demosaic_tag=demosaic_tag,
+                source_path=job.source_path,
+            )
+            if decoded is None:
+                decoded = self._decode_image(
+                    job.source_path,
+                    half_size=False,
+                    cancel=cancel,
+                    use_gpu_demosaic=use_gpu_demosaic,
+                    wgpu_backend=wgpu_backend,
+                )
+                cancel.raise_if_cancelled("decode_cache_put")
+                self._base_cache.put_decoded(
+                    source_tok,
+                    decoded,
+                    half_size=False,
+                    demosaic_tag=(decoded.demosaic_used or demosaic_tag),
+                    source_path=job.source_path,
+                    cancel=cancel,
+                )
 
             cancel.raise_if_cancelled("analyze")
             self._emit_result(
@@ -576,7 +630,7 @@ class ExportWorkerApp:
                     try:
                         raw = env.payload.get("compute", env.payload)
                         prof = ComputeProfile.model_validate(raw)
-                        self._set_profile(prof)
+                        self._set_profile(prof, background_release=True)
                     except Exception as exc:
                         print(f"Invalid SET_COMPUTE_PROFILE payload: {exc}", file=sys.stderr, flush=True)
                 elif env.type == MsgType.PING:

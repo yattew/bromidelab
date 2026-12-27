@@ -18,6 +18,8 @@ _THREAD_LOCK = threading.Lock()
 _DEFAULT_CV2_THREADS: int = int(cv2.getNumThreads())
 _PROCESS_DEFAULT_CV2_CAP: int | None = None
 _APPLIED_CV2_THREADS: int | None = None
+_ENV_THREAD_KEYS = ("OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS")
+_INITIAL_ENV_THREADS: dict[str, str | None] | None = None
 
 
 def set_default_cv2_threads(threads: int | None) -> None:
@@ -41,16 +43,24 @@ def set_default_cv2_threads(threads: int | None) -> None:
 
 def apply_thread_cap(profile: ComputeProfile) -> None:
     """Apply per-job thread cap to OpenCV and common BLAS/OpenMP env vars."""
-    global _APPLIED_CV2_THREADS
+    global _APPLIED_CV2_THREADS, _INITIAL_ENV_THREADS
     n = int(profile.max_threads)
     with _THREAD_LOCK:
         if n > 0:
+            if _INITIAL_ENV_THREADS is None:
+                _INITIAL_ENV_THREADS = {k: os.environ.get(k) for k in _ENV_THREAD_KEYS}
             val = str(n)
-            for key in ("OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS", "OPENBLAS_NUM_THREADS"):
+            for key in _ENV_THREAD_KEYS:
                 if os.environ.get(key) != val:
                     os.environ[key] = val
             target = 0 if n <= 1 else n
         else:
+            if _INITIAL_ENV_THREADS is not None:
+                for key, orig in _INITIAL_ENV_THREADS.items():
+                    if orig is None:
+                        os.environ.pop(key, None)
+                    elif os.environ.get(key) != orig:
+                        os.environ[key] = orig
             desired = (
                 _PROCESS_DEFAULT_CV2_CAP
                 if _PROCESS_DEFAULT_CV2_CAP is not None

@@ -12,13 +12,13 @@ import json
 import math
 import os
 from pathlib import Path
-import sys
 import tempfile
 from typing import Any, Literal
 import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bromidelab.hardware import get_hardware_profile
 from bromidelab.models import (
     DEFAULT_CURVE_POINTS,
     HSL_BANDS,
@@ -83,7 +83,7 @@ __all__ = [
 ]
 
 # Bump whenever any atomic pipeline stage changes output semantics.
-STAGE_PIPELINE_VERSION = "v5.3.0"
+STAGE_PIPELINE_VERSION = "v5.5.0"
 
 PREVIEW_QUALITY_EDGES: dict[str, int] = {
     "low": 960,
@@ -488,24 +488,15 @@ def make_uds_dir(tag: str = "") -> Path:
     IMPORTANT: Do NOT call Path.resolve() because macOS /tmp -> /private/tmp adds 8 bytes.
     """
     uid = os.getuid() if hasattr(os, "getuid") else 0
-    raw = f"{uid}:{os.getpid()}:{tag}".encode("utf-8")
-    short = hashlib.sha1(raw).hexdigest()[:8]
-    if sys.platform == "win32":
-        path = Path(tempfile.gettempdir()) / f"blab-{uid}-{short}"
-    else:
-        path = Path(f"/tmp/blab-{uid}-{short}")
-    path.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(path, 0o700)
-    except OSError:
-        pass
-    return path
+    if get_hardware_profile().use_binary_open:
+        return Path(tempfile.mkdtemp(prefix=f"blab-{uid}-"))
+    return Path(tempfile.mkdtemp(prefix=f"blab-{uid}-", dir="/tmp"))
 
 
 def make_socket_path(uds_dir: Path, role: str, worker_epoch: int) -> str:
     """Build an epoch-stamped AF_UNIX socket path guaranteed <= 103 UTF-8 bytes."""
     r = role[:1].lower()
-    if sys.platform == "win32":
+    if get_hardware_profile().use_binary_open:
         return str(uds_dir / f"{r}-{worker_epoch}.addr")
     path = f"{uds_dir}/{r}-{worker_epoch}.sock"
     if len(path.encode("utf-8")) > 103:
@@ -515,7 +506,7 @@ def make_socket_path(uds_dir: Path, role: str, worker_epoch: int) -> str:
 
 # --- Pure scalar helpers (moved out of pixel modules so Orchestrator stays pixel-blind) ---
 
-def recommend_nr_for_sigma(noise_sigma: float, *, modern_film: bool = False) -> tuple[float, float]:
+def recommend_nr_for_sigma(noise_sigma: float, *, film_mode: str = "film_sim") -> tuple[float, float]:
     """Recommend (chroma_nr, luma_nr) in [0..100] from linear Anscombe Haar noise sigma."""
     sig = max(0.0, float(noise_sigma))
     if sig <= 0.0020:
@@ -532,7 +523,7 @@ def recommend_nr_for_sigma(noise_sigma: float, *, modern_film: bool = False) -> 
         t = min(1.0, (sig - 0.012) / 0.018)
         base_c = 68.0 + t * 24.0
         base_l = 38.0 + t * 30.0
-    if modern_film:
+    if film_mode == "film_base":
         base_c = min(100.0, base_c * 1.18 + (10.0 if sig > 0.0015 else 0.0))
         base_l = min(100.0, base_l * 1.25 + (6.0 if sig > 0.0025 else 0.0))
     return (round(base_c, 1), round(base_l, 1))

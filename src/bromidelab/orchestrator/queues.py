@@ -333,18 +333,23 @@ class LaneQueueManager:
             + len(pq.in_flight["thumb"])
         )
 
-    def pop_next_for_role(self, key: ProjectKey, role: WorkerRole) -> JobSpec | None:
+    def pop_next_for_role(
+        self,
+        key: ProjectKey,
+        role: WorkerRole,
+        *,
+        dropped_out: list[str] | None = None,
+    ) -> JobSpec | None:
         """Select the highest-priority dispatchable job for a worker role honoring lane caps & solo mode."""
         with self._lock:
             pq = self._pq(key)
             if role == "export":
                 if len(pq.in_flight["export"]) >= self._caps["export"] or not pq.export_pending:
                     return None
-                spec = pq.export_pending.popleft()
-                if spec.job_id in self._cancelled:
-                    return self._pop_next_export_locked(pq)
-                pq.in_flight["export"][spec.job_id] = spec
-                return spec
+                for fspec in pq.in_flight["export"].values():
+                    if fspec.photo_id in pq.solo_pending:
+                        return None
+                return self._pop_next_export_locked(pq, dropped_out=dropped_out)
 
             # If a solo suspect photo is currently in flight on LiveWorker, wait for it to finish cleanly.
             for lane in ("interactive", "prep", "thumb"):
@@ -359,6 +364,8 @@ class LaneQueueManager:
                 for ck, pending in list(pq.interactive_pending.items()):
                     if pending.job_id in self._cancelled:
                         pq.interactive_pending.pop(ck, None)
+                        if dropped_out is not None:
+                            dropped_out.append(pending.job_id)
                         continue
                     if (
                         pending.kind in _REV_SENSITIVE_KINDS
@@ -366,6 +373,8 @@ class LaneQueueManager:
                     ):
                         pq.interactive_pending.pop(ck, None)
                         self._mark_cancelled_locked(pending.job_id)
+                        if dropped_out is not None:
+                            dropped_out.append(pending.job_id)
 
             in_flight_inter = pq.in_flight["interactive"]
             non_tile_in_flight = any(fspec.kind != "tile" for fspec in in_flight_inter.values())
@@ -373,16 +382,20 @@ class LaneQueueManager:
                 urgent_waiting_key: CoalesceKey | None = None
                 tile_waiting_key: CoalesceKey | None = None
                 preview_waiting_key: CoalesceKey | None = None
+                export_waiting_key: CoalesceKey | None = None
                 for ck, pending in pq.interactive_pending.items():
-                    if pending.kind not in ("tile", "preview"):
+                    if pending.kind not in ("tile", "preview", "export"):
                         if urgent_waiting_key is None:
                             urgent_waiting_key = ck
                             break
                     elif pending.kind == "tile":
                         if tile_waiting_key is None:
                             tile_waiting_key = ck
-                    elif preview_waiting_key is None:
-                        preview_waiting_key = ck
+                    elif pending.kind == "preview":
+                        if preview_waiting_key is None:
+                            preview_waiting_key = ck
+                    elif export_waiting_key is None:
+                        export_waiting_key = ck
 
                 if urgent_waiting_key is not None:
                     # Stop popping new tiles while an urgent non-tile job waits so it is never starved.
@@ -414,6 +427,15 @@ class LaneQueueManager:
                         in_flight_inter[spec.job_id] = spec
                         return spec
                     return None
+                elif export_waiting_key is not None:
+                    if len(in_flight_inter) == 0:
+                        spec = pq.interactive_pending[export_waiting_key]
+                        if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
+                            return None
+                        pq.interactive_pending.pop(export_waiting_key, None)
+                        in_flight_inter[spec.job_id] = spec
+                        return spec
+                    return None
 
             # 2. Thumb lane (cap 2) waits until no interactive job is in flight — edited thumbs
             # run half-size RAW decode and enter PriorityComputeGate, so running alongside an
@@ -426,6 +448,8 @@ class LaneQueueManager:
                 while pq.thumb_pending:
                     spec = pq.thumb_pending.popleft()
                     if spec.job_id in self._cancelled:
+                        if dropped_out is not None:
+                            dropped_out.append(spec.job_id)
                         continue
                     if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
                         pq.thumb_pending.appendleft(spec)
@@ -442,9 +466,13 @@ class LaneQueueManager:
                 while pq.prep_pending:
                     spec = pq.prep_pending.popleft()
                     if spec.job_id in self._cancelled:
+                        if dropped_out is not None:
+                            dropped_out.append(spec.job_id)
                         continue
                     if spec.kind in _REV_SENSITIVE_KINDS and spec.photo_rev < pq.photo_revs.get(spec.photo_id, 0):
                         self._mark_cancelled_locked(spec.job_id)
+                        if dropped_out is not None:
+                            dropped_out.append(spec.job_id)
                         continue
                     if spec.photo_id in pq.solo_pending and self._live_in_flight_count_locked(pq) > 0:
                         pq.prep_pending.appendleft(spec)
@@ -463,21 +491,28 @@ class LaneQueueManager:
             if pq is None:
                 return dropped_pending, to_kill
             for ck, spec in list(pq.interactive_pending.items()):
-                if spec.photo_id != active_photo_id:
+                if spec.kind != "export" and spec.photo_id != active_photo_id:
                     pq.interactive_pending.pop(ck, None)
                     self._mark_cancelled_locked(spec.job_id)
                     dropped_pending.append(spec.job_id)
             for fid, fspec in pq.in_flight["interactive"].items():
-                if fspec.photo_id != active_photo_id:
+                if fspec.kind != "export" and fspec.photo_id != active_photo_id:
                     self._mark_cancelled_locked(fid)
                     to_kill.append(fspec)
         return dropped_pending, to_kill
 
-    def _pop_next_export_locked(self, pq: _ProjectQueues) -> JobSpec | None:
+    def _pop_next_export_locked(
+        self, pq: _ProjectQueues, *, dropped_out: list[str] | None = None
+    ) -> JobSpec | None:
         while pq.export_pending:
             spec = pq.export_pending.popleft()
             if spec.job_id in self._cancelled:
+                if dropped_out is not None:
+                    dropped_out.append(spec.job_id)
                 continue
+            if spec.photo_id in pq.solo_pending and pq.in_flight["export"]:
+                pq.export_pending.appendleft(spec)
+                return None
             pq.in_flight["export"][spec.job_id] = spec
             return spec
         return None
@@ -576,14 +611,15 @@ class LaneQueueManager:
     def cancel_job(self, job_id: str) -> tuple[bool, JobSpec | None, bool]:
         """Cancel a pending or in-flight job. Returns (found, spec, was_in_flight)."""
         with self._lock:
-            self._mark_cancelled_locked(job_id)
             for pq in self._projects.values():
                 for lane_map in pq.in_flight.values():
                     spec = lane_map.get(job_id)
                     if spec is not None:
+                        self._mark_cancelled_locked(job_id)
                         return True, spec, True
                 for ck, spec in list(pq.interactive_pending.items()):
                     if spec.job_id == job_id:
+                        self._mark_cancelled_locked(job_id)
                         pq.interactive_pending.pop(ck, None)
                         return True, spec, False
                 for lane in ("prep", "thumb", "export"):
@@ -591,6 +627,7 @@ class LaneQueueManager:
                     kept = deque(s for s in q if s.job_id != job_id)
                     if len(kept) != len(q):
                         found_spec = next(s for s in q if s.job_id == job_id)
+                        self._mark_cancelled_locked(job_id)
                         q.clear()
                         q.extend(kept)
                         return True, found_spec, False
@@ -605,26 +642,27 @@ class LaneQueueManager:
     ) -> list[JobSpec]:
         """Cancel pending and in-flight jobs matching an old session epoch; returns in-flight specs to kill."""
         to_kill: list[JobSpec] = []
+        cancel_exports = "export" in lanes
         with self._lock:
             pq = self._pq(key)
             for lane in lanes:
                 if lane == "interactive":
                     for ck, spec in list(pq.interactive_pending.items()):
-                        if spec.session_epoch <= stale_session_epoch:
+                        if (cancel_exports or spec.kind != "export") and spec.session_epoch <= stale_session_epoch:
                             self._mark_cancelled_locked(spec.job_id)
                             pq.interactive_pending.pop(ck, None)
                 else:
                     q = self._pending_queue_locked(pq, lane)
                     kept: deque[JobSpec] = deque()
                     for spec in q:
-                        if spec.session_epoch <= stale_session_epoch:
+                        if (cancel_exports or spec.kind != "export") and spec.session_epoch <= stale_session_epoch:
                             self._mark_cancelled_locked(spec.job_id)
                         else:
                             kept.append(spec)
                     q.clear()
                     q.extend(kept)
                 for fspec in pq.in_flight[lane].values():
-                    if fspec.session_epoch <= stale_session_epoch:
+                    if (cancel_exports or fspec.kind != "export") and fspec.session_epoch <= stale_session_epoch:
                         self._mark_cancelled_locked(fspec.job_id)
                         to_kill.append(fspec)
         return to_kill
@@ -639,26 +677,39 @@ class LaneQueueManager:
     ) -> list[JobSpec]:
         """Cancel pending/in-flight jobs for a photo; returns in-flight specs needing KILL_JOB."""
         to_kill: list[JobSpec] = []
+        cancel_exports = ("export" in lanes) or (kinds is not None and "export" in kinds)
         with self._lock:
             pq = self._pq(key)
             for lane in lanes:
                 if lane == "interactive":
                     for ck, spec in list(pq.interactive_pending.items()):
-                        if spec.photo_id == photo_id and (kinds is None or spec.kind in kinds):
+                        if (
+                            spec.photo_id == photo_id
+                            and (cancel_exports or spec.kind != "export")
+                            and (kinds is None or spec.kind in kinds)
+                        ):
                             self._mark_cancelled_locked(spec.job_id)
                             pq.interactive_pending.pop(ck, None)
                 else:
                     q = self._pending_queue_locked(pq, lane)
                     kept: deque[JobSpec] = deque()
                     for spec in q:
-                        if spec.photo_id == photo_id and (kinds is None or spec.kind in kinds):
+                        if (
+                            spec.photo_id == photo_id
+                            and (cancel_exports or spec.kind != "export")
+                            and (kinds is None or spec.kind in kinds)
+                        ):
                             self._mark_cancelled_locked(spec.job_id)
                         else:
                             kept.append(spec)
                     q.clear()
                     q.extend(kept)
                 for fspec in pq.in_flight[lane].values():
-                    if fspec.photo_id == photo_id and (kinds is None or fspec.kind in kinds):
+                    if (
+                        fspec.photo_id == photo_id
+                        and (cancel_exports or fspec.kind != "export")
+                        and (kinds is None or fspec.kind in kinds)
+                    ):
                         self._mark_cancelled_locked(fspec.job_id)
                         to_kill.append(fspec)
         return to_kill

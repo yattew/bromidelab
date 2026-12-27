@@ -11,8 +11,10 @@ non-Bayer sensor (X-Trans, mono, 4-color, linear DNG) or GPU error.
 from __future__ import annotations
 
 from collections import OrderedDict
+import contextlib
 import logging
 from pathlib import Path
+import re
 import struct
 import threading
 import time
@@ -47,13 +49,23 @@ _DEFAULT_FLAGS_MASK = (
     | FLAG_HIGHLIGHT_RECOVERY
     | FLAG_DEFRINGE
 )
-_SONY_PDAF_MARKERS = ("ilce-", "zv-e", "dsc-rx1", "a7", "a6", "a9")
+_SONY_PDAF_MARKERS = ("ilce-", "zv-e", "dsc-rx1")
+_SONY_SHORT_PDAF_RE = re.compile(
+    r"\ba(?:6\d{3}|7(?:\s?[rcsm])?(?:\s?(?:ii|iii|iv|v|2|3|4|5))?|9(?:\s?(?:ii|iii|2|3))?)\b"
+)
+_OOM_RE = re.compile(r"\b(?:out[\s_-]?of[\s_-]?memory|outofmemory|oom)\b", re.IGNORECASE)
 _DEFAULT_ISP_PARAMS = (0.25, 0.015, 0.04, 0.75)
 _DEFAULT_DEFRINGE_STRENGTH = 0.65
 _DEFAULT_DEFRINGE_EDGE_THRESH = 0.03
 
 # Buffer pool & tiling limits
 _MAX_POOLED_SLOTS = 4
+_LOW_RAM_THRESHOLD_GB = 16.5
+_LOW_RAM_SLOT_CAP_BYTES = 512_000_000
+_DEFAULT_SLOT_CAP_BYTES = 2_000_000_000
+_BYTES_PER_PIXEL_SLOT = 44  # raw(<=4) + 4*plane(16) + 2*out(24)
+_MAX_CONSECUTIVE_ERRORS = 3
+_RETRY_COOLDOWN_S = 30.0
 _FLAGS_BYTES = 16
 _ZERO_FLAGS = b"\x00" * _FLAGS_BYTES
 _TILE_MAX_DIM = 4096
@@ -88,6 +100,15 @@ _PASS_NAMES = (
 
 def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
     return ((w + _WG_SIZE - 1) // _WG_SIZE, (h + _WG_SIZE - 1) // _WG_SIZE)
+
+
+def _is_low_ram_host() -> bool:
+    try:
+        from bromidelab.hardware import detect_total_ram_gb
+
+        return detect_total_ram_gb() <= _LOW_RAM_THRESHOLD_GB
+    except Exception:
+        return True
 
 
 def _safe_destroy(buf: Any) -> None:
@@ -181,7 +202,9 @@ def _is_pdaf_camera(model: str | None) -> bool:
     if not model:
         return False
     m = model.lower()
-    return any(tok in m for tok in _SONY_PDAF_MARKERS)
+    if any(tok in m for tok in _SONY_PDAF_MARKERS):
+        return True
+    return "sony" in m and "dslr-" not in m and _SONY_SHORT_PDAF_RE.search(m) is not None
 
 
 def _apply_flip(arr: np.ndarray, flip: int) -> np.ndarray:
@@ -378,6 +401,12 @@ class WgpuBayerDemosaic:
         self._device: Any = device
         self._external_device = device is not None
         self._disabled_reason: str | None = None
+        self._consecutive_errors = 0
+        self._retry_after_mono = 0.0
+        self._max_consecutive_errors = _MAX_CONSECUTIVE_ERRORS
+        self._cooldown_s = _RETRY_COOLDOWN_S
+        self._low_ram_host = _is_low_ram_host()
+        self._inflight = 0
         self._pipelines: dict[str, Any] = {}
         self._bgl: dict[str, Any] = {}
         self._params_buf: Any = None
@@ -390,16 +419,48 @@ class WgpuBayerDemosaic:
     def adapter_name(self) -> str:
         return self._adapter_name
 
-    def _clear_pool_locked(self) -> None:
+    def _clear_pool_locked(self) -> int:
+        count = len(self._pool)
         while self._pool:
             _, slot = self._pool.popitem(last=False)
             _destroy_pool_slot(slot)
+        return count
+
+    def trim_pool(self) -> int:
+        """Release pooled demosaic GPU buffers safely when no demosaic call is in flight."""
+        with self._lock:
+            if self._inflight > 0:
+                return 0
+            return self._clear_pool_locked()
+
+    def _in_cooldown_locked(self) -> bool:
+        return self._retry_after_mono > 0.0 and time.monotonic() < self._retry_after_mono
 
     def _trip_breaker_locked(self, reason: str, exc: Exception | None = None) -> None:
         if self._disabled_reason is None:
             self._disabled_reason = reason
             log.warning("Disabling wgpu Bayer demosaic (fallback to LibRaw): %s (%s)", reason, exc)
         self._release_locked()
+
+    def _record_transient_error_locked(self, reason: str, exc: Exception | None = None) -> None:
+        self._consecutive_errors += 1
+        msg = str(exc).lower() if exc is not None else ""
+        if _OOM_RE.search(msg):
+            self._clear_pool_locked()
+        if self._consecutive_errors >= self._max_consecutive_errors:
+            self._trip_breaker_locked(
+                f"{reason} ({self._consecutive_errors} consecutive failures)", exc
+            )
+            return
+        self._retry_after_mono = time.monotonic() + self._cooldown_s
+        log.warning(
+            "Transient wgpu Bayer demosaic error (%d/%d), cooling down %.1fs (fallback to LibRaw): %s (%s)",
+            self._consecutive_errors,
+            self._max_consecutive_errors,
+            self._cooldown_s,
+            reason,
+            exc,
+        )
 
     def _release_locked(self) -> None:
         self._clear_pool_locked()
@@ -408,6 +469,8 @@ class WgpuBayerDemosaic:
         self._pipelines.clear()
         self._bgl.clear()
         self._device = None
+        self._consecutive_errors = 0
+        self._retry_after_mono = 0.0
         if self._external_device and self._disabled_reason is None:
             self._disabled_reason = "external_device_released"
 
@@ -420,7 +483,7 @@ class WgpuBayerDemosaic:
             self._release_locked()
 
     def _ensure_ready_locked(self) -> bool:
-        if self._disabled_reason is not None:
+        if self._disabled_reason is not None or self._in_cooldown_locked():
             return False
         if self._pipelines:
             return True
@@ -504,14 +567,34 @@ class WgpuBayerDemosaic:
             self._pool.move_to_end(key)
             return slot
 
-        wgpu = self._wgpu
-        device = self._device
         plane_bytes = tile_w * tile_h * 4
         out_bytes = copy_w * copy_h * 3 * 4
         raw_bytes = raw_u32_size * 4
+        # Reuse the smallest pooled slot whose buffer capacities fit this tile
+        # (prevents pool thrashing on smaller edge tiles with zero padding/parity loss).
+        best_key: tuple[int, int, int, int, bool, int] | None = None
+        best_slot: dict[str, Any] | None = None
+        best_bytes = -1
+        for k, cand in self._pool.items():
+            if (
+                cand.get("raw_bytes", 0) >= raw_bytes
+                and cand.get("plane_bytes", 0) >= plane_bytes
+                and cand.get("out_bytes", 0) >= out_bytes
+            ):
+                cb = int(cand.get("slot_bytes", 0))
+                if best_slot is None or cb < best_bytes:
+                    best_key = k
+                    best_slot = cand
+                    best_bytes = cb
+        if best_slot is not None and best_key is not None:
+            self._pool.move_to_end(best_key)
+            return best_slot
+
+        wgpu = self._wgpu
+        device = self._device
         # 4 plane buffers (b_cfa, b_vh/b_red, b_green, b_blue) + 2 out buffers (b_out, b_stage)
         slot_bytes = raw_bytes + 4 * plane_bytes + 2 * out_bytes + 2 * _FLAGS_BYTES
-        if slot_bytes > 250_000_000:
+        if self._low_ram_host or slot_bytes > 250_000_000:
             max_slots = 1
         elif slot_bytes < 128_000_000:
             max_slots = _MAX_POOLED_SLOTS
@@ -627,6 +710,11 @@ class WgpuBayerDemosaic:
                     label=f"bg_{ep}",
                 )
             created["bind_groups"] = bind_groups
+            created["raw_bytes"] = raw_bytes
+            created["plane_bytes"] = plane_bytes
+            created["out_bytes"] = out_bytes
+            created["slot_bytes"] = slot_bytes
+            created["_pool_key"] = key
         except Exception:
             _destroy_pool_slot(created)
             raise
@@ -706,7 +794,10 @@ class WgpuBayerDemosaic:
         dx, dy = _dispatch_dims(tile_w, tile_h)
         enc = device.create_command_encoder(label="rcd_demosaic_enc")
         bind_groups = slot["bind_groups"]
+        skip_pre_isp = (flags_mask & 7) == 0
         for ep in _PASS_NAMES:
+            if skip_pre_isp and ep in ("hotpixel_pass", "green_eq_pdaf_pass"):
+                continue
             cp = enc.begin_compute_pass(label=ep)
             cp.set_pipeline(self._pipelines[ep])
             cp.set_bind_group(0, bind_groups[ep])
@@ -717,28 +808,36 @@ class WgpuBayerDemosaic:
         enc.copy_buffer_to_buffer(slot["b_out"], 0, slot["b_stage"], 0, out_bytes)
         device.queue.submit([enc.finish()])
 
-        b_flags_stage = slot["b_flags_stage"]
-        b_flags_stage.map_sync(mode=wgpu.MapMode.READ)
         try:
-            fmv = b_flags_stage.read_mapped(copy=False)
-            flag_val = int(np.frombuffer(fmv, dtype=np.uint32, count=1)[0])
-        finally:
-            b_flags_stage.unmap()
+            b_flags_stage = slot["b_flags_stage"]
+            b_flags_stage.map_sync(mode=wgpu.MapMode.READ)
+            try:
+                fmv = b_flags_stage.read_mapped(copy=False)
+                flag_val = int(np.frombuffer(fmv, dtype=np.uint32, count=1)[0])
+            finally:
+                b_flags_stage.unmap()
 
-        if flag_val != 0:
-            log.warning(
-                "wgpu Bayer demosaic atomic error flag=0x%x; falling back to LibRaw.",
-                flag_val,
-            )
-            return None, (t_up1 - t_up0) * 1000.0, (time.perf_counter() - t_up1) * 1000.0
+            if flag_val != 0:
+                log.warning(
+                    "wgpu Bayer demosaic atomic error flag=0x%x; falling back to LibRaw.",
+                    flag_val,
+                )
+                pkey = slot.get("_pool_key")
+                evicted = self._pool.pop(pkey, None) if pkey is not None else None
+                if evicted is not None:
+                    _destroy_pool_slot(evicted)
+                return None, (t_up1 - t_up0) * 1000.0, (time.perf_counter() - t_up1) * 1000.0
 
-        b_stage = slot["b_stage"]
-        b_stage.map_sync(mode=wgpu.MapMode.READ)
-        try:
-            mv = b_stage.read_mapped(copy=False)
-            out_arr = np.frombuffer(mv, dtype=np.float32, count=out_count).reshape(out_h, out_w, 3).copy()
-        finally:
-            b_stage.unmap()
+            b_stage = slot["b_stage"]
+            b_stage.map_sync(mode=wgpu.MapMode.READ)
+            try:
+                mv = b_stage.read_mapped(copy=False)
+                out_arr = np.frombuffer(mv, dtype=np.float32, count=out_count).reshape(out_h, out_w, 3).copy()
+            finally:
+                b_stage.unmap()
+        except Exception:
+            self._clear_pool_locked()
+            raise
         t_done = time.perf_counter()
         return out_arr, (t_up1 - t_up0) * 1000.0, (t_done - t_up1) * 1000.0
 
@@ -802,6 +901,17 @@ class WgpuBayerDemosaic:
             out_bytes = npix * 3 * 4
             plane_bytes = npix * 4
             raw_bytes = ((npix + 1) // 2) * 4 if (npix % 2) == 0 else npix * 4
+            est_slot_bytes = raw_bytes + 4 * plane_bytes + 2 * out_bytes + 2 * _FLAGS_BYTES
+            slot_cap_bytes = (
+                _LOW_RAM_SLOT_CAP_BYTES if self._low_ram_host else _DEFAULT_SLOT_CAP_BYTES
+            )
+            bl, ir, wb, sat_raw, sat_norm = _phase_metadata(raw, pattern)
+            scale_f = float(scene_linear_scale)
+            m = (cam_to_rec2020 * scale_f).astype(np.float32)
+            mat_r = (float(m[0, 0]), float(m[0, 1]), float(m[0, 2]), scale_f)
+            mat_g = (float(m[1, 0]), float(m[1, 1]), float(m[1, 2]), 0.0)
+            mat_b = (float(m[2, 0]), float(m[2, 1]), float(m[2, 2]), 0.0)
+            ca_params = (ca_r, ca_b, _DEFAULT_DEFRINGE_STRENGTH, _DEFAULT_DEFRINGE_EDGE_THRESH)
         except CancelledError:
             raise
         except Exception as exc:
@@ -813,22 +923,23 @@ class WgpuBayerDemosaic:
                 cancel.raise_if_cancelled("decode")
             if not self._ensure_ready_locked():
                 return None
+            max_storage_bytes = self._max_storage_bytes
+            max_buffer_bytes = self._max_buffer_bytes
 
-            bl, ir, wb, sat_raw, sat_norm = _phase_metadata(raw, pattern)
-            scale_f = float(scene_linear_scale)
-            m = (cam_to_rec2020 * scale_f).astype(np.float32)
-            mat_r = (float(m[0, 0]), float(m[0, 1]), float(m[0, 2]), scale_f)
-            mat_g = (float(m[1, 0]), float(m[1, 1]), float(m[1, 2]), 0.0)
-            mat_b = (float(m[2, 0]), float(m[2, 1]), float(m[2, 2]), 0.0)
-            ca_params = (ca_r, ca_b, _DEFAULT_DEFRINGE_STRENGTH, _DEFAULT_DEFRINGE_EDGE_THRESH)
+        need_tiling = (
+            max(out_bytes, plane_bytes, raw_bytes) > max_storage_bytes
+            or out_bytes > max_buffer_bytes
+            or est_slot_bytes > slot_cap_bytes
+        )
 
-            need_tiling = (
-                max(out_bytes, plane_bytes, raw_bytes) > self._max_storage_bytes
-                or out_bytes > self._max_buffer_bytes
-            )
-
-            try:
-                if not need_tiling:
+        if not need_tiling:
+            with self._lock:
+                if cancel is not None:
+                    cancel.raise_if_cancelled("decode")
+                if not self._ensure_ready_locked():
+                    return None
+                self._inflight += 1
+                try:
                     out_arr, upload_ms, gpu_readback_ms = self._run_tile_locked(
                         cfa_u16,
                         full_w=w,
@@ -855,6 +966,8 @@ class WgpuBayerDemosaic:
                     )
                     if out_arr is None:
                         return None
+                    self._consecutive_errors = 0
+                    self._retry_after_mono = 0.0
                     t_done = time.perf_counter()
                     if return_timings:
                         return out_arr, {
@@ -864,46 +977,64 @@ class WgpuBayerDemosaic:
                             "total_ms": (t_done - t0) * 1000.0,
                         }
                     return out_arr
-
-                # Multi-tile parity-preserving path for buffer-limited frames
-                limit_bytes = min(self._max_storage_bytes, self._max_buffer_bytes)
-                max_tile_pixels = min(_TILE_MAX_PIXELS, limit_bytes // 12)
-                if max_tile_pixels < 64 * 64:
-                    log.debug(
-                        "Device buffer limit (%d bytes) too small for tiling %dx%d; falling back.",
-                        limit_bytes, w, h,
-                    )
+                except CancelledError:
+                    raise
+                except Exception as exc:
+                    self._record_transient_error_locked("demosaic execution failed", exc)
                     return None
+                finally:
+                    self._inflight = max(0, self._inflight - 1)
 
-                step_x = min(w, _TILE_MAX_DIM)
-                if step_x < w:
-                    step_x &= ~1
-                max_tile_w = min(w, step_x + 2 * _TILE_OVERLAP)
-                max_tile_h = max_tile_pixels // max(max_tile_w, 1)
-                step_y = min(h, _TILE_MAX_DIM)
-                if max_tile_h < step_y:
-                    step_y = (max_tile_h - 2 * _TILE_OVERLAP) & ~1
-                elif step_y < h:
-                    step_y &= ~1
-                if step_x < 64 or step_y < 64:
-                    log.debug("Computed tile step %dx%d too small for %dx%d; falling back.", step_x, step_y, w, h)
-                    return None
+        # Multi-tile parity-preserving path for buffer-limited or slot-capped frames
+        limit_bytes = min(max_storage_bytes, max_buffer_bytes)
+        max_tile_pixels = min(
+            _TILE_MAX_PIXELS,
+            limit_bytes // 12,
+            slot_cap_bytes // _BYTES_PER_PIXEL_SLOT,
+        )
+        if max_tile_pixels < 64 * 64:
+            log.debug(
+                "Device buffer limit (%d bytes, slot cap %d bytes) too small for tiling %dx%d; falling back.",
+                limit_bytes, slot_cap_bytes, w, h,
+            )
+            return None
 
-                full_unflipped = np.empty((h, w, 3), dtype=np.float32)
-                total_upload_ms = 0.0
-                total_gpu_readback_ms = 0.0
-                for cy0 in range(0, h, step_y):
-                    cy1 = min(h, cy0 + step_y)
-                    tile_y0 = max(0, (cy0 - _TILE_OVERLAP) & ~1)
-                    tile_y1 = min(h, cy1 + _TILE_OVERLAP)
-                    for cx0 in range(0, w, step_x):
-                        if cancel is not None:
-                            cancel.raise_if_cancelled("decode")
-                        cx1 = min(w, cx0 + step_x)
-                        tile_x0 = max(0, (cx0 - _TILE_OVERLAP) & ~1)
-                        tile_x1 = min(w, cx1 + _TILE_OVERLAP)
+        step_x = min(w, _TILE_MAX_DIM)
+        if step_x < w:
+            step_x &= ~1
+        max_tile_w = min(w, step_x + 2 * _TILE_OVERLAP)
+        max_tile_h = max_tile_pixels // max(max_tile_w, 1)
+        step_y = min(h, _TILE_MAX_DIM)
+        if max_tile_h < step_y:
+            step_y = (max_tile_h - 2 * _TILE_OVERLAP) & ~1
+        elif step_y < h:
+            step_y &= ~1
+        if step_x < 64 or step_y < 64:
+            log.debug("Computed tile step %dx%d too small for %dx%d; falling back.", step_x, step_y, w, h)
+            return None
 
-                        tile_u16 = np.ascontiguousarray(cfa_u16[tile_y0:tile_y1, tile_x0:tile_x1])
+        full_unflipped = np.empty((h, w, 3), dtype=np.float32)
+        total_upload_ms = 0.0
+        total_gpu_readback_ms = 0.0
+        for cy0 in range(0, h, step_y):
+            cy1 = min(h, cy0 + step_y)
+            tile_y0 = max(0, (cy0 - _TILE_OVERLAP) & ~1)
+            tile_y1 = min(h, cy1 + _TILE_OVERLAP)
+            for cx0 in range(0, w, step_x):
+                if cancel is not None:
+                    cancel.raise_if_cancelled("decode")
+                cx1 = min(w, cx0 + step_x)
+                tile_x0 = max(0, (cx0 - _TILE_OVERLAP) & ~1)
+                tile_x1 = min(w, cx1 + _TILE_OVERLAP)
+
+                tile_u16 = np.ascontiguousarray(cfa_u16[tile_y0:tile_y1, tile_x0:tile_x1])
+                with self._lock:
+                    if cancel is not None:
+                        cancel.raise_if_cancelled("decode")
+                    if not self._ensure_ready_locked():
+                        return None
+                    self._inflight += 1
+                    try:
                         tile_arr, up_ms, gr_ms = self._run_tile_locked(
                             tile_u16,
                             full_w=w,
@@ -928,37 +1059,52 @@ class WgpuBayerDemosaic:
                             mat_g=mat_g,
                             mat_b=mat_b,
                         )
-                        if tile_arr is None:
-                            return None
-                        full_unflipped[cy0:cy1, cx0:cx1] = tile_arr
-                        total_upload_ms += up_ms
-                        total_gpu_readback_ms += gr_ms
+                    except CancelledError:
+                        raise
+                    except Exception as exc:
+                        self._record_transient_error_locked("demosaic execution failed", exc)
+                        return None
+                    finally:
+                        self._inflight = max(0, self._inflight - 1)
+                if tile_arr is None:
+                    return None
+                full_unflipped[cy0:cy1, cx0:cx1] = tile_arr
+                total_upload_ms += up_ms
+                total_gpu_readback_ms += gr_ms
 
-                out_arr = _apply_flip(full_unflipped, flip)
-                t_done = time.perf_counter()
-                if return_timings:
-                    return out_arr, {
-                        "unpack_ms": (t_unpack - t0) * 1000.0,
-                        "upload_ms": total_upload_ms,
-                        "gpu_readback_ms": total_gpu_readback_ms,
-                        "total_ms": (t_done - t0) * 1000.0,
-                    }
-                return out_arr
-            except CancelledError:
-                raise
-            except Exception as exc:
-                msg = str(exc).lower()
-                if any(tok in msg for tok in ("out of memory", "outofmemory", "out-of-memory", "oom")):
-                    log.warning("Transient GPU allocation error during demosaic (%s); falling back to LibRaw.", exc)
-                    self._clear_pool_locked()
-                else:
-                    self._trip_breaker_locked("demosaic execution failed", exc)
-                return None
+        out_arr = _apply_flip(full_unflipped, flip)
+        with self._lock:
+            self._consecutive_errors = 0
+            self._retry_after_mono = 0.0
+        t_done = time.perf_counter()
+        if return_timings:
+            return out_arr, {
+                "unpack_ms": (t_unpack - t0) * 1000.0,
+                "upload_ms": total_upload_ms,
+                "gpu_readback_ms": total_gpu_readback_ms,
+                "total_ms": (t_done - t0) * 1000.0,
+            }
+        return out_arr
 
 
 _SINGLETON_LOCK = threading.Lock()
 _SINGLETON: WgpuBayerDemosaic | None = None
 _BACKEND_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, WgpuBayerDemosaic]] = weakref.WeakKeyDictionary()
+
+
+def trim_gpu_demosaic_pool(wgpu_backend: Any | None = None) -> int:
+    """Release pooled demosaic buffers for wgpu_backend (or singleton if None) when idle."""
+    inst: WgpuBayerDemosaic | None = None
+    with _SINGLETON_LOCK:
+        if wgpu_backend is not None:
+            entry = _BACKEND_CACHE.get(wgpu_backend)
+            if entry is not None:
+                inst = entry[1]
+        else:
+            inst = _SINGLETON
+    if inst is None:
+        return 0
+    return inst.trim_pool()
 
 
 def release_gpu_demosaic(wgpu_backend: Any | None = None, *, _locked: bool = False) -> None:
@@ -982,26 +1128,24 @@ def get_gpu_demosaic(wgpu_backend: Any | None = None) -> WgpuBayerDemosaic | Non
     global _SINGLETON
     if wgpu_backend is not None:
         backend_lock = getattr(wgpu_backend, "_lock", None)
-        if backend_lock is not None:
-            with backend_lock:
-                dev = getattr(wgpu_backend, "_device", None)
-                wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
-        else:
-            dev = getattr(wgpu_backend, "_device", None)
-            wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
         stale: WgpuBayerDemosaic | None = None
         result: WgpuBayerDemosaic | None = None
-        with _SINGLETON_LOCK:
-            cached = _BACKEND_CACHE.get(wgpu_backend)
-            if dev is not None and wgpu_mod is not None:
-                if cached is not None and cached[0] is dev:
-                    return cached[1]
-                if cached is not None:
+        lock_ctx = backend_lock if backend_lock is not None else contextlib.nullcontext()
+        # Lock order must match WgpuRenderBackend._release_locked(): wb._lock -> _SINGLETON_LOCK.
+        with lock_ctx:
+            dev = getattr(wgpu_backend, "_device", None)
+            wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
+            with _SINGLETON_LOCK:
+                cached = _BACKEND_CACHE.get(wgpu_backend)
+                if dev is not None and wgpu_mod is not None:
+                    if cached is not None and cached[0] is dev:
+                        return cached[1]
+                    if cached is not None:
+                        stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
+                    result = WgpuBayerDemosaic(device=dev, wgpu_mod=wgpu_mod, shared_lock=backend_lock)
+                    _BACKEND_CACHE[wgpu_backend] = (dev, result)
+                elif cached is not None:
                     stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-                result = WgpuBayerDemosaic(device=dev, wgpu_mod=wgpu_mod, shared_lock=backend_lock)
-                _BACKEND_CACHE[wgpu_backend] = (dev, result)
-            elif cached is not None:
-                stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
         if stale is not None:
             stale.release()
         return result

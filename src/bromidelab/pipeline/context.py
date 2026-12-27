@@ -54,6 +54,7 @@ class DecodedSource:
     half_size: bool = False
     native_width: int = 0
     native_height: int = 0
+    demosaic_used: str = ""
 
     def __post_init__(self) -> None:
         arr = np.asarray(self.linear_rec2020, dtype=np.float32)

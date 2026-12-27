@@ -147,6 +147,7 @@ export function eventsUrl(sessionToken = "", bootId = "") {
 
 export const getHealth = (signal) => requestJson("/api/health", { signal });
 export const getConfig = (signal) => requestJson("/api/config", { signal });
+export const getRuntime = (signal) => requestJson("/api/runtime", { signal });
 
 export const claimSession = (payload = {}) =>
   requestJson("/api/session/claim", { method: "POST", body: payload });
@@ -173,10 +174,12 @@ export const openProject = (folderPath, sessionToken = "") =>
       ? { folder_path: folderPath, session_token: sessionToken }
       : { folder_path: folderPath },
   });
-export const removeProject = (folderPath) =>
+export const removeProject = (folderPath, sessionToken = "") =>
   requestJson("/api/projects/remove", {
     method: "POST",
-    body: { folder_path: folderPath },
+    body: sessionToken
+      ? { folder_path: folderPath, session_token: sessionToken }
+      : { folder_path: folderPath },
   });
 export const pickFolder = (openNow = false, sessionToken = "") =>
   requestJson(`/api/folder/pick?open_now=${openNow ? 1 : 0}`, {

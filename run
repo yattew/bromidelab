@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if ! command -v uv >/dev/null 2>&1; then
+  echo "Error: 'uv' not found. Install it first (e.g. brew install uv)." >&2
+  exit 1
+fi
+
+if [[ ! -d "$ROOT/electron/node_modules/electron" ]]; then
+  echo "Error: Electron dependencies missing. Run: npm --prefix electron install" >&2
+  exit 1
+fi
+
+export BROMIDELAB_RENDER_BACKEND="${BROMIDELAB_RENDER_BACKEND:-wgpu}"
+
+if [[ $# -gt 0 ]]; then
+  exec npm start --prefix "$ROOT/electron" -- "$@"
+else
+  exec npm start --prefix "$ROOT/electron"
+fi

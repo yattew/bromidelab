@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+import logging
 import math
+import threading
 import time
 from typing import Any
 
@@ -14,6 +17,7 @@ from scipy.ndimage import gaussian_filter
 from bromidelab.adapters.codec import CodecPort, PillowCodec
 from bromidelab.adapters.compute import apply_thread_cap
 from bromidelab.adapters.denoiser import DenoiserPort, make_denoiser
+from bromidelab.adapters.gpu_bloom import try_compute_bloom_halation_delta_gpu
 from bromidelab.contracts import (
     JobSpec,
     crop_pixel_dims,
@@ -22,6 +26,7 @@ from bromidelab.contracts import (
 )
 from bromidelab.models import get_stock_spec
 from bromidelab.pipeline.context import (
+    CancelledError,
     CancelToken,
     DecodedSource,
     FullFrameAnalysis,
@@ -34,17 +39,21 @@ from bromidelab.pipeline.kernels import (
     apply_linear_tone_recovery_and_dehaze,
     apply_stock_channel_mix,
     apply_vignette,
+    bloom_halation_active,
     compute_wb_exposure_gains,
     effective_clarity,
-    modern_weight,
+    film_base_weight,
     rec2020_to_soft_srgb_linear,
 )
 
 __all__ = ["EXPORT_TILE_SIZE", "EXPORT_SHARP_HALO", "render_export_gpu"]
 
-EXPORT_TILE_SIZE = 512
-EXPORT_SHARP_HALO = 6
+log = logging.getLogger("bromidelab.export_gpu")
 
+EXPORT_TILE_SIZE = 512
+EXPORT_SHARP_HALO = 16
+
+_DEFAULT_DENOISER_LOCK = threading.Lock()
 _DEFAULT_DENOISER: DenoiserPort | None = None
 _DEFAULT_CODEC = PillowCodec()
 
@@ -52,7 +61,9 @@ _DEFAULT_CODEC = PillowCodec()
 def _get_default_denoiser() -> DenoiserPort:
     global _DEFAULT_DENOISER
     if _DEFAULT_DENOISER is None:
-        _DEFAULT_DENOISER = make_denoiser("oidn_subgrid")
+        with _DEFAULT_DENOISER_LOCK:
+            if _DEFAULT_DENOISER is None:
+                _DEFAULT_DENOISER = make_denoiser("oidn_subgrid")
     return _DEFAULT_DENOISER
 
 
@@ -71,6 +82,8 @@ def _compute_coarse_bh_delta_for_patch(
     veil_scale: float,
     ref_width: int,
     sample_coarse_fn: Callable[..., np.ndarray | None],
+    wgpu_backend: Any | None = None,
+    cancel: CancelToken | None = None,
 ) -> np.ndarray:
     """Compute a single global coarse bloom/halation delta over the oriented export patch."""
     ph, pw = int(patch.shape[0]), int(patch.shape[1])
@@ -110,8 +123,20 @@ def _compute_coarse_bh_delta_for_patch(
         veil_scale=veil_scale,
     )
     bh_ref_width = max(1, int(round(float(ref_width) * float(cw) / float(max(1, pw)))))
-    bh_out = apply_bloom_and_halation(coarse_toned, spec, edits, ref_width=bh_ref_width)
-    return np.ascontiguousarray(bh_out - coarse_toned, dtype=np.float32)
+    bh_delta: np.ndarray | None = None
+    if wgpu_backend is not None and bloom_halation_active(edits):
+        bh_delta = try_compute_bloom_halation_delta_gpu(
+            coarse_toned,
+            spec,
+            edits,
+            ref_width=bh_ref_width,
+            wgpu_backend=wgpu_backend,
+            cancel=cancel,
+        )
+    if bh_delta is None:
+        bh_out = apply_bloom_and_halation(coarse_toned, spec, edits, ref_width=bh_ref_width)
+        bh_delta = np.ascontiguousarray(bh_out - coarse_toned, dtype=np.float32)
+    return bh_delta
 
 
 def _compute_clarity_coarse_for_patch(
@@ -132,7 +157,7 @@ def _compute_clarity_coarse_for_patch(
         return None
     _, pw = int(patch.shape[0]), int(patch.shape[1])
     ref_w = int(ref_width) if ref_width else pw
-    mod_w = modern_weight(edits)
+    fb_w = film_base_weight(edits)
     sigma_clar = max(3.5, 0.016 * ref_w)
     step = max(1, int(sigma_clar // 2.5))
     sub = np.ascontiguousarray(patch[::step, ::step], dtype=np.float32)
@@ -154,7 +179,7 @@ def _compute_clarity_coarse_for_patch(
     coarse_lin = apply_stock_channel_mix(
         rec2020_to_soft_srgb_linear(sub_toned), spec, edits.stock_strength
     )
-    coarse_curve = apply_hd_tone_curve(coarse_lin, spec, edits.stock_strength, modern_w=mod_w)
+    coarse_curve = apply_hd_tone_curve(coarse_lin, spec, edits.stock_strength, film_base_w=fb_w)
     coarse_toned = apply_display_tone_presence(
         coarse_curve,
         edits,
@@ -183,6 +208,8 @@ def render_export_gpu(
     codec: CodecPort | None = None,
     wgpu_backend: Any | None = None,
     pre_denoised: np.ndarray | None = None,
+    handoff: dict[str, Any] | None = None,
+    on_denoised: Callable[[np.ndarray], None] | None = None,
 ) -> StageOutput | None:
     """Render a full-resolution export job on wgpu using overlapping tiles.
 
@@ -201,9 +228,13 @@ def render_export_gpu(
     if wgpu_backend is None:
         return None
     if not getattr(wgpu_backend, "is_available", lambda: False)():
+        log.warning("render_export_gpu falling back to CPU: wgpu backend unavailable")
         return None
     render_bgra_fn = getattr(wgpu_backend, "render_tile_bgra", None)
     if not callable(render_bgra_fn):
+        log.warning(
+            "render_export_gpu falling back to CPU: wgpu backend missing render_tile_bgra"
+        )
         return None
 
     edits = job.edits
@@ -213,7 +244,7 @@ def render_export_gpu(
     active_codec = codec or _DEFAULT_CODEC
     effective_apply_crop = job.roi.apply_crop if job.roi is not None else job.apply_crop
     spec = get_stock_spec(edits.stock_id)
-    mod_w = modern_weight(edits)
+    fb_w = film_base_weight(edits)
     stage_ms: dict[str, float] = {}
 
     orig_w = int(analysis.orig_w or decoded.width)
@@ -304,8 +335,7 @@ def render_export_gpu(
             edits.chroma_nr > 1e-3
             or edits.luma_nr > 1e-3
             or edits.sharpening > 1e-3
-            or edits.bloom > 1e-3
-            or edits.halation > 1e-3
+            or bloom_halation_active(edits)
             or abs(edits.dehaze) > 1e-3
             or abs(effective_clarity(edits)) > 1e-3
         )
@@ -385,13 +415,24 @@ def render_export_gpu(
     t0 = time.perf_counter()
     _check_cancel(cancel, "denoise")
     _emit_progress(on_progress, 0.34, "denoise")
+    has_nr = edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3
+    denoised_ready = False
     if (
-        pre_denoised is not None
+        has_nr
+        and pre_denoised is not None
         and pre_denoised.shape == patch.shape
         and pre_denoised.dtype == np.float32
     ):
         patch = np.ascontiguousarray(pre_denoised, dtype=np.float32)
-    elif edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3:
+        denoised_ready = True
+    elif has_nr:
+        chroma_sigmas: tuple[float, float] | None = None
+        if edits.chroma_nr > 1e-3:
+            from bromidelab.adapters.gpu_wavelets import estimate_chroma_sigmas
+
+            chroma_sigmas = estimate_chroma_sigmas(
+                decoded.linear_rec2020, noise_sigma=noise_sigma
+            )
         patch = active_denoiser.denoise(
             patch,
             chroma_nr=edits.chroma_nr,
@@ -401,7 +442,11 @@ def render_export_gpu(
             compute=job.compute,
             cancel=cancel,
             wgpu_backend=wgpu_backend,
+            chroma_sigmas=chroma_sigmas,
         )
+        denoised_ready = True
+        if on_denoised is not None:
+            on_denoised(patch)
     stage_ms["denoise"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ---- Precompute WB/exposure gains & global coarse bloom/halation delta ----
@@ -410,7 +455,7 @@ def render_export_gpu(
     _emit_progress(on_progress, 0.45, "optics")
     wb_gains = compute_wb_exposure_gains(spec, edits)
     veil_scale = float(np.min(wb_gains))
-    has_bh = edits.bloom > 1e-3 or edits.halation > 1e-3
+    has_bh = bloom_halation_active(edits)
     bh_delta: np.ndarray | None = None
     if has_bh:
         bh_delta = _compute_coarse_bh_delta_for_patch(
@@ -423,6 +468,8 @@ def render_export_gpu(
             veil_scale=veil_scale,
             ref_width=ref_width,
             sample_coarse_fn=_sample_coarse_extent,
+            wgpu_backend=wgpu_backend,
+            cancel=cancel,
         )
     has_clarity = abs(effective_clarity(edits)) > 1e-3
     clarity_grid: np.ndarray | None = None
@@ -451,84 +498,185 @@ def render_export_gpu(
     ny = (ph + tile_size - 1) // tile_size
     total_tiles = max(1, nx * ny)
 
-    # Unique ephemeral photo_id so every export GPU buffer is evicted in finally:
-    # without evicting interactive zoom tiles cached under job.photo_id.
+    # Unique ephemeral photo_id isolates bh/clarity buffers for cleanup in finally:.
+    # Single-use tile checkpoints go to temp_bufs via cache_checkpoints=False so they
+    # do not evict interactive zoom-tile VRAM checkpoints cached under job.photo_id.
     export_token = f"__export__:{job.photo_id}:{time.monotonic_ns()}"
     src_fp_token = job.source_fp.token()
     bh_key = (export_token, src_fp_token, "bh") if has_bh else None
     clarity_key = (export_token, src_fp_token, "clar") if has_clarity and clarity_grid is not None else None
 
+    tiles: list[tuple[int, int, int, int, int, int, int, int, int, int, int, int, int, int]] = []
+    for ty in range(ny):
+        y0 = ty * tile_size
+        y1 = min(ph, y0 + tile_size)
+        sy0 = max(0, y0 - halo)
+        sy1 = min(ph, y1 + halo)
+        cy0 = y0 - sy0
+        th = y1 - y0
+        for tx in range(nx):
+            x0 = tx * tile_size
+            x1 = min(pw, x0 + tile_size)
+            sx0 = max(0, x0 - halo)
+            sx1 = min(pw, x1 + halo)
+            cx0 = x0 - sx0
+            tw = x1 - x0
+            tiles.append((tx, ty, x0, y0, x1, y1, sx0, sy0, sx1, sy1, cx0, cy0, tw, th))
+
+    # Pre-bind read-only closures once; wgpu_backend caches bh/clarity uploads under its lock.
+    bh_delta_fn = (lambda d=bh_delta: d) if bh_delta is not None else (lambda: None)
+    clarity_grid_fn = (lambda c=clarity_grid: c) if clarity_grid is not None else None
+    abort_event = threading.Event()
+    progress_lock = threading.Lock()
+    done_tiles = 0
+
+    def _render_one_tile(
+        tile: tuple[int, int, int, int, int, int, int, int, int, int, int, int, int, int],
+    ) -> str | None:
+        nonlocal done_tiles
+        if abort_event.is_set():
+            return "aborted"
+        try:
+            _check_cancel(cancel, "film_sim")
+        except CancelledError:
+            abort_event.set()
+            raise
+
+        tx, ty, x0, y0, x1, y1, sx0, sy0, sx1, sy1, cx0, cy0, tw, th = tile
+        dn_s = np.ascontiguousarray(patch[sy0:sy1, sx0:sx1], dtype=np.float32)
+        lc_key = (export_token, src_fp_token, "lc", tx, ty)
+        po_key = (export_token, src_fp_token, "po", tx, ty)
+
+        bgra = render_bgra_fn(
+            consume_fn=None,
+            photo_id=export_token,
+            dn_s=dn_s,
+            lin_core_key=lc_key,
+            post_optics_key=po_key,
+            spec=spec,
+            edits=edits,
+            mod_w=fb_w,
+            noise_sigma=noise_sigma,
+            is_proxy=is_proxy,
+            wb_gains=wb_gains,
+            veil_oriented=veil_oriented,
+            t_oriented=t_oriented,
+            veil_scale=veil_scale,
+            bh_key=bh_key,
+            bh_delta_fn=bh_delta_fn,
+            full_w=pw,
+            full_h=ph,
+            sx0=sx0,
+            sy0=sy0,
+            sx1=sx1,
+            sy1=sy1,
+            x0=x0,
+            y0=y0,
+            cx0=cx0,
+            cy0=cy0,
+            tw=tw,
+            th=th,
+            src_fp_token=src_fp_token,
+            flip_h=bool(edits.flip_h),
+            norm_rot90=norm_rot90,
+            clarity_key=clarity_key,
+            clarity_grid_fn=clarity_grid_fn,
+            cache_checkpoints=False,
+        )
+        if bgra is None:
+            abort_event.set()
+            return f"tile ({tx}, {ty}) returned None"
+        out_u8[y0:y1, x0:x1] = cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB)
+        with progress_lock:
+            done_tiles += 1
+            frac = 0.50 + 0.34 * (float(done_tiles) / float(total_tiles))
+            _emit_progress(on_progress, frac, "film_sim")
+        return None
+
+    pin_fn = getattr(wgpu_backend, "pin_photo", None)
+    pinned = False
+    if callable(pin_fn):
+        try:
+            pin_fn(export_token)
+            pinned = True
+        except Exception:
+            pass
+
     try:
-        done_tiles = 0
-        for ty in range(ny):
-            y0 = ty * tile_size
-            y1 = min(ph, y0 + tile_size)
-            sy0 = max(0, y0 - halo)
-            sy1 = min(ph, y1 + halo)
-            cy0 = y0 - sy0
-            th = y1 - y0
-            for tx in range(nx):
-                _check_cancel(cancel, "film_sim")
-                x0 = tx * tile_size
-                x1 = min(pw, x0 + tile_size)
-                sx0 = max(0, x0 - halo)
-                sx1 = min(pw, x1 + halo)
-                cx0 = x0 - sx0
-                tw = x1 - x0
+        cancel_exc: CancelledError | None = None
+        fail_reason: str | None = None
+        if len(tiles) >= 2:
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="gpu-export") as pool:
+                pending = {pool.submit(_render_one_tile, t) for t in tiles}
+                while pending:
+                    done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                    for fut in done:
+                        try:
+                            err = fut.result()
+                        except CancelledError as exc:
+                            cancel_exc = exc
+                            abort_event.set()
+                            for rem in pending:
+                                rem.cancel()
+                            pending = set()
+                            break
+                        except Exception as exc:
+                            if fail_reason is None:
+                                fail_reason = f"tile raised {type(exc).__name__}: {exc}"
+                            abort_event.set()
+                            for rem in pending:
+                                rem.cancel()
+                            pending = set()
+                            break
+                        if err is not None:
+                            if fail_reason is None:
+                                fail_reason = err
+                            abort_event.set()
+                            for rem in pending:
+                                rem.cancel()
+                            pending = set()
+                            break
+        else:
+            for tile in tiles:
+                try:
+                    err = _render_one_tile(tile)
+                except CancelledError as exc:
+                    cancel_exc = exc
+                    break
+                except Exception as exc:
+                    fail_reason = f"tile raised {type(exc).__name__}: {exc}"
+                    break
+                if err is not None:
+                    fail_reason = err
+                    break
 
-                dn_s = np.ascontiguousarray(patch[sy0:sy1, sx0:sx1], dtype=np.float32)
-                lc_key = (export_token, src_fp_token, "lc", tx, ty)
-                po_key = (export_token, src_fp_token, "po", tx, ty)
-
-                bgra = render_bgra_fn(
-                    consume_fn=None,
-                    photo_id=export_token,
-                    dn_s=dn_s,
-                    lin_core_key=lc_key,
-                    post_optics_key=po_key,
-                    spec=spec,
-                    edits=edits,
-                    mod_w=mod_w,
-                    noise_sigma=noise_sigma,
-                    is_proxy=is_proxy,
-                    wb_gains=wb_gains,
-                    veil_oriented=veil_oriented,
-                    t_oriented=t_oriented,
-                    veil_scale=veil_scale,
-                    bh_key=bh_key,
-                    bh_delta_fn=(lambda d=bh_delta: d) if bh_delta is not None else (lambda: None),
-                    full_w=pw,
-                    full_h=ph,
-                    sx0=sx0,
-                    sy0=sy0,
-                    sx1=sx1,
-                    sy1=sy1,
-                    x0=x0,
-                    y0=y0,
-                    cx0=cx0,
-                    cy0=cy0,
-                    tw=tw,
-                    th=th,
-                    src_fp_token=src_fp_token,
-                    flip_h=bool(edits.flip_h),
-                    norm_rot90=norm_rot90,
-                    clarity_key=clarity_key,
-                    clarity_grid_fn=(lambda c=clarity_grid: c) if clarity_grid is not None else None,
-                )
-                if bgra is None:
-                    return None
-                out_u8[y0:y1, x0:x1] = cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB)
-                done_tiles += 1
-                _emit_progress(
-                    on_progress,
-                    0.50 + 0.34 * (float(done_tiles) / float(total_tiles)),
-                    "film_sim",
-                )
+        if cancel_exc is not None:
+            raise cancel_exc
+        if fail_reason is not None:
+            _check_cancel(cancel, "film_sim")
+            if handoff is not None and denoised_ready:
+                handoff["pre_denoised"] = patch
+            log.warning("render_export_gpu falling back to CPU: %s", fail_reason)
+            return None
     finally:
+        if pinned:
+            unpin_fn = getattr(wgpu_backend, "unpin_photo", None)
+            if callable(unpin_fn):
+                try:
+                    unpin_fn(export_token)
+                except Exception:
+                    pass
         inv_fn = getattr(wgpu_backend, "invalidate_photo", None)
         if callable(inv_fn):
             try:
                 inv_fn(export_token)
+            except Exception:
+                pass
+        if wgpu_backend is not None:
+            try:
+                from bromidelab.adapters.gpu_bloom import trim_gpu_bloom_pool
+
+                trim_gpu_bloom_pool(wgpu_backend)
             except Exception:
                 pass
     del patch, bh_delta, clarity_grid
@@ -549,10 +697,26 @@ def render_export_gpu(
         and out_w == inner_w
         and out_h == inner_h
     )
+    is_identity_warp = (
+        abs(edits.rotate_deg) < 1e-4
+        and job.roi is None
+        and cx0_px == 0
+        and cy0_px == 0
+        and px0 == 0
+        and py0 == 0
+        and px1 == wo
+        and py1 == ho
+        and inner_w == wo
+        and inner_h == ho
+        and out_w == out_u8.shape[1]
+        and out_h == out_u8.shape[0]
+    )
     if is_exact_slice:
         sx0_c = cx0_px + fx0 - px0
         sy0_c = cy0_px + fy0 - py0
         cropped_u8 = np.ascontiguousarray(out_u8[sy0_c : sy0_c + inner_h, sx0_c : sx0_c + inner_w])
+    elif is_identity_warp:
+        cropped_u8 = np.ascontiguousarray(out_u8)
     else:
         m_inv = _build_inverse_affine_out_to_patch(
             out_w=out_w,

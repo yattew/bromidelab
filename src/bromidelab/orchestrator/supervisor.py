@@ -183,6 +183,7 @@ class WorkerHandle:
     compute: ComputeProfile
     server: LocalUdsServer
     process: asyncio.subprocess.Process
+    project_gen: int = 0
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     exited: asyncio.Event = field(default_factory=asyncio.Event)
     shutdown_ack: asyncio.Event = field(default_factory=asyncio.Event)
@@ -193,6 +194,9 @@ class WorkerHandle:
     stderr_task: asyncio.Task[None] | None = None
     exit_task: asyncio.Task[None] | None = None
     spawned_at: float = field(default_factory=time.monotonic)
+    active_device: str = ""
+    active_render_backend: str = ""
+    gpu_info: dict[str, Any] | None = None
 
 
 ResultCallback = Callable[[ProjectKey, WorkerRole, JobResult], Awaitable[None]]
@@ -250,8 +254,10 @@ class WorkerSupervisor:
         self._epoch_seq = 0
         self._workers: dict[tuple[ProjectKey, WorkerRole], WorkerHandle] = {}
         self._epochs: dict[tuple[ProjectKey, WorkerRole], int] = {}
+        self._project_generations: dict[ProjectKey, int] = {}
         self._spawn_locks: dict[tuple[ProjectKey, WorkerRole], asyncio.Lock] = {}
         self._startup_failures: dict[tuple[ProjectKey, WorkerRole], list[float]] = {}
+        self._last_gpu_info: dict[str, Any] | None = None
         self._monitor_task: asyncio.Task[None] | None = None
         self._closing = False
 
@@ -306,6 +312,7 @@ class WorkerSupervisor:
     ) -> WorkerHandle:
         _, project_id = key
         worker_epoch = self._next_epoch(key, role)
+        project_gen = self._project_generations.get(key, 0)
         compute = self.gpu_allocator.acquire(key, role)
         sock_path = make_socket_path(self.uds_dir, role, worker_epoch)
         module = _WORKER_MODULES[role]
@@ -356,6 +363,20 @@ class WorkerSupervisor:
             self.gpu_allocator.release(key, role)
             raise
 
+        if self._closing or self._project_generations.get(key, 0) != project_gen:
+            try:
+                proc.terminate()
+                await asyncio.wait_for(proc.wait(), timeout=self._term_grace_s)
+            except (ProcessLookupError, asyncio.TimeoutError):
+                try:
+                    proc.kill()
+                    await asyncio.wait_for(proc.wait(), timeout=2.0)
+                except (ProcessLookupError, asyncio.TimeoutError):
+                    pass
+            await server.close()
+            self.gpu_allocator.release(key, role)
+            raise RuntimeError("Supervisor closed or project shut down during spawn")
+
         handle = WorkerHandle(
             project_key=key,
             role=role,
@@ -365,6 +386,7 @@ class WorkerSupervisor:
             compute=compute,
             server=server,
             process=proc,
+            project_gen=project_gen,
         )
         handle_ref.append(handle)
         self._workers[(key, role)] = handle
@@ -459,6 +481,12 @@ class WorkerSupervisor:
         handle.last_heartbeat = now
         if env.type == MsgType.READY:
             handle.last_activity = now
+            handle.active_device = str(env.payload.get("device") or "")
+            handle.active_render_backend = str(env.payload.get("render_backend") or "")
+            gpu = env.payload.get("gpu")
+            handle.gpu_info = dict(gpu) if isinstance(gpu, dict) else None
+            if handle.gpu_info is not None:
+                self._last_gpu_info = dict(handle.gpu_info)
             handle.ready.set()
             return
         if env.type == MsgType.HEARTBEAT:
@@ -528,7 +556,11 @@ class WorkerSupervisor:
 
         # Pre-READY exits must NOT recursively call ensure_worker() while _spawn_locks is held;
         # _spawn_locked wakes on handle.exited, records the failure, and reports fatal errors.
-        if not handle.ready.is_set() or self._closing:
+        if (
+            not handle.ready.is_set()
+            or self._closing
+            or self._project_generations.get(handle.project_key, 0) != handle.project_gen
+        ):
             return
 
         new_epoch = 0
@@ -659,14 +691,20 @@ class WorkerSupervisor:
                     except asyncio.TimeoutError:
                         pass
 
+        pending_tasks: list[asyncio.Task[None]] = []
         if handle.exit_task is not None and not handle.exit_task.done():
             handle.exit_task.cancel()
+            pending_tasks.append(handle.exit_task)
         if handle.stderr_task is not None and not handle.stderr_task.done():
             handle.stderr_task.cancel()
+            pending_tasks.append(handle.stderr_task)
+        if pending_tasks:
+            await asyncio.gather(*pending_tasks, return_exceptions=True)
         await handle.server.close()
         self.gpu_allocator.release(handle.project_key, handle.role)
 
     async def shutdown_project(self, key: ProjectKey) -> list[JobSpec]:
+        self._project_generations[key] = self._project_generations.get(key, 0) + 1
         targets = [h for (pk, _), h in list(self._workers.items()) if pk == key]
         if targets:
             await asyncio.gather(*(self._stop_handle(h) for h in targets), return_exceptions=True)
@@ -731,6 +769,38 @@ class WorkerSupervisor:
         if self._in_flight_peek is not None:
             return bool(self._in_flight_peek(handle.project_key, handle.role))
         return False
+
+    def runtime_backend_info(self, project_key: ProjectKey | None = None) -> dict[str, Any]:
+        handle: WorkerHandle | None = None
+        if project_key is not None:
+            cand = self._workers.get((project_key, "live"))
+            if cand is not None and not cand.stopping and cand.process.returncode is None:
+                handle = cand
+        else:
+            for (_pk, role), cand in self._workers.items():
+                if role != "live" or cand.stopping or cand.process.returncode is not None:
+                    continue
+                if cand.ready.is_set():
+                    handle = cand
+                    break
+        worker_ready = bool(handle is not None and handle.ready.is_set())
+        active_device = handle.active_device if handle is not None and worker_ready else ""
+        active_render_backend = (
+            handle.active_render_backend if handle is not None and worker_ready else ""
+        )
+        gpu: dict[str, Any] | None = None
+        if handle is not None and handle.gpu_info is not None:
+            gpu = dict(handle.gpu_info)
+        elif self._last_gpu_info is not None:
+            gpu = dict(self._last_gpu_info)
+        return {
+            "preferred_device": self.gpu_allocator._preferred_device,
+            "configured_render_backend": self.gpu_allocator._render_backend,
+            "active_device": active_device,
+            "active_render_backend": active_render_backend,
+            "worker_ready": worker_ready,
+            "gpu": gpu,
+        }
 
     def status(self, key: ProjectKey) -> dict[str, Any]:
         out: dict[str, Any] = {}

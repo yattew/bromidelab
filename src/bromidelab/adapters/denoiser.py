@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import atexit
+import logging
 import math
 import threading
+import time
 from typing import Any, Protocol
 import weakref
 
@@ -13,6 +15,8 @@ import numpy as np
 
 from bromidelab.contracts import ComputeProfile
 from bromidelab.pipeline.context import CancelledError, CancelToken
+
+log = logging.getLogger("bromidelab.denoiser")
 
 try:
     import pyoidn
@@ -34,6 +38,7 @@ class DenoiserPort(Protocol):
         compute: ComputeProfile,
         cancel: CancelToken | None = None,
         wgpu_backend: Any | None = None,
+        chroma_sigmas: tuple[float, float] | None = None,
     ) -> np.ndarray: ...
 
     def release_device(self) -> None: ...
@@ -107,6 +112,7 @@ def _apply_opponent_chroma_wavelets(
     luma_s: float,
     is_proxy: bool,
     noise_sigma: float,
+    chroma_sigmas: tuple[float, float] | None = None,
     cancel: CancelToken | None = None,
 ) -> np.ndarray:
     """Combine structure/luma cleanup with 4-scale opponent-chroma Garrote wavelet cloud removal."""
@@ -143,23 +149,25 @@ def _apply_opponent_chroma_wavelets(
     c2 = p_src[..., 2] - yp
     del p_src, base_c
 
-    p_raw = np.maximum(raw_f, np.float32(0.0))
-    p_raw += np.float32(1e-4)
-    cv2.pow(p_raw, 1.0 / 2.2, dst=p_raw)
-    yp_raw = _luma(p_raw)
-    proxy_gain = 1.35 if is_proxy else 1.0
-    fallback_sig = max(0.0026, float(noise_sigma) * 0.65)
-    fallback_sig2 = max(0.0032, fallback_sig)
-    raw_s1 = _hh1_sigma(p_raw[..., 0] - yp_raw) * proxy_gain
-    raw_s2 = _hh1_sigma(p_raw[..., 2] - yp_raw) * proxy_gain
-    sig1 = max(fallback_sig, raw_s1) if math.isfinite(raw_s1) else fallback_sig
-    sig2 = max(fallback_sig2, raw_s2) if math.isfinite(raw_s2) else fallback_sig2
-    if math.isfinite(noise_sigma) and noise_sigma > 1e-5:
-        cap1 = max(fallback_sig * 2.5, float(noise_sigma) * 1.6)
-        cap2 = max(fallback_sig2 * 2.5, float(noise_sigma) * 1.6)
-        sig1 = min(sig1, cap1)
-        sig2 = min(sig2, cap2)
-    del p_raw, yp_raw
+    if chroma_sigmas is not None:
+        sig1, sig2 = float(chroma_sigmas[0]), float(chroma_sigmas[1])
+    else:
+        p_raw = np.maximum(raw_f, np.float32(0.0))
+        p_raw += np.float32(1e-4)
+        cv2.pow(p_raw, 1.0 / 2.2, dst=p_raw)
+        yp_raw = _luma(p_raw)
+        fallback_sig = max(0.0026, float(noise_sigma) * 0.65)
+        fallback_sig2 = max(0.0032, fallback_sig)
+        raw_s1 = _hh1_sigma(p_raw[..., 0] - yp_raw)
+        raw_s2 = _hh1_sigma(p_raw[..., 2] - yp_raw)
+        sig1 = max(fallback_sig, raw_s1) if math.isfinite(raw_s1) else fallback_sig
+        sig2 = max(fallback_sig2, raw_s2) if math.isfinite(raw_s2) else fallback_sig2
+        if math.isfinite(noise_sigma) and noise_sigma > 1e-5:
+            cap1 = max(fallback_sig * 2.5, float(noise_sigma) * 1.6)
+            cap2 = max(fallback_sig2 * 2.5, float(noise_sigma) * 1.6)
+            sig1 = min(sig1, cap1)
+            sig2 = min(sig2, cap2)
+        del p_raw, yp_raw
 
     shadow_boost = np.float32(1.0) + np.float32(0.85) * (np.float32(1.0) - _smoothstep(0.08, 0.36, yp))
     L_clean = np.clip(y_cln, 0.0, 2.5)
@@ -171,7 +179,7 @@ def _apply_opponent_chroma_wavelets(
     edge_protect = np.clip(np.float32(1.0) - edge_grad / np.float32(0.25), 0.45, 1.0)
     del L_clean, edge_grad
 
-    sigmas = (1.2, 2.8, 6.2, 13.5) if is_proxy else (1.6, 4.0, 9.5, 22.0)
+    sigmas = (1.6, 4.0, 9.5, 22.0)
     mults = (2.0, 1.75, 1.50, 1.25)
 
     c1_clean = _shrink_chroma_plane(c1, sig1, chroma_s, shadow_boost, edge_protect, sigmas, mults, cancel)
@@ -217,6 +225,7 @@ class WaveletChromaDenoiser:
         compute: ComputeProfile,
         cancel: CancelToken | None = None,
         wgpu_backend: Any | None = None,
+        chroma_sigmas: tuple[float, float] | None = None,
     ) -> np.ndarray:
         chroma_s = max(0.0, min(1.0, float(chroma_nr) / 100.0))
         luma_s = max(0.0, min(1.0, float(luma_nr) / 100.0))
@@ -242,6 +251,7 @@ class WaveletChromaDenoiser:
             luma_s=luma_s,
             is_proxy=is_proxy,
             noise_sigma=noise_sigma,
+            chroma_sigmas=chroma_sigmas,
             cancel=cancel,
         )
 
@@ -263,6 +273,7 @@ class NoopDenoiser:
         compute: ComputeProfile,
         cancel: CancelToken | None = None,
         wgpu_backend: Any | None = None,
+        chroma_sigmas: tuple[float, float] | None = None,
     ) -> np.ndarray:
         if cancel is not None:
             cancel.raise_if_cancelled("denoise")
@@ -286,7 +297,9 @@ class OidnSubgridDenoiser:
         self._dev_type: int | None = None
         self._dev_mode: str | None = None  # "metal" | "cpu"
         self._dev_threads: int = 0
+        self._metal_cooldown_until: float = 0.0
         self._fallback = WaveletChromaDenoiser()
+        self._warned_reasons: set[str] = set()
 
         weak_self = weakref.ref(self)
 
@@ -299,6 +312,7 @@ class OidnSubgridDenoiser:
 
     def release_device(self) -> None:
         with self._lock:
+            self._metal_cooldown_until = 0.0
             self._release_locked()
 
     def _release_locked(self) -> None:
@@ -314,9 +328,8 @@ class OidnSubgridDenoiser:
 
     def _create_device_locked(self, mode: str, max_threads: int) -> tuple[Any, int, str]:
         assert pyoidn is not None
-        if mode == "metal":
-            order = [(pyoidn.OIDN_DEVICE_TYPE_METAL, "metal"), (pyoidn.OIDN_DEVICE_TYPE_CPU, "cpu")]
-        elif mode == "cpu":
+        metal_in_cooldown = time.monotonic() < self._metal_cooldown_until
+        if mode == "cpu" or metal_in_cooldown:
             order = [(pyoidn.OIDN_DEVICE_TYPE_CPU, "cpu")]
         else:
             order = [(pyoidn.OIDN_DEVICE_TYPE_METAL, "metal"), (pyoidn.OIDN_DEVICE_TYPE_CPU, "cpu")]
@@ -333,9 +346,13 @@ class OidnSubgridDenoiser:
                     self._dev_type = dev_type
                     self._dev_mode = dev_name
                     self._dev_threads = int(max_threads) if dev_name == "cpu" else 0
+                    if dev_name == "metal":
+                        self._metal_cooldown_until = 0.0
                     return dev, dev_type, dev_name
             except Exception:
                 pass
+            if dev_name == "metal":
+                self._metal_cooldown_until = time.monotonic() + 60.0
             if dev is not None:
                 try:
                     dev.release()
@@ -355,6 +372,12 @@ class OidnSubgridDenoiser:
                 self._release_locked()
             elif want_mode == "metal":
                 if self._dev_mode == "metal":
+                    return self._device, self._dev_type
+                if (
+                    self._dev_mode == "cpu"
+                    and self._dev_threads == want_threads
+                    and time.monotonic() < self._metal_cooldown_until
+                ):
                     return self._device, self._dev_type
                 self._release_locked()
             else:  # "auto"
@@ -474,11 +497,17 @@ class OidnSubgridDenoiser:
                     raise
                 except Exception as exc:
                     last_err = exc
+                    if self._dev_mode == "metal":
+                        self._metal_cooldown_until = time.monotonic() + 60.0
                     self._release_locked()
                     if attempt == 0:
                         continue
 
             # Final resilient CPU OIDN fallback if Metal stayed unhealthy under memory pressure.
+            if compute.device == "cpu":
+                if last_err is not None:
+                    raise last_err
+                raise RuntimeError("OIDN CPU execution failed")
             if cancel is not None:
                 cancel.raise_if_cancelled("denoise")
             cpu_dev = None
@@ -508,6 +537,16 @@ class OidnSubgridDenoiser:
                     except Exception:
                         pass
 
+    def _warn_once(self, reason: str, message: str, *args: Any) -> None:
+        with self._lock:
+            if reason not in self._warned_reasons:
+                self._warned_reasons.add(reason)
+                should_log = True
+            else:
+                should_log = False
+        if should_log:
+            log.warning(message, *args)
+
     def run_oidn_only(
         self,
         linear: np.ndarray,
@@ -517,6 +556,10 @@ class OidnSubgridDenoiser:
         cancel: CancelToken | None = None,
     ) -> np.ndarray | None:
         if pyoidn is None:
+            self._warn_once(
+                "pyoidn_missing",
+                "pyoidn unavailable; falling back to bilateral denoiser.",
+            )
             return None
         if cancel is not None:
             cancel.raise_if_cancelled("denoise")
@@ -529,7 +572,8 @@ class OidnSubgridDenoiser:
             return self._run_oidn_subgrid(arr, is_proxy=is_proxy, compute=compute, cancel=cancel)
         except CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            log.warning("OIDN failed (falling back to bilateral denoiser): %s", exc)
             return None
 
     def apply_wavelets(
@@ -543,6 +587,7 @@ class OidnSubgridDenoiser:
         is_proxy: bool,
         compute: ComputeProfile | None = None,
         wgpu_backend: Any | None = None,
+        chroma_sigmas: tuple[float, float] | None = None,
         cancel: CancelToken | None = None,
     ) -> np.ndarray:
         chroma_s = max(0.0, min(1.0, float(chroma_nr) / 100.0))
@@ -566,6 +611,7 @@ class OidnSubgridDenoiser:
                     luma_s=luma_s,
                     is_proxy=is_proxy,
                     noise_sigma=noise_sigma,
+                    chroma_sigmas=chroma_sigmas,
                     wgpu_backend=wgpu_backend,
                     cancel=cancel,
                 )
@@ -573,8 +619,8 @@ class OidnSubgridDenoiser:
                     return gpu_out
             except CancelledError:
                 raise
-            except Exception:
-                pass
+            except Exception as exc:
+                log.warning("GPU chroma wavelets failed (falling back to CPU): %s", exc)
         return _apply_opponent_chroma_wavelets(
             raw_lin,
             oidn_lin,
@@ -582,6 +628,7 @@ class OidnSubgridDenoiser:
             luma_s=luma_s,
             is_proxy=is_proxy,
             noise_sigma=noise_sigma,
+            chroma_sigmas=chroma_sigmas,
             cancel=cancel,
         )
 
@@ -596,6 +643,7 @@ class OidnSubgridDenoiser:
         compute: ComputeProfile,
         cancel: CancelToken | None = None,
         wgpu_backend: Any | None = None,
+        chroma_sigmas: tuple[float, float] | None = None,
     ) -> np.ndarray:
         chroma_s = max(0.0, min(1.0, float(chroma_nr) / 100.0))
         luma_s = max(0.0, min(1.0, float(luma_nr) / 100.0))
@@ -614,6 +662,7 @@ class OidnSubgridDenoiser:
                 is_proxy=is_proxy,
                 compute=compute,
                 cancel=cancel,
+                chroma_sigmas=chroma_sigmas,
             )
 
         arr = np.ascontiguousarray(
@@ -629,6 +678,7 @@ class OidnSubgridDenoiser:
             is_proxy=is_proxy,
             compute=compute,
             wgpu_backend=wgpu_backend,
+            chroma_sigmas=chroma_sigmas,
             cancel=cancel,
         )
 

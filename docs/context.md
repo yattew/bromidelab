@@ -5,7 +5,8 @@ Living overview of BromideLab for **humans and coding agents**. Covers project p
 - **Architecture & module layout:** [architecture.md](./architecture.md)
 - **macOS setup:** [setup-macos.md](./setup-macos.md)
 - **Branching, versioning & release process:** [releasing.md](./releasing.md)
-- **Deferred optimizations & backlog:** [roadmap.md](./roadmap.md)
+- **TODO & deferred optimizations:** [todo.md](./todo.md)
+- **Hard constants & tuning reference:** [constants.md](./constants.md)
 
 ---
 
@@ -74,10 +75,10 @@ Every change by a human or agent must follow these rules:
 ## 6. Supported Formats
 
 - **RAW input:** `.arw`, `.dng`, `.nef`, `.cr2`, `.cr3`, `.raf`, `.orf`, `.rw2`
-- **Standard input:** `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp`
+- **Standard input:** `.jpg`, `.jpeg`, `.png`, `.tif`, `.tiff`, `.webp`, `.heic`, `.heif`
 - **Export:** `jpeg`, `png`, `tiff`, `webp`
 
-Planned additions (such as `.heic`/`.heif`) are tracked in [roadmap.md](./roadmap.md).
+Open tasks and deferred optimizations are tracked in [todo.md](./todo.md).
 
 ---
 

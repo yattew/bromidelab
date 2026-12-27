@@ -132,8 +132,10 @@ export class EventsClient {
     };
   }
 
-  scheduleReconnect() {
+  scheduleReconnect(sessionToken = undefined, bootId = undefined) {
     if (this._revoked) return false;
+    if (sessionToken !== undefined) this._sessionToken = sessionToken || "";
+    if (bootId !== undefined) this._bootId = bootId || "";
     this._stopped = false;
     if (this._attempt >= this._maxAttempts) return false;
     this._scheduleReconnect();

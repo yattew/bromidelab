@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections import OrderedDict
 import io
+import logging
 import os
 from pathlib import Path
+import re
 import subprocess
-import sys
 import threading
 from typing import Protocol
 
@@ -23,7 +24,10 @@ except Exception:
     pass
 
 from bromidelab.contracts import RAW_EXTENSIONS
-from bromidelab.pipeline.context import CancelToken, DecodedSource
+from bromidelab.hardware import get_hardware_profile
+from bromidelab.pipeline.context import CancelledError, CancelToken, DecodedSource
+
+log = logging.getLogger("bromidelab.decoder")
 
 # Calibrates rawpy [0..1] linear (WhiteLevel = 1.0) so sensor saturation sits
 # ~3.32 stops above 0.18 middle gray (0.18 * 2^3.3219 ~= 1.80).
@@ -63,7 +67,7 @@ class DecoderPort(Protocol):
 
 def _read_arw_metadata_macos(path: Path) -> str:
     """Best-effort macOS Spotlight (mdls) metadata fallback for RAW files."""
-    if sys.platform != "darwin":
+    if get_hardware_profile().os_name != "macos":
         return "unavailable"
     try:
         out = subprocess.check_output(
@@ -74,6 +78,7 @@ def _read_arw_metadata_macos(path: Path) -> str:
                 "-name", "kMDItemFNumber",
                 "-name", "kMDItemExposureTimeSeconds",
                 "-name", "kMDItemISOSpeed",
+                "--",
                 str(path),
             ],
             text=True,
@@ -228,9 +233,14 @@ class RawPyDecoder:
                         cancel=cancel,
                         source_path=path,
                     )
+                except CancelledError:
+                    raise
                 except Exception as exc:
-                    if exc.__class__.__name__ == "CancelledError":
-                        raise
+                    log.warning(
+                        "GPU Bayer demosaic failed for %s (falling back to LibRaw): %s",
+                        path.name,
+                        exc,
+                    )
                     gpu_linear = None
                 if gpu_linear is not None:
                     out_h, out_w = int(gpu_linear.shape[0]), int(gpu_linear.shape[1])
@@ -244,6 +254,7 @@ class RawPyDecoder:
                         half_size=False,
                         native_width=out_w,
                         native_height=out_h,
+                        demosaic_used="gpu_rcd",
                     )
 
             rgb16: np.ndarray | None = None
@@ -298,43 +309,52 @@ class RawPyDecoder:
             half_size=bool(half_size),
             native_width=native_w,
             native_height=native_h,
+            demosaic_used="libraw_fast" if fast_demosaic else "libraw_hq",
         )
 
 
 _SRGB_ICC_PROFILE = ImageCms.createProfile("sRGB")
+_SRGB_DESC_RE = re.compile(
+    r"^(?:srgb(?:\s+(?:iec\s*61966-2\.1|built-in|colou?r\s+space\s+profile))?|iec\s*61966-2\.1\s+default\s+rgb\s+colou?r\s+space\s*-\s*srgb)$"
+)
 
 
 def _convert_to_srgb_rgb(im: Image.Image) -> Image.Image:
     """Convert an image to RGB, transforming non-sRGB ICC profiles (e.g. Display P3) to sRGB."""
-    icc_bytes = im.info.get("icc_profile")
-    if icc_bytes:
-        try:
-            src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))
-            desc = (ImageCms.getProfileDescription(src_profile) or "").strip().lower()
-            if desc and "srgb" not in desc:
-                base = im if im.mode in ("RGB", "RGBA") else im.convert("RGB")
-                try:
-                    if base.mode == "RGBA":
-                        base_rgb = base.convert("RGB")
-                        if base is not im:
+    work_im = im
+    if im.mode in ("I;16", "I;16L", "I;16B"):
+        arr16 = np.asarray(im, dtype=np.float32)
+        u8 = np.clip(arr16 * (255.0 / 65535.0) + 0.5, 0.0, 255.0).astype(np.uint8)
+        work_im = Image.fromarray(u8, mode="L")
+    try:
+        icc_bytes = im.info.get("icc_profile")
+        if icc_bytes:
+            try:
+                src_profile = ImageCms.ImageCmsProfile(io.BytesIO(icc_bytes))
+                desc = (ImageCms.getProfileDescription(src_profile) or "").strip().lower()
+                if not _SRGB_DESC_RE.match(desc):
+                    if work_im.mode in ("RGB", "CMYK", "L", "LAB", "YCbCr"):
+                        base = work_im
+                    else:
+                        base = work_im.convert("RGB")
+                    try:
+                        converted = ImageCms.profileToProfile(
+                            base,
+                            src_profile,
+                            _SRGB_ICC_PROFILE,
+                            outputMode="RGB",
+                        )
+                        if converted is not None:
+                            return converted
+                    finally:
+                        if base is not work_im:
                             base.close()
-                        base = base_rgb
-                    converted = ImageCms.profileToProfile(
-                        base,
-                        src_profile,
-                        _SRGB_ICC_PROFILE,
-                        outputMode="RGB",
-                    )
-                    if base is not im:
-                        base.close()
-                    if converted is not None:
-                        return converted
-                except Exception:
-                    if base is not im:
-                        base.close()
-        except Exception:
-            pass
-    return im.convert("RGB")
+            except Exception:
+                pass
+        return work_im.convert("RGB")
+    finally:
+        if work_im is not im:
+            work_im.close()
 
 
 class PillowImageDecoder:
@@ -398,6 +418,7 @@ class PillowImageDecoder:
             half_size=bool(half_size),
             native_width=orig_w,
             native_height=orig_h,
+            demosaic_used="raster",
         )
 
 
@@ -427,30 +448,7 @@ def decode_image(
     )
 
 
-def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) -> bytes:
-    """Extract an EXIF-transposed JPEG thumbnail rapidly without full RAW demosaicing."""
-    path = Path(source_path)
-    im: Image.Image | None = None
-    if path.suffix.lower() in RAW_EXTENSIONS:
-        with rawpy.imread(str(path)) as raw:
-            try:
-                thumb = raw.extract_thumb()
-                if thumb.format == rawpy.ThumbFormat.JPEG:
-                    im = Image.open(io.BytesIO(thumb.data))
-                elif thumb.format == rawpy.ThumbFormat.BITMAP:
-                    im = Image.fromarray(thumb.data)
-            except Exception:
-                im = None
-            if im is None:
-                rgb8 = raw.postprocess(
-                    half_size=True,
-                    use_camera_wb=True,
-                    output_bps=8,
-                )
-                im = Image.fromarray(rgb8)
-    else:
-        im = Image.open(path)
-
+def _encode_thumb_jpeg(im: Image.Image, edge: int) -> bytes:
     with im:
         oriented = ImageOps.exif_transpose(im)
         try:
@@ -459,10 +457,35 @@ def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) ->
             if oriented is not im:
                 oriented.close()
         try:
-            edge = max(32, int(max_edge))
             rgb.thumbnail((edge, edge), Image.Resampling.BILINEAR)
             buf = io.BytesIO()
             rgb.save(buf, format="JPEG", quality=80)
             return buf.getvalue()
         finally:
             rgb.close()
+
+
+def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) -> bytes:
+    """Extract an EXIF-transposed JPEG thumbnail rapidly without full RAW demosaicing."""
+    path = Path(source_path)
+    edge = max(32, int(max_edge))
+    if path.suffix.lower() in RAW_EXTENSIONS:
+        with rawpy.imread(str(path)) as raw:
+            try:
+                thumb = raw.extract_thumb()
+                im: Image.Image | None = None
+                if thumb.format == rawpy.ThumbFormat.JPEG:
+                    im = Image.open(io.BytesIO(thumb.data))
+                elif thumb.format == rawpy.ThumbFormat.BITMAP:
+                    im = Image.fromarray(thumb.data)
+                if im is not None:
+                    return _encode_thumb_jpeg(im, edge)
+            except Exception:
+                pass
+            rgb8 = raw.postprocess(
+                half_size=True,
+                use_camera_wb=True,
+                output_bps=8,
+            )
+            return _encode_thumb_jpeg(Image.fromarray(rgb8), edge)
+    return _encode_thumb_jpeg(Image.open(path), edge)

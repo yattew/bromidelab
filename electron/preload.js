@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 function listenChannel(channel, callback) {
   if (typeof callback !== "function") return () => {};
-  const fn = () => callback();
+  const fn = (_ev, data) => callback(data);
   ipcRenderer.on(channel, fn);
   return () => ipcRenderer.removeListener(channel, fn);
 }

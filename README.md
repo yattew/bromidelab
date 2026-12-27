@@ -2,12 +2,12 @@
 
 > **Beta Status (`v0.1-beta`)** — **Tested on macOS (Apple Silicon / M4) and Windows x64.** Linux and Intel Macs have not been tested yet.
 
-Local, grain-free photochemical RAW darkroom built around **29 calibrated film simulations** (`Camera Neutral` + 28 color negative, reversal slide, cinema, creative, and B&W stocks), **Accurate Film** and **Modern Film** modes, a pixel-blind Orchestrator with isolated worker processes, and a dual **CPU DAG / headless `wgpu` (Metal)** live tile renderer.
+Local, grain-free photochemical RAW darkroom built around **29 calibrated film simulations** (`Camera Neutral` + 28 color negative, reversal slide, cinema, creative, and B&W stocks), **Film-Sim** and **Film-Base** modes, a pixel-blind Orchestrator with isolated worker processes, and a dual **CPU DAG / headless `wgpu` (Metal)** live tile renderer.
 
 ## Features
 
 - **29 Film Simulations**: C-41 color negative, E-6 slide, cinema (`Vision3`, `Double-X`, `800T`), creative (`LomoChrome Purple`), and B&W emulsions with spectral coupler mixing and H&D tone curves.
-- **Accurate vs. Modern Film**: Toggle authentic analog curves against a refined modern dynamic-range/chroma look.
+- **Film-Sim vs. Film-Base**: Toggle authentic analog curves against a refined modern dynamic-range/chroma look.
 - **Non-Destructive Darkroom**: Simple and Complete editor modes, Exposure/WB, Highlights/Shadows/Whites, Clarity/Dehaze, Capture Sharpen (Richardson-Lucy), Lens Bloom & Halation, 3-stage Denoising (OIDN Metal/CPU + wavelet chroma NR), Point Curve, 8-band OKLab HSL, 3-way Color Grading, Vignette, Crop & Straighten, Undo/Redo, Copy/Paste/Sync.
 - **Comparison & Workflow**: Split Wipe and Side-by-Side (crop-aligned), Mark for Export, Batch Export (`jpeg`, `png`, `tiff`, `webp` with normalized EXIF orientation), customizable JSON themes, and a 2-pane Settings dialog.
 - **Decoupled Event-Driven Engine**: FastAPI Orchestrator stays 100% pixel-blind and supervises isolated `LiveWorker` and `ExportWorker` subprocesses over AF_UNIX IPC.
@@ -94,7 +94,7 @@ uv run bromidelab app --cpu --source /path/to/your/photos
 uv run bromidelab stocks
 
 # Batch-render a RAW file or folder at full resolution
-uv run bromidelab render /path/to/your/photos --stock kodak_gold_200 --modern --out out/render
+uv run bromidelab render /path/to/your/photos --stock kodak_gold_200 --film-base --out out/render
 ```
 
 Other helpful `app` flags: `--port 8765`, `--cdp-port 9222` (`0` disables), `--dev` (opens DevTools).
@@ -104,7 +104,7 @@ Other helpful `app` flags: `--port 8765`, `--cdp-port 9222` (`0` disables), `--d
 - [docs/context.md](docs/context.md) — Evergreen project context, design rationale, invariants, and cross-platform notes.
 - [docs/setup-macos.md](docs/setup-macos.md) — Clean macOS setup, environment variables, testing, and troubleshooting.
 - [docs/architecture.md](docs/architecture.md) — BromideLab v5 Orchestrator, IPC workers, static engine DAG, and `wgpu` backend.
-- [docs/roadmap.md](docs/roadmap.md) — Deferred GPU/performance optimizations and known `v0.1beta` issues.
+- [docs/todo.md](docs/todo.md) — Deferred GPU/performance optimizations, backlog TODOs, and items needing verification.
 - [docs/film_stock_simulation_spec.md](docs/film_stock_simulation_spec.md) — Datasheet sensitometry, spectral curves, CIELab dye bias, and halation targets.
 - [docs/cli_image_processing_toolchain.md](docs/cli_image_processing_toolchain.md) — Headless image processing toolchain reference.
 
@@ -114,17 +114,14 @@ Other helpful `app` flags: `--port 8765`, `--cdp-port 9222` (`0` disables), `--d
 uv run python -m unittest tests/test_v5_integration.py -v
 ```
 
-## Roadmap
+## TODO
 
-Upcoming items tracked for future beta builds (full details & GPU optimization notes in [docs/roadmap.md](docs/roadmap.md)):
+Upcoming items tracked for future beta builds (full details & GPU optimization notes in [docs/todo.md](docs/todo.md)):
 
-- **Launch-time hardware & capability detection**: Resolve OS/runtime capabilities once at startup in `hardware.py` (keeping it pixel-blind) and probe GPU adapter capabilities once on lazy `wgpu` init in `wgpu_backend.py`, eliminating repeated runtime platform/GPU checks.
-- **HEIC / HEIF support**: Import (and optional export) via `pillow-heif`, JPEG thumbnails for Chromium, and Display P3 → sRGB ICC conversion.
-- **macOS close-to-Dock lifecycle**: Clicking the red close button closes the current project window while keeping the app alive in the Dock; clicking the Dock icon opens a fresh **Select Project** launcher window (`Cmd+Q` quits completely).
-- **Windows `.zip` download** (standalone bundle, no Python/Node required).
-- **Windows 1-line install** (PowerShell installer + Start Menu shortcut + CLI on `PATH`).
-- **Linux support** (Vulkan via `wgpu` + native folder picker).
-- **Linux one-click generic install** (App/desktop entry + CLI symlink).
+- **Windows support & installers** (`.zip` standalone bundle + 1-line PowerShell installer with Start Menu shortcut & CLI on `PATH`).
+- **Linux support & one-click generic install** (Vulkan via `wgpu`, native folder picker, `.desktop` entry + CLI symlink).
+- **Window transparency & blur** (macOS + Windows, cleanly inside Theme settings).
+- **Custom Film-Base presets** (build and save custom film bases).
 
 ## License
 

@@ -127,15 +127,36 @@ class ReadThroughStagingCache:
                         return dest
                 except OSError:
                     pass
-
             tmp = _unique_tmp_path(dest)
+
+        try:
+            if self._on_copy is not None:
+                self._on_copy(src, tmp)
+            else:
+                shutil.copyfile(src, tmp)
+            if tmp.stat().st_size <= 0:
+                raise ValueError(f"Staged copy produced empty file for {src}")
+        except Exception:
             try:
-                if self._on_copy is not None:
-                    self._on_copy(src, tmp)
-                else:
-                    shutil.copyfile(src, tmp)
-                if tmp.stat().st_size <= 0:
-                    raise ValueError(f"Staged copy produced empty file for {src}")
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+        with self._lock:
+            if dest.exists():
+                try:
+                    st = dest.stat()
+                    if st.st_size == source_fp.size_bytes and st.st_size > 0:
+                        os.utime(dest, None)
+                        try:
+                            tmp.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        return dest
+                except OSError:
+                    pass
+            try:
                 os.replace(tmp, dest)
             except Exception:
                 try:

@@ -40,9 +40,9 @@ try {
   root.dataset.stripPos = stripPos;
   root.dataset.railPos = railPos;
   root.dataset.mode = mode;
-  root.dataset.transparent = trans ? "true" : "false";
-  root.style.setProperty("--ui-alpha", trans ? (op / 100).toFixed(2) : "1");
-  root.style.setProperty("--ui-blur", trans && blurOn ? blurR + "px" : "0px");
+  root.dataset.transparent = "false";
+  root.style.setProperty("--ui-alpha", "1");
+  root.style.setProperty("--ui-blur", "0px");
   if (snap && snap.colors && typeof snap.colors === "object") {
     var c = snap.colors;
     var map = {
@@ -50,13 +50,16 @@ try {
       bg_card: "--bg-card-solid", bg_input: "--bg-input-solid", bg_hover: "--bg-hover",
       bg_stage: "--bg-stage", bg_summary: "--bg-summary", bg_well: "--bg-well",
       border: "--border", border_strong: "--border-strong", text: "--text", muted: "--muted",
-      accent: "--amber", accent_contrast: "--accent-contrast", teal: "--teal",
+      accent: "--amber", accent_hover: "--amber-hover", accent_contrast: "--accent-contrast", teal: "--teal",
       sage: "--sage", sage_contrast: "--sage-contrast", crimson: "--crimson",
       scroll_track: "--scroll-track", scroll_thumb: "--scroll-thumb",
       slider_track: "--slider-track", slider_thumb: "--slider-thumb"
     };
     for (var k in map) {
       if (typeof c[k] === "string" && c[k]) root.style.setProperty(map[k], c[k]);
+    }
+    if (typeof c.bg_stage === "string" && c.bg_stage && !c.bg_well) {
+      root.style.setProperty("--bg-well", c.bg_stage);
     }
   }
 } catch {}
@@ -93,7 +96,7 @@ try {
       <button type="button" class="btn btn-sm" id="pasteEditsBtn" disabled title="Paste develop &amp; film settings (Ctrl/Cmd+V)">Paste</button>
       <button type="button" class="btn btn-sm" id="syncAllBtn" title="Apply current Film Sim &amp; tone settings to all photos in folder">Sync All</button>
       <div class="bar-divider"></div>
-      <button type="button" class="btn btn-sm" id="shortcutsBtn" title="Keyboard Shortcuts (?)">?</button>
+      <button type="button" class="btn btn-sm" id="shortcutsBtn" aria-label="Keyboard shortcuts" title="Keyboard Shortcuts (?)">?</button>
       <button type="button" class="btn btn-export" id="openExportBtn">Export…</button>
       <button type="button" class="btn btn-sm btn-danger" id="resetAllBtn">Reset All</button>
     </div>
@@ -120,11 +123,11 @@ try {
         </div>
 
         <div class="bar-group">
-          <button type="button" class="btn btn-xs" id="zoomFitBtn">Fit</button>
-          <button type="button" class="btn btn-xs" id="zoomOutBtn" aria-label="Zoom out">−</button>
+          <button type="button" class="btn btn-sm" id="zoomFitBtn">Fit</button>
+          <button type="button" class="btn btn-sm" id="zoomOutBtn" aria-label="Zoom out">−</button>
           <span class="zoom-readout" id="zoomReadout">Fit</span>
-          <button type="button" class="btn btn-xs" id="zoomInBtn" aria-label="Zoom in">+</button>
-          <button type="button" class="btn btn-xs" id="zoom100Btn">100%</button>
+          <button type="button" class="btn btn-sm" id="zoomInBtn" aria-label="Zoom in">+</button>
+          <button type="button" class="btn btn-sm" id="zoom100Btn">100%</button>
         </div>
       </div>
 
@@ -165,26 +168,6 @@ try {
                 <span class="crop-handle ch-w" data-handle="w"></span>
                 <span class="crop-handle ch-e" data-handle="e"></span>
               </div>
-              <div class="crop-floating-bar">
-                <div class="crop-aspect-row" id="cropAspectRow" role="group" aria-label="Crop aspect ratios">
-                  <button type="button" class="btn btn-xs btn-primary" data-aspect="free">Free</button>
-                  <button type="button" class="btn btn-xs" data-aspect="original">Orig</button>
-                  <button type="button" class="btn btn-xs" data-aspect="1:1">1:1</button>
-                  <button type="button" class="btn btn-xs" data-aspect="4:5">4:5</button>
-                  <button type="button" class="btn btn-xs" data-aspect="3:2">3:2</button>
-                  <button type="button" class="btn btn-xs" data-aspect="2:3">2:3</button>
-                  <button type="button" class="btn btn-xs" data-aspect="4:3">4:3</button>
-                  <button type="button" class="btn btn-xs" data-aspect="5:7">5:7</button>
-                  <button type="button" class="btn btn-xs" data-aspect="16:9">16:9</button>
-                  <button type="button" class="btn btn-xs" data-aspect="9:16">9:16</button>
-                </div>
-                <div class="crop-bar-actions">
-                  <span class="crop-dims-hint" id="cropDimsHint">100% × 100%</span>
-                  <button type="button" class="btn btn-xs" id="cropResetBtn" title="Reset crop box to full frame">Reset</button>
-                  <button type="button" class="btn btn-xs" id="cropCancelBtn">Cancel</button>
-                  <button type="button" class="btn btn-xs btn-primary" id="cropApplyBtn">Apply Crop</button>
-                </div>
-              </div>
             </div>
           </div>
 
@@ -199,6 +182,29 @@ try {
               <img id="sideEditImg" alt="" draggable="false" />
             </div>
           </div>
+        </div>
+      </div>
+
+      <!-- Docked Crop Controls Bar (keeps stage unclipped for portrait & small viewports) -->
+      <div class="crop-floating-bar" id="cropFloatingBar" role="toolbar" focusgroup="toolbar wrap" aria-label="Crop controls" aria-controls="cropBox" hidden>
+        <div class="crop-aspect-row" id="cropAspectRow" role="group" aria-label="Crop aspect ratios">
+          <button type="button" class="btn btn-xs" data-aspect="free" aria-pressed="true">Free</button>
+          <button type="button" class="btn btn-xs" data-aspect="original" aria-pressed="false">Orig</button>
+          <button type="button" class="btn btn-xs" data-aspect="1:1" aria-pressed="false">1:1</button>
+          <button type="button" class="btn btn-xs" data-aspect="4:5" aria-pressed="false">4:5</button>
+          <button type="button" class="btn btn-xs" data-aspect="3:2" aria-pressed="false">3:2</button>
+          <button type="button" class="btn btn-xs" data-aspect="2:3" aria-pressed="false">2:3</button>
+          <button type="button" class="btn btn-xs" data-aspect="4:3" aria-pressed="false">4:3</button>
+          <button type="button" class="btn btn-xs" data-aspect="5:7" aria-pressed="false">5:7</button>
+          <button type="button" class="btn btn-xs" data-aspect="16:9" aria-pressed="false">16:9</button>
+          <button type="button" class="btn btn-xs" data-aspect="9:16" aria-pressed="false">9:16</button>
+        </div>
+        <span class="crop-bar-sep" role="separator" aria-orientation="vertical"></span>
+        <div class="crop-bar-actions" role="group" aria-label="Crop actions">
+          <span class="crop-dims-hint" id="cropDimsHint">100% × 100%</span>
+          <button type="button" class="btn btn-xs" id="cropResetBtn" title="Reset crop box to full frame">Reset</button>
+          <button type="button" class="btn btn-xs" id="cropCancelBtn">Cancel</button>
+          <button type="button" class="btn btn-xs btn-primary" id="cropApplyBtn">Apply Crop</button>
         </div>
       </div>
 
@@ -277,8 +283,8 @@ try {
           </div>
         </div>
         <div class="film-mode-bar segmented" id="filmModeBar" role="radiogroup" aria-label="Film rendering style">
-          <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-modern="false" id="modeAccurateBtn" title="Datasheet-calibrated authentic analog recreation">Accurate Film</button>
-          <button type="button" class="seg-btn" role="radio" aria-checked="false" data-modern="true" id="modeModernBtn" title="Modern Film recreation: wider dynamic range, refined colors, sharper edge acutance">✦ Modern Film</button>
+          <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-film-mode="film_sim" id="modeFilmSimBtn" title="Film-Sim: datasheet-calibrated full analog film simulation including stock halation">Film-Sim</button>
+          <button type="button" class="seg-btn" role="radio" aria-checked="false" data-film-mode="film_base" id="modeFilmBaseBtn" title="Film-Base: clean filmic starting point with no halation or bloom, wider dynamic range, refined color">Film-Base</button>
         </div>
         <div class="stock-family-bar" id="stockFamilyBar" role="tablist" aria-label="Filter film emulsions">
           <button type="button" class="seg-btn active" data-family="all">All</button>
@@ -306,9 +312,15 @@ try {
             <div class="curve-block">
               <div class="subpanel-head">
                 <span>Tone Curve</span>
-                <button type="button" class="btn btn-xs" id="resetCurveBtn">Reset Curve</button>
+                <button type="button" class="btn btn-xs" id="resetCurveBtn" title="Reset active tone curve channel">Reset Curve</button>
               </div>
-              <canvas id="curveCanvas" width="300" height="170" aria-label="Interactive tone curve editor"></canvas>
+              <div class="curve-channel-bar segmented" id="curveChannelBar" role="radiogroup" aria-label="Tone curve channel">
+                <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-curve-ch="rgb" title="Master RGB (White) tone curve"><span class="ch-dot ch-rgb" aria-hidden="true"></span>RGB</button>
+                <button type="button" class="seg-btn" role="radio" aria-checked="false" data-curve-ch="r" title="Red channel tone curve"><span class="ch-dot ch-r" aria-hidden="true"></span>R</button>
+                <button type="button" class="seg-btn" role="radio" aria-checked="false" data-curve-ch="g" title="Green channel tone curve"><span class="ch-dot ch-g" aria-hidden="true"></span>G</button>
+                <button type="button" class="seg-btn" role="radio" aria-checked="false" data-curve-ch="b" title="Blue channel tone curve"><span class="ch-dot ch-b" aria-hidden="true"></span>B</button>
+              </div>
+              <canvas id="curveCanvas" width="300" height="170" aria-label="Interactive RGB tone curve editor"></canvas>
               <div class="curve-hint">Click to add point · Drag to shape · Double-click point to remove</div>
             </div>
           </div>
@@ -318,31 +330,35 @@ try {
         <details open id="panelColor">
           <summary><span>White Balance &amp; Color</span><button type="button" class="mini-reset" data-reset-group="color" title="Reset White Balance &amp; Color">Reset</button></summary>
           <div class="acc-body">
-            <div class="wb-quick-pills">
-              <button type="button" class="btn btn-xs" data-wb="0,0">As Shot</button>
-              <button type="button" class="btn btn-xs" data-wb="260,1">Daylight</button>
-              <button type="button" class="btn btn-xs" data-wb="550,4">Golden</button>
-              <button type="button" class="btn btn-xs" data-wb="-480,-2">Tungsten</button>
-            </div>
             <div class="slider-stack" id="slidersColor"></div>
           </div>
         </details>
 
-        <!-- 3. Presence, Detail & Noise Reduction -->
-        <details open id="panelPresence">
-          <summary><span>Presence, Detail &amp; Noise</span><button type="button" class="mini-reset" data-reset-group="presence" title="Reset Presence, Detail &amp; Noise">Reset</button></summary>
+        <!-- 3. Effects (Local Contrast, Haze & Vignette) -->
+        <details open id="panelEffects">
+          <summary><span>Effects</span><button type="button" class="mini-reset" data-reset-group="effects" title="Reset Effects">Reset</button></summary>
           <div class="acc-body">
-            <div class="wb-quick-pills nr-quick-pills" aria-label="Quick noise reduction presets">
-              <button type="button" class="btn btn-xs" data-nr="0,0" title="Disable OIDN + Wavelet Noise Reduction">NR Off</button>
-              <button type="button" class="btn btn-xs" data-nr="auto" title="Calibrate Chroma &amp; Luma NR from measured RAW noise floor">Auto by ISO</button>
-              <button type="button" class="btn btn-xs" data-nr="92,42" title="Eliminate green/purple clouds while preserving skin pores">Portrait</button>
-              <button type="button" class="btn btn-xs" data-nr="100,82" title="Full-power OIDN + 4-scale Wavelet Chroma cleanup">Max Power</button>
-            </div>
-            <div class="slider-stack" id="slidersPresence"></div>
+            <div class="slider-stack" id="slidersEffects"></div>
           </div>
         </details>
 
-        <!-- 4. Color Mixer (8-Band HSL) -->
+        <!-- 4. Detail & Noise Reduction -->
+        <details open id="panelDetail">
+          <summary><span>Detail &amp; Noise Reduction</span><button type="button" class="mini-reset" data-reset-group="detail" title="Reset Detail &amp; Noise Reduction">Reset</button></summary>
+          <div class="acc-body">
+            <div class="slider-stack" id="slidersDetail"></div>
+          </div>
+        </details>
+
+        <!-- 5. Film Glow & Halation -->
+        <details open id="panelOptics">
+          <summary><span>Film Glow &amp; Halation</span><button type="button" class="mini-reset" data-reset-group="optics" title="Reset Film Glow &amp; Halation">Reset</button></summary>
+          <div class="acc-body">
+            <div class="slider-stack" id="slidersOptics"></div>
+          </div>
+        </details>
+
+        <!-- 6. Color Mixer (8-Band HSL) -->
         <details id="panelHsl">
           <summary><span>Color Mixer (HSL)</span><button type="button" class="mini-reset" data-reset-group="hsl" title="Reset all HSL bands">Reset</button></summary>
           <div class="acc-body">
@@ -355,7 +371,7 @@ try {
           </div>
         </details>
 
-        <!-- 5. Color Grading (3-Way Wheel) -->
+        <!-- 7. Color Grading (3-Way Wheel) -->
         <details id="panelGrading">
           <summary><span>Color Grading</span><button type="button" class="mini-reset" data-reset-group="grading" title="Reset Color Grading">Reset</button></summary>
           <div class="acc-body">
@@ -375,15 +391,7 @@ try {
           </div>
         </details>
 
-        <!-- 6. Optics & Film Glow -->
-        <details open id="panelOptics">
-          <summary><span>Optics, Vignette &amp; Glow</span><button type="button" class="mini-reset" data-reset-group="optics" title="Reset Optics &amp; Glow">Reset</button></summary>
-          <div class="acc-body">
-            <div class="slider-stack" id="slidersOptics"></div>
-          </div>
-        </details>
-
-        <!-- 7. Crop & Transform -->
+        <!-- 8. Crop & Transform -->
         <details id="panelCrop">
           <summary><span>Crop &amp; Straighten</span><button type="button" class="mini-reset" data-reset-group="crop" title="Reset Crop &amp; Transform">Reset</button></summary>
           <div class="acc-body">
@@ -532,14 +540,14 @@ try {
       <div class="proj-left-pane">
         <div class="proj-action-row">
           <button type="button" class="btn btn-primary" id="projBrowseBtn" autofocus>+ Browse Folder…</button>
-          <button type="button" class="btn btn-sm" id="projTogglePathBtn" aria-expanded="false">Paste Path…</button>
+          <button type="button" class="btn" id="projTogglePathBtn" aria-expanded="false">Paste Path…</button>
           <input type="search" id="projFilterInput" class="text-input proj-search-input" placeholder="Filter recent…" aria-label="Filter recent projects" />
         </div>
 
         <form class="proj-path-bar" id="projPathForm" hidden>
           <input type="text" id="projPathInput" class="text-input" placeholder="/path/to/photo-folder" aria-label="Project folder path" />
-          <button type="button" class="btn btn-sm" id="projPathPreviewBtn">Preview</button>
-          <button type="submit" class="btn btn-sm btn-primary">Open</button>
+          <button type="button" class="btn" id="projPathPreviewBtn">Preview</button>
+          <button type="submit" class="btn btn-primary">Open</button>
         </form>
         <div class="proj-error-banner" id="projErrorMsg" role="status" hidden></div>
 
@@ -566,7 +574,7 @@ try {
         <div class="proj-pv-foot">
           <span class="proj-pv-note" id="projPvNote">Embedded camera previews · background RAW decode</span>
           <div class="proj-pv-actions">
-            <button type="button" class="btn btn-sm btn-danger" id="projRemoveSelectedBtn" disabled title="Remove this project from BromideLab (keeps photos &amp; folder on disk)">Remove Project</button>
+            <button type="button" class="btn btn-danger" id="projRemoveSelectedBtn" disabled title="Remove this project from BromideLab (keeps photos &amp; folder on disk)">Remove Project</button>
             <button type="button" class="btn btn-primary" id="projOpenSelectedBtn" disabled>Open Project</button>
           </div>
         </div>
@@ -613,17 +621,13 @@ try {
           <span class="snav-icon" aria-hidden="true">▤</span>
           <span>Film Sims</span>
         </button>
-        <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetGlass" data-settings-tab="glass">
-          <span class="snav-icon" aria-hidden="true">◇</span>
-          <span>Window Glass</span>
-        </button>
         <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetPerformance" data-settings-tab="performance">
           <span class="snav-icon" aria-hidden="true">◴</span>
           <span>Performance</span>
         </button>
       </nav>
       <div class="settings-sidebar-foot">
-        <button type="button" class="btn btn-sm" id="resetSettingsBtn">Reset Defaults</button>
+        <button type="button" class="btn" id="resetSettingsBtn">Reset Defaults</button>
       </div>
     </aside>
 
@@ -709,74 +713,19 @@ try {
               <button type="button" class="btn btn-xs" id="enableAllStocksBtn">Enable All</button>
             </div>
           </div>
+          <div class="stock-family-bar" id="setStockFamilyBar" role="tablist" aria-label="Filter film emulsions">
+            <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-family="all">All</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="c41">C-41</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="slide">Slide</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="cinema">Cinema</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="bw">B&amp;W</button>
+            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="creative">Creative</button>
+          </div>
           <div class="stock-toggle-grid" id="setEnabledStocksGroup" role="group" aria-labelledby="setFilmsLabel"></div>
           <div class="enabled-stocks-msg" id="enabledStocksMsg" role="status" aria-live="polite"></div>
         </section>
 
-        <!-- Pane 5: Window Transparency & Blur -->
-        <section class="settings-panel" id="panelSetGlass" role="tabpanel" data-settings-panel="glass" aria-labelledby="setGlassLabel" hidden>
-          <div class="settings-pane-head">
-            <div>
-              <h2 id="setGlassLabel">Window Transparency &amp; Blur</h2>
-              <p class="settings-card-sub">Kitty / iTerm-style translucent darkroom chrome</p>
-            </div>
-            <span class="cap-badge" id="transparencyCapHint">Checking display capabilities…</span>
-          </div>
-          <p class="glass-note">Affects chrome panels &amp; window background only — your RAW photo previews always stay 100% opaque.</p>
-          <div class="glass-controls">
-            <label class="setting-switch-row" for="setTransparentToggle">
-              <span class="switch-copy">
-                <span class="switch-title">Enable Transparent Window</span>
-                <span class="switch-sub">Make toolbars, side rail &amp; window canvas translucent</span>
-              </span>
-              <input type="checkbox" id="setTransparentToggle" switch />
-            </label>
-
-            <div class="glass-sub-grid" id="glassSubControls">
-              <div class="setting-slider-row">
-                <div class="slider-head">
-                  <label for="setBgOpacityRange">Background Opacity</label>
-                  <span class="slider-val" id="setBgOpacityVal">84%</span>
-                </div>
-                <input type="range" id="setBgOpacityRange" class="film-slider" min="25" max="100" step="1" value="84" />
-              </div>
-
-              <label class="setting-switch-row setting-switch-compact" for="setBlurToggle">
-                <span class="switch-copy">
-                  <span class="switch-title">Background Blur</span>
-                  <span class="switch-sub">Frosted backdrop blur</span>
-                </span>
-                <input type="checkbox" id="setBlurToggle" switch />
-              </label>
-
-              <div class="setting-slider-row">
-                <div class="slider-head">
-                  <label for="setBlurRadiusRange">Glass Blur Radius</label>
-                  <span class="slider-val" id="setBlurRadiusVal">16 px</span>
-                </div>
-                <input type="range" id="setBlurRadiusRange" class="film-slider" min="0" max="40" step="1" value="16" />
-              </div>
-
-              <label class="dlg-field setting-select-field" for="setBlurTypeSelect">
-                <span>Blur Style / Vibrancy Material</span>
-                <select id="setBlurTypeSelect">
-                  <option value="under-window">macOS Under-Window</option>
-                  <option value="hud">macOS HUD Dark</option>
-                  <option value="sidebar">macOS Sidebar</option>
-                  <option value="popover">macOS Popover</option>
-                  <option value="fullscreen-ui">macOS Fullscreen UI</option>
-                  <option value="header">macOS Header</option>
-                  <option value="menu">macOS Menu</option>
-                  <option value="acrylic">Windows 11 Acrylic Glass</option>
-                  <option value="mica">Windows 11 Mica</option>
-                  <option value="tabbed">Windows 11 Tabbed Mica</option>
-                </select>
-              </label>
-            </div>
-          </div>
-        </section>
-
-        <!-- Pane 6: Performance & Preview Quality -->
+        <!-- Pane 5: Performance & Preview Quality -->
         <section class="settings-panel" id="panelSetPerformance" role="tabpanel" data-settings-panel="performance" aria-labelledby="setPerformanceLabel" hidden>
           <div class="settings-pane-head">
             <div>
@@ -798,30 +747,59 @@ try {
               <span class="mode-card-desc">1920 px preview · sharpest Fit view (~950 ms, upgrades cached photos lazily)</span>
             </button>
           </div>
+          <div class="runtime-info-card" aria-labelledby="runtimeInfoTitle">
+            <div class="runtime-info-head">
+              <h3 class="runtime-info-title" id="runtimeInfoTitle">System &amp; Backend</h3>
+              <span class="cap-badge" id="runtimeBackendBadge">—</span>
+            </div>
+            <dl class="runtime-info-grid">
+              <div class="runtime-info-item"><dt>Render Backend</dt><dd id="rtRenderBackend">—</dd></div>
+              <div class="runtime-info-item"><dt>GPU Adapter</dt><dd id="rtGpuAdapter">—</dd></div>
+              <div class="runtime-info-item"><dt>Denoiser</dt><dd id="rtDenoiser">—</dd></div>
+              <div class="runtime-info-item"><dt>CPU</dt><dd id="rtCpu">—</dd></div>
+              <div class="runtime-info-item"><dt>Memory</dt><dd id="rtMemory">—</dd></div>
+              <div class="runtime-info-item"><dt>Platform</dt><dd id="rtPlatform">—</dd></div>
+              <div class="runtime-info-item"><dt>IPC</dt><dd id="rtIpc">—</dd></div>
+              <div class="runtime-info-item"><dt>Tile Workers</dt><dd id="rtTileWorkers">—</dd></div>
+            </dl>
+          </div>
           <p class="glass-note">Decoded RAWs are cached locally on disk so reopening a project skips re-decoding. Lowering preview quality reuses the existing cache with zero re-decoding.</p>
         </section>
       </div>
 
       <div class="settings-foot">
-        <button type="submit" value="close" class="btn btn-sm" id="settingsCloseBtn" aria-label="Close settings">Close</button>
+        <button type="submit" value="close" class="btn" id="settingsCloseBtn" aria-label="Close settings">Close</button>
         <button type="submit" value="done" class="btn btn-primary" id="settingsDoneBtn">Done</button>
       </div>
     </div>
   </form>
 </dialog>
 
-<!-- v5 Non-blocking Status Banners & Toast Region -->
+<!-- v5 Non-blocking Status Banners -->
 <div class="v5-banner-stack" aria-live="polite">
   <div class="v5-banner is-warning" id="sessionConflictBanner" role="alert" hidden>
     <span class="v5-banner-msg" id="sessionConflictMsg">Another window currently owns this project. Edits are paused until you take over.</span>
-    <button type="button" class="btn btn-xs btn-primary" id="sessionTakeoverBtn">Take Over</button>
+    <button type="button" class="btn btn-sm btn-primary" id="sessionTakeoverBtn">Take Over</button>
   </div>
   <div class="v5-banner is-danger" id="backendCrashBanner" role="alert" hidden>
     <span class="v5-banner-msg" id="backendCrashMsg">BromideLab backend exited unexpectedly.</span>
-    <button type="button" class="btn btn-xs btn-primary" id="backendReloadBtn">Restart Engine</button>
+    <button type="button" class="btn btn-sm btn-primary" id="backendReloadBtn">Restart Engine</button>
   </div>
 </div>
-<div class="toast-region" id="toastRegion" role="status" aria-live="polite"></div>
+<!-- Full-Screen Notice Modal (Errors & Warnings Only) -->
+<dialog id="noticeDialog" class="notice-dialog" closedby="any" aria-labelledby="noticeDlgTitle" aria-describedby="noticeDlgMsg">
+  <form method="dialog" class="dlg-card notice-card">
+    <div class="notice-head">
+      <span class="notice-icon" id="noticeDlgIcon" aria-hidden="true">⚠</span>
+      <h1 id="noticeDlgTitle">Warning</h1>
+    </div>
+    <p class="dlg-sub notice-msg" id="noticeDlgMsg"></p>
+    <ul class="notice-list" id="noticeDlgList" hidden></ul>
+    <div class="dlg-actions">
+      <button type="submit" value="dismiss" class="btn btn-primary" autofocus>Dismiss</button>
+    </div>
+  </form>
+</dialog>
 
 <script type="module" src="/static/app.js"></script>
 </body>

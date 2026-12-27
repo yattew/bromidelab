@@ -631,7 +631,7 @@ async function main() {
       body: {
         edits: {
           stock_id: opts.stock,
-          modern_film: false,
+          film_mode: "film_sim",
           chroma_nr: 0,
           luma_nr: 0,
         },

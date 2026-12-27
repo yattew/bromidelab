@@ -11,6 +11,7 @@ from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import re
+import threading
 import time
 from typing import Any, Literal
 from uuid import uuid4
@@ -18,6 +19,7 @@ from uuid import uuid4
 from bromidelab.caches.export_store import ExportOutputStore
 from bromidelab.caches.preview_cache import PreviewCache
 from bromidelab.caches.state_store import ProjectStateStore
+from bromidelab.hardware import get_hardware_profile
 from bromidelab.version import APP_VERSION
 from bromidelab.contracts import (
     HSL_BANDS,
@@ -64,6 +66,8 @@ _MAX_REVOKED_TOKENS = 512
 _ORPHAN_GC_INTERVAL_S = 600.0
 _EXPORT_FENCE_TIMEOUT_S = 2.5
 _MAX_TILE_BOXES = 4096
+_MAX_COMPLETED_EXPORTS = 64
+_MAX_SSE_CHANNELS = 64
 _DEFAULT_EDITS = EditParams()
 
 _MIME_BY_FMT: dict[str, str] = {
@@ -96,7 +100,7 @@ def _is_default_neutral_edits(edits: EditParams) -> bool:
         and edits.crop_h >= 0.9999
         and abs(edits.exposure_ev) < 1e-4
         and abs(edits.contrast) < 1e-4
-        and not edits.modern_film
+        and edits.film_mode == "film_sim"
     )
 
 _ABS_PATH_RE = re.compile(r"/(?:Users|Volumes|private|tmp|var|home|opt|etc)/[^\s:'\",)]+")
@@ -420,12 +424,13 @@ class ExportBatch:
     items: dict[str, dict[str, Any]] = field(default_factory=dict)  # job_id -> item state
 
     def summary(self) -> dict[str, Any]:
-        total = len(self.items)
-        done = sum(1 for it in self.items.values() if it["status"] == "done")
-        failed = sum(1 for it in self.items.values() if it["status"] == "failed")
-        cancelled = sum(1 for it in self.items.values() if it["status"] == "cancelled")
+        items_snapshot = [dict(it) for it in list(self.items.values())]
+        total = len(items_snapshot)
+        done = sum(1 for it in items_snapshot if it["status"] == "done")
+        failed = sum(1 for it in items_snapshot if it["status"] == "failed")
+        cancelled = sum(1 for it in items_snapshot if it["status"] == "cancelled")
         public_items: list[dict[str, Any]] = []
-        for it in self.items.values():
+        for it in items_snapshot:
             raw_exp = it.get("exported_file")
             exp_name = Path(str(raw_exp)).name if raw_exp else None
             raw_dest = it.get("destination")
@@ -457,11 +462,11 @@ class ExportBatch:
 def _recommended_nr_payload(telemetry: SceneTelemetry | None) -> dict[str, dict[str, float]] | None:
     if telemetry is None:
         return None
-    acc_c, acc_l = recommend_nr_for_sigma(telemetry.noise_sigma, modern_film=False)
-    mod_c, mod_l = recommend_nr_for_sigma(telemetry.noise_sigma, modern_film=True)
+    fb_c, fb_l = recommend_nr_for_sigma(telemetry.noise_sigma, film_mode="film_base")
+    fs_c, fs_l = recommend_nr_for_sigma(telemetry.noise_sigma, film_mode="film_sim")
     return {
-        "accurate": {"chroma_nr": acc_c, "luma_nr": acc_l},
-        "modern": {"chroma_nr": mod_c, "luma_nr": mod_l},
+        "film_base": {"chroma_nr": fb_c, "luma_nr": fb_l},
+        "film_sim": {"chroma_nr": fs_c, "luma_nr": fs_l},
     }
 
 
@@ -495,6 +500,8 @@ class OrchestratorService:
         self.export_store = ExportOutputStore(self.export_dir, state_dir=self.cache_root)
 
         self._state_stores: dict[str, ProjectStateStore] = {}
+        self._state_stores_lock = threading.Lock()
+        self._project_lock = asyncio.Lock()
         self.projects = ProjectRegistry(
             self.cache_root,
             state_lookup=self._lookup_photo_state,
@@ -519,7 +526,6 @@ class OrchestratorService:
         self._active_project: OpenedProject | None = None
         self._opened_projects: dict[str, OpenedProject] = {}
         self._project_keys_by_id: dict[str, ProjectKey] = {}
-        self._latest_media_keys: dict[tuple[str, str], dict[str, str]] = {}
         self._last_errors: dict[tuple[str, str], str] = {}
         self._backpressure_active: dict[ProjectKey, bool] = {}
         self._job_meta: dict[str, dict[str, Any]] = {}
@@ -572,11 +578,12 @@ class OrchestratorService:
     # --- Project & State Helpers ---
 
     def _state_store(self, project_id: str) -> ProjectStateStore:
-        store = self._state_stores.get(project_id)
-        if store is None:
-            store = ProjectStateStore(self.state_root, project_id=project_id)
-            self._state_stores[project_id] = store
-        return store
+        with self._state_stores_lock:
+            store = self._state_stores.get(project_id)
+            if store is None:
+                store = ProjectStateStore(self.state_root, project_id=project_id)
+                self._state_stores[project_id] = store
+            return store
 
     def _lookup_photo_state(self, project_id: str, photo_id: str) -> PhotoState | None:
         try:
@@ -669,11 +676,23 @@ class OrchestratorService:
 
     def close_sse_subscription(self, channel: _EventChannel, q: asyncio.Queue[SseEvent | None]) -> None:
         channel.subscribers.discard(q)
-        if channel.revoked and not channel.subscribers:
+        if channel.subscribers:
+            return
+        active_tokens = {
+            tok
+            for k in self._project_keys_by_id.values()
+            if (tok := self.sessions.active_token(k))
+        }
+        for tok, ch in list(self._channels.items()):
+            if ch is channel and (channel.revoked or tok not in active_tokens):
+                self._channels.pop(tok, None)
+                break
+        if len(self._channels) > _MAX_SSE_CHANNELS:
             for tok, ch in list(self._channels.items()):
-                if ch is channel:
-                    self._channels.pop(tok, None)
+                if len(self._channels) <= _MAX_SSE_CHANNELS:
                     break
+                if not ch.subscribers and tok not in active_tokens:
+                    self._channels.pop(tok, None)
 
     def build_snapshot_payload(self) -> dict[str, Any]:
         proj = self._active_project
@@ -692,6 +711,14 @@ class OrchestratorService:
         }
 
     # --- Config & Session ---
+
+    def get_runtime_payload(self) -> dict[str, Any]:
+        proj = self._active_project
+        key = (self.user_id, proj.project_id) if proj is not None else None
+        return {
+            "hardware": get_hardware_profile().to_runtime_dict(),
+            "backend": self.supervisor.runtime_backend_info(key),
+        }
 
     def get_config_payload(self) -> dict[str, Any]:
         proj = self._active_project
@@ -721,6 +748,7 @@ class OrchestratorService:
                 "edit_fence": True,
                 "preview_quality_edges": dict(PREVIEW_QUALITY_EDGES),
             },
+            "runtime": self.get_runtime_payload(),
         }
 
     async def claim_session(
@@ -761,6 +789,14 @@ class OrchestratorService:
             )
             await self._kill_specs(key, to_kill)
             self._sweep_cancelled_job_meta()
+        if revoked_tok:
+            for other_key, other_slot in list(self.sessions._slots.items()):
+                if other_key != key and other_slot.active_token == revoked_tok:
+                    other_kill = self.queues.cancel_session_jobs(
+                        other_key, stale_session_epoch=other_slot.session_epoch, lanes=("interactive",)
+                    )
+                    await self._kill_specs(other_key, other_kill)
+            self._sweep_cancelled_job_meta()
         return {
             "session_token": token,
             "session_epoch": session_epoch,
@@ -793,56 +829,85 @@ class OrchestratorService:
             self._abort_spec(key, spec, error="Project stopped", status="cancelled")
 
     async def open_project(self, folder_path: str, *, session_token: str = "", auto_warm_thumbs: bool = False) -> dict[str, Any]:
-        tok = (session_token or "").strip()
-        prev_proj = self._active_project
-        if prev_proj is not None:
-            self.sessions.require_active((self.user_id, prev_proj.project_id), tok)
-        opened = self.projects.open_project(folder_path)
-        new_key: ProjectKey = (self.user_id, opened.project_id)
-        if self.sessions.active_token(new_key) is not None:
-            self.sessions.require_active(new_key, tok)
-        elif tok and self.sessions.is_revoked(tok):
-            raise SessionConflictError("Session has been revoked", code="session_revoked")
+        async with self._project_lock:
+            tok = (session_token or "").strip()
+            prev_proj = self._active_project
+            if prev_proj is not None:
+                self.sessions.require_active((self.user_id, prev_proj.project_id), tok)
+            opened = await asyncio.to_thread(self.projects.open_project, folder_path)
+            new_key: ProjectKey = (self.user_id, opened.project_id)
+            if self.sessions.active_token(new_key) is not None:
+                self.sessions.require_active(new_key, tok)
+            elif tok and self.sessions.is_revoked(tok):
+                raise SessionConflictError("Session has been revoked", code="session_revoked")
 
-        # Release the previous project's GPU slot BEFORE enqueueing jobs for the new project.
-        if prev_proj is not None and prev_proj.project_id != opened.project_id:
-            prev_key = (self.user_id, prev_proj.project_id)
-            await self._shutdown_project(prev_key)
+            # Release the previous project's GPU slot BEFORE enqueueing jobs for the new project.
+            if prev_proj is not None and prev_proj.project_id != opened.project_id:
+                prev_key = (self.user_id, prev_proj.project_id)
+                await self._shutdown_project(prev_key)
 
-        key = self._set_active_project(opened)
-        # Bind caller's active token to the newly opened project so other tabs get 409.
-        if tok and self.sessions.active_token(key) is None:
-            self.sessions.claim_session(key, requested_token=tok, force=False)
+            key = self._set_active_project(opened)
+            # Bind caller's active token to the newly opened project so other tabs get 409.
+            if tok and self.sessions.active_token(key) is None:
+                self.sessions.claim_session(key, requested_token=tok, force=False)
 
-        if auto_warm_thumbs:
-            self._enqueue_project_thumbs(opened, key, max_jobs=min(len(opened.photos), 240))
+            if auto_warm_thumbs:
+                self._enqueue_project_thumbs(opened, key, max_jobs=min(len(opened.photos), 240))
 
-        return {
-            "project_id": opened.project_id,
-            "project_name": opened.name,
-            "raw_dir": opened.folder_path,
-            "count": len(opened.photos),
-            "photos": self.list_photos_payload(),
-        }
+            return {
+                "project_id": opened.project_id,
+                "project_name": opened.name,
+                "raw_dir": opened.folder_path,
+                "count": len(opened.photos),
+                "photos": await asyncio.to_thread(self.list_photos_payload),
+            }
 
-    async def remove_project(self, folder_path: str) -> dict[str, Any]:
-        target_resolved = str(Path(folder_path).expanduser().resolve()) if Path(folder_path).expanduser().exists() else folder_path
-        self.projects.remove_project(folder_path)
-        cleared_active = False
-        if self._active_project is not None and (
-            self._active_project.folder_path == target_resolved
-            or self._active_project.project_id == folder_path
-        ):
-            old_key = (self.user_id, self._active_project.project_id)
-            self._active_project = None
-            cleared_active = True
-            await self._shutdown_project(old_key)
-        active_pid = self._active_project.project_id if self._active_project else None
-        return {
-            "removed": True,
-            "cleared_active": cleared_active,
-            "projects": self.projects.list_projects(active_project_id=active_pid),
-        }
+    async def remove_project(self, folder_path: str, *, session_token: str = "") -> dict[str, Any]:
+        async with self._project_lock:
+            tok = (session_token or "").strip()
+            if tok and self.sessions.is_revoked(tok):
+                raise SessionConflictError("Session has been revoked", code="session_revoked")
+            target_resolved = (
+                str(Path(folder_path).expanduser().resolve())
+                if Path(folder_path).expanduser().exists()
+                else folder_path
+            )
+            matched_pids: list[str] = []
+            if self._active_project is not None and (
+                self._active_project.folder_path == target_resolved
+                or self._active_project.project_id == folder_path
+            ):
+                matched_pids.append(self._active_project.project_id)
+            for pid, op in list(self._opened_projects.items()):
+                if (op.folder_path == target_resolved or pid == folder_path) and pid not in matched_pids:
+                    matched_pids.append(pid)
+            for pid in matched_pids:
+                key = (self.user_id, pid)
+                if self.sessions.active_token(key) is not None:
+                    self.sessions.require_active(key, tok)
+
+            self.projects.remove_project(folder_path)
+            cleared_active = False
+            if self._active_project is not None and (
+                self._active_project.folder_path == target_resolved
+                or self._active_project.project_id == folder_path
+            ):
+                old_pid = self._active_project.project_id
+                old_key = (self.user_id, old_pid)
+                self._active_project = None
+                cleared_active = True
+                await self._shutdown_project(old_key)
+            for pid in matched_pids:
+                self._opened_projects.pop(pid, None)
+                self._project_keys_by_id.pop(pid, None)
+                with self._state_stores_lock:
+                    self._state_stores.pop(pid, None)
+            active_pid = self._active_project.project_id if self._active_project else None
+            return {
+                "removed": True,
+                "cleared_active": cleared_active,
+                "projects": self.projects.list_projects(active_project_id=active_pid),
+            }
 
     # --- Media URLs & Payloads ---
 
@@ -857,8 +922,10 @@ class OrchestratorService:
         tile: TileSpec | None = None,
         apply_crop: bool = True,
         fmt: str = "jpeg",
-        fmt_quality: int = 92,
+        fmt_quality: int | None = None,
     ) -> str:
+        if fmt_quality is None:
+            fmt_quality = 80 if kind == "thumb" else 92
         if quality_edge is None:
             if kind == "thumb":
                 quality_edge = 320
@@ -884,11 +951,12 @@ class OrchestratorService:
             fmt_quality=fmt_quality,
         )
 
-    def _photo_urls(self, entry: PhotoEntry, edits: EditParams) -> dict[str, str]:
+    def _photo_urls(self, entry: PhotoEntry, edits: EditParams, *, q_edge: int | None = None) -> dict[str, str]:
         if self.preview_cache.entry_count == 0:
             return {}
         urls: dict[str, str] = {}
-        q_edge = self.settings.preview_quality_edge()
+        if q_edge is None:
+            q_edge = self.settings.preview_quality_edge()
         checks: tuple[tuple[str, JobKind, int, bool], ...] = (
             ("thumb", "thumb", 320, True),
             ("switching", "switching_preview", 640, True),
@@ -909,7 +977,14 @@ class OrchestratorService:
                 urls[url_name] = f"/api/media/{ck}"
         return urls
 
-    def _photo_payload(self, entry: PhotoEntry, store: ProjectStateStore, key: ProjectKey) -> dict[str, Any]:
+    def _photo_payload(
+        self,
+        entry: PhotoEntry,
+        store: ProjectStateStore,
+        key: ProjectKey,
+        *,
+        q_edge: int | None = None,
+    ) -> dict[str, Any]:
         state = store.get_state(entry.photo_id)
         photo_rev = store.get_photo_rev(entry.photo_id)
         self.queues.sync_photo_rev(key, entry.photo_id, photo_rev)
@@ -933,7 +1008,7 @@ class OrchestratorService:
             "cached": telemetry is not None,
             "quarantined": quarantined,
             "error": self._last_errors.get((entry.project_id, entry.photo_id)),
-            "urls": self._photo_urls(entry, state.edits),
+            "urls": self._photo_urls(entry, state.edits, q_edge=q_edge),
         }
 
     def list_photos_payload(self) -> list[dict[str, Any]]:
@@ -942,7 +1017,8 @@ class OrchestratorService:
             return []
         key = (self.user_id, proj.project_id)
         store = self._state_store(proj.project_id)
-        return [self._photo_payload(entry, store, key) for entry in proj.photos]
+        q_edge = self.settings.preview_quality_edge()
+        return [self._photo_payload(entry, store, key, q_edge=q_edge) for entry in proj.photos]
 
     # --- Job Creation & Dispatch ---
 
@@ -960,13 +1036,15 @@ class OrchestratorService:
         tile: TileSpec | None = None,
         apply_crop: bool = True,
         fmt: str = "jpeg",
-        fmt_quality: int = 92,
+        fmt_quality: int | None = None,
         max_edge: int | None = None,
         artifact_path: Path | None = None,
         force_reanalyze: bool = False,
         export_id: str | None = None,
         export_mode: Literal["gpu", "cpu"] = "gpu",
     ) -> JobSpec:
+        if fmt_quality is None:
+            fmt_quality = 80 if kind == "thumb" else 92
         if kind == "original_preview":
             edits = neutral_edits_preserving_geometry(edits)
         elif kind in ("preview_uncropped", "tile"):
@@ -1051,6 +1129,28 @@ class OrchestratorService:
                 self._job_meta.pop(jid, None)
                 self._send_retried.pop(jid, None)
                 self._resolve_roi_cancelled(jid)
+
+    def _cleanup_dropped_job_ids(self, job_ids: list[str]) -> None:
+        for jid in job_ids:
+            self._job_meta.pop(jid, None)
+            self._send_retried.pop(jid, None)
+            self._resolve_roi_cancelled(jid)
+
+    async def _cleanup_enqueue_outcome(self, key: ProjectKey, role: WorkerRole, outcome: Any) -> None:
+        self._cleanup_dropped_job_ids(outcome.superseded_pending_ids)
+        self._cleanup_dropped_job_ids(outcome.stale_in_flight_ids)
+        for stale_id in outcome.stale_in_flight_ids:
+            await self.supervisor.kill_job(key, role, stale_id)
+
+    def _unlink_stale_preview_artifact(self, result: JobResult, fmt: str) -> None:
+        if result.status != "done" or result.kind == "export" or not result.artifact_path:
+            return
+        try:
+            target = Path(result.artifact_path).resolve()
+            if target.parent == self.preview_cache.root.resolve() and not self.preview_cache.exists(result.cache_key, fmt=fmt):
+                target.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _abort_spec(
         self,
@@ -1154,8 +1254,9 @@ class OrchestratorService:
                         apply_crop=False,
                     )
                     try:
-                        self.queues.enqueue(key, warm_spec, front=True)
+                        warm_outcome = self.queues.enqueue(key, warm_spec, front=True)
                         self._record_job_meta(warm_spec)
+                        await self._cleanup_enqueue_outcome(key, "live", warm_outcome)
                     except QueueBackpressureError:
                         pass
 
@@ -1184,8 +1285,15 @@ class OrchestratorService:
                 quality_edge=320,
             )
             try:
-                self.queues.enqueue(key, spec)
+                outcome = self.queues.enqueue(key, spec)
                 self._record_job_meta(spec)
+                self._cleanup_dropped_job_ids(outcome.superseded_pending_ids)
+                self._cleanup_dropped_job_ids(outcome.stale_in_flight_ids)
+                for stale_id in outcome.stale_in_flight_ids:
+                    try:
+                        asyncio.get_running_loop().create_task(self.supervisor.kill_job(key, "live", stale_id))
+                    except RuntimeError:
+                        pass
                 count += 1
             except QueueBackpressureError:
                 break
@@ -1235,8 +1343,9 @@ class OrchestratorService:
                 quality_edge=320,
             )
             try:
-                self.queues.enqueue(key, spec)
+                outcome = self.queues.enqueue(key, spec)
                 self._record_job_meta(spec)
+                await self._cleanup_enqueue_outcome(key, "live", outcome)
                 queued += 1
             except QueueBackpressureError:
                 break
@@ -1270,8 +1379,9 @@ class OrchestratorService:
                     apply_crop=True,
                 )
                 try:
-                    self.queues.enqueue(key, spec)
+                    outcome = self.queues.enqueue(key, spec)
                     self._record_job_meta(spec)
+                    await self._cleanup_enqueue_outcome(key, "live", outcome)
                     preps += 1
                 except QueueBackpressureError:
                     break
@@ -1316,9 +1426,12 @@ class OrchestratorService:
             return
         async with lock:
             while True:
-                spec = self.queues.pop_next_for_role(key, role)
+                dropped: list[str] = []
+                spec = self.queues.pop_next_for_role(key, role, dropped_out=dropped)
+                if dropped:
+                    self._cleanup_dropped_job_ids(dropped)
                 if spec is None:
-                    if self._backpressure_active.get(key):
+                    if self._backpressure_active.get(key) and self.queues.pending_count(key, role) == 0:
                         self._backpressure_active[key] = False
                         self._emit_project(
                             key,
@@ -1365,7 +1478,8 @@ class OrchestratorService:
                             while len(self._send_retried) > 512:
                                 self._send_retried.popitem(last=False)
                             try:
-                                self.queues.enqueue(key, patched, front=True)
+                                retry_outcome = self.queues.enqueue(key, patched, front=True)
+                                await self._cleanup_enqueue_outcome(key, role, retry_outcome)
                                 self._schedule_dispatch(key, role)
                             except QueueBackpressureError:
                                 self._abort_spec(key, patched, error="Worker send failed (queue full)", status="failed")
@@ -1386,10 +1500,11 @@ class OrchestratorService:
             if result.kind == "warm_base":
                 return
             if result.kind == "export" and result.export_id:
-                self._update_export_item(result.export_id, result.job_id, status="running", progress=result.progress, message=result.message)
-                batch = self._exports.get(result.export_id)
-                if batch:
-                    self._emit_project(key, "export_progress", batch.summary())
+                if not self.queues.is_cancelled(result.job_id):
+                    self._update_export_item(result.export_id, result.job_id, status="running", progress=result.progress, message=result.message)
+                    batch = self._exports.get(result.export_id)
+                    if batch:
+                        self._emit_project(key, "export_progress", batch.summary())
             elif not self.queues.is_cancelled(result.job_id):
                 self._emit_project(
                     key,
@@ -1417,6 +1532,7 @@ class OrchestratorService:
 
         if result.status == "cancelled" or self.queues.is_cancelled(result.job_id):
             self._resolve_roi_cancelled(result.job_id)
+            self._unlink_stale_preview_artifact(result, fmt)
             if result.kind == "export" and result.export_id:
                 self._finish_export_item(key, result.export_id, result.job_id, status="cancelled", error="Cancelled")
             self._emit_project(
@@ -1438,6 +1554,7 @@ class OrchestratorService:
         sess_ep = self.sessions.session_epoch(key)
         if self.queues.is_stale_result(key, result, live_epoch=live_ep, export_epoch=export_ep, session_epoch=sess_ep):
             self._resolve_roi_cancelled(result.job_id)
+            self._unlink_stale_preview_artifact(result, fmt)
             self._schedule_dispatch(key, role_for_lane(result.lane))
             return
 
@@ -1454,7 +1571,7 @@ class OrchestratorService:
             if existing_tel is None or bool(meta.get("force_reanalyze")) or new_area >= old_area:
                 accepted_telemetry = result.telemetry
                 try:
-                    store.save_telemetry(result.photo_id, result.telemetry)
+                    await asyncio.to_thread(store.save_telemetry, result.photo_id, result.telemetry)
                 except Exception as exc:
                     logger.warning("Failed saving telemetry for %s: %s", result.photo_id, exc)
 
@@ -1489,10 +1606,11 @@ class OrchestratorService:
             out_name = Path(out_path).name if out_path else ""
             if out_path:
                 try:
-                    store.record_exported_file(result.photo_id, out_name)
+                    await asyncio.to_thread(store.record_exported_file, result.photo_id, out_name)
                 except Exception:
                     pass
-                self.export_store.record_export(
+                await asyncio.to_thread(
+                    self.export_store.record_export,
                     result.job_id,
                     {
                         "export_id": result.export_id,
@@ -1505,6 +1623,7 @@ class OrchestratorService:
                         "height": result.height,
                         "elapsed_ms": result.elapsed_ms,
                     },
+                    persist=not bool(result.export_id),
                 )
             if result.export_id:
                 self._finish_export_item(
@@ -1518,7 +1637,7 @@ class OrchestratorService:
                     height=result.height,
                     elapsed_ms=result.elapsed_ms,
                 )
-            self._schedule_dispatch(key, "export")
+            self._schedule_dispatch(key, role_for_lane(result.lane))
             return
 
         if result.kind != "decode_info" and result.artifact_path:
@@ -1547,12 +1666,9 @@ class OrchestratorService:
 
         if result.kind == "preview" and result.elapsed_ms > 0:
             try:
-                store.set_last_render_ms(result.photo_id, result.elapsed_ms)
+                await asyncio.to_thread(store.set_last_render_ms, result.photo_id, result.elapsed_ms)
             except Exception:
                 pass
-
-        if result.kind != "decode_info":
-            self._latest_media_keys.setdefault((project_id, result.photo_id), {})[result.kind] = result.cache_key
 
         if result.kind == "original_preview":
             url_key = "original" if meta.get("apply_crop", True) else "original_uncropped"
@@ -1617,7 +1733,21 @@ class OrchestratorService:
                 quarantined_pids.add(spec.photo_id)
                 store.quarantine_photo(spec.photo_id, reason=quar_err)
                 self._last_errors[(key[1], spec.photo_id)] = quar_err
-                self.queues.cancel_photo_jobs(key, spec.photo_id, lanes=("interactive", "prep", "thumb"))
+                q_kill = self.queues.cancel_photo_jobs(
+                    key, spec.photo_id, lanes=("interactive", "prep", "thumb", "export")
+                )
+                await self._kill_specs(key, q_kill)
+                for batch in list(self._exports.values()):
+                    if batch.project_id == key[1] and batch.status == "running":
+                        for ejid, eitem in list(batch.items.items()):
+                            if eitem.get("photo_id") == spec.photo_id and eitem["status"] in ("queued", "running"):
+                                self._finish_export_item(
+                                    key,
+                                    batch.export_id,
+                                    ejid,
+                                    status="failed",
+                                    error="Photo quarantined after repeated crashes",
+                                )
                 self.queues.clear_suspect_solo(key, spec.photo_id)
                 self._sweep_cancelled_job_meta()
                 self._emit_project(
@@ -1649,7 +1779,8 @@ class OrchestratorService:
             self.queues.mark_suspect_solo(key, [s.photo_id for s in decision.rerun_solo])
             for spec in decision.rerun_solo:
                 try:
-                    self.queues.enqueue(key, spec.model_copy(update={"worker_epoch": new_epoch}), front=True)
+                    rerun_outcome = self.queues.enqueue(key, spec.model_copy(update={"worker_epoch": new_epoch}), front=True)
+                    await self._cleanup_enqueue_outcome(key, role_for_lane(spec.lane), rerun_outcome)
                 except QueueBackpressureError:
                     self._abort_spec(key, spec, error="Queue full during crash recovery", status="failed")
         self._schedule_dispatch(key, role)
@@ -1800,7 +1931,6 @@ class OrchestratorService:
             await self._kill_specs(key, stale_specs)
             self._sweep_cancelled_job_meta()
             urls["edited"] = f"/api/media/{ck}"
-            self._latest_media_keys.setdefault((entry.project_id, entry.photo_id), {})["preview"] = ck
             self._emit_project(
                 key,
                 "render_done",
@@ -1922,7 +2052,6 @@ class OrchestratorService:
             await self._kill_specs(key, stale_specs)
             self._sweep_cancelled_job_meta()
             urls["edited"] = f"/api/media/{ck}"
-            self._latest_media_keys.setdefault((entry.project_id, entry.photo_id), {})["preview"] = ck
             self._emit_project(
                 key,
                 "render_done",
@@ -2059,8 +2188,10 @@ class OrchestratorService:
         entries = [proj.by_id[pid] for pid in target_ids if pid in proj.by_id] if target_ids else proj.photos
         updated = []
         for entry in entries:
-            state = store.set_export_mark(entry.photo_id, marked)
+            state = store.set_export_mark(entry.photo_id, marked, persist=False)
             updated.append({"photo_id": entry.photo_id, "name": entry.rel_name, "state": _mask_exported_state(state)})
+        if entries:
+            store.flush_state()
         return {"count": len(updated), "updated": updated}
 
     async def batch_apply(
@@ -2079,21 +2210,32 @@ class OrchestratorService:
             clean_edits = EditParams.sanitize(edits.model_dump())
             entries = [proj.by_id[pid] for pid in target_ids if pid in proj.by_id] if target_ids else proj.photos
             updated = []
-            for entry in entries:
-                prev = store.get_state(entry.photo_id)
-                per_photo = clean_edits.model_copy(
-                    update={
-                        "rotate_deg": prev.edits.rotate_deg,
-                        "rotate_90": prev.edits.rotate_90,
-                        "flip_h": prev.edits.flip_h,
-                        "crop_x": prev.edits.crop_x,
-                        "crop_y": prev.edits.crop_y,
-                        "crop_w": prev.edits.crop_w,
-                        "crop_h": prev.edits.crop_h,
-                        "crop_aspect": prev.edits.crop_aspect,
-                    }
-                )
-                state, rev, _ = store.apply_edit(entry.photo_id, per_photo, commit_gesture=True)
+
+            def _apply_all() -> list[tuple[PhotoEntry, PhotoState, int]]:
+                rows: list[tuple[PhotoEntry, PhotoState, int]] = []
+                for entry in entries:
+                    prev = store.get_state(entry.photo_id)
+                    per_photo = clean_edits.model_copy(
+                        update={
+                            "rotate_deg": prev.edits.rotate_deg,
+                            "rotate_90": prev.edits.rotate_90,
+                            "flip_h": prev.edits.flip_h,
+                            "crop_x": prev.edits.crop_x,
+                            "crop_y": prev.edits.crop_y,
+                            "crop_w": prev.edits.crop_w,
+                            "crop_h": prev.edits.crop_h,
+                            "crop_aspect": prev.edits.crop_aspect,
+                        }
+                    )
+                    state, rev, _ = store.apply_edit(entry.photo_id, per_photo, commit_gesture=True, persist=False)
+                    rows.append((entry, state, rev))
+                if rows:
+                    store.flush_state()
+                return rows
+
+            applied_rows = await asyncio.to_thread(_apply_all)
+            q_edge = self.settings.preview_quality_edge()
+            for entry, state, rev in applied_rows:
                 self.queues.sync_photo_rev(key, entry.photo_id, rev)
                 updated.append(
                     {
@@ -2101,7 +2243,7 @@ class OrchestratorService:
                         "name": entry.rel_name,
                         "photo_rev": rev,
                         "state": _mask_exported_state(state),
-                        "urls": self._photo_urls(entry, state.edits),
+                        "urls": self._photo_urls(entry, state.edits, q_edge=q_edge),
                     }
                 )
                 if not store.is_quarantined(entry.photo_id):
@@ -2136,10 +2278,9 @@ class OrchestratorService:
                 for jid, item in list(batch.items.items()):
                     if item["status"] in ("queued", "running"):
                         self._finish_export_item(key, batch.export_id, jid, status="cancelled", error="Project reset")
-        store.reset_project(proj.project_id)
-        self.preview_cache.delete_project(proj.project_id)
+        await asyncio.to_thread(store.reset_project, proj.project_id)
+        await asyncio.to_thread(self.preview_cache.delete_project, proj.project_id)
         for entry in proj.photos:
-            self._latest_media_keys.pop((proj.project_id, entry.photo_id), None)
             self._last_errors.pop((proj.project_id, entry.photo_id), None)
             self.queues.sync_photo_rev(key, entry.photo_id, 0)
             self.supervisor.crash_tracker.clear_photo(key, entry.photo_id)
@@ -2171,11 +2312,21 @@ class OrchestratorService:
 
     def _update_export_item(self, export_id: str, job_id: str, **updates: Any) -> None:
         batch = self._exports.get(export_id)
-        if batch is None:
+        if batch is None or batch.status in ("done", "failed", "cancelled"):
             return
         item = batch.items.get(job_id)
-        if item is not None:
+        if item is not None and item["status"] not in ("done", "failed", "cancelled"):
             item.update(updates)
+
+    def _prune_completed_exports(self) -> None:
+        completed = [
+            eid for eid, b in self._exports.items() if b.status in ("done", "failed", "cancelled")
+        ]
+        excess = len(completed) - _MAX_COMPLETED_EXPORTS
+        if excess > 0:
+            completed.sort(key=lambda eid: self._exports[eid].finished_at or 0.0)
+            for eid in completed[:excess]:
+                self._exports.pop(eid, None)
 
     def _finish_export_item(self, key: ProjectKey, export_id: str, job_id: str, **updates: Any) -> None:
         batch = self._exports.get(export_id)
@@ -2202,8 +2353,10 @@ class OrchestratorService:
                 batch.status = "failed"
             else:
                 batch.status = "done"
-            self.export_store.record_export(export_id, batch.summary())
-            self._emit_project(key, "export_done", batch.summary())
+            summary = batch.summary()
+            self.export_store.record_export(export_id, summary)
+            self._emit_project(key, "export_done", summary)
+            self._prune_completed_exports()
         else:
             self._emit_project(key, "export_progress", batch.summary())
 
@@ -2339,7 +2492,7 @@ class OrchestratorService:
                 self._finish_export_item(key, export_id, jid, status="failed", error=err)
         else:
             summary = batch.summary()
-            self.export_store.record_export(export_id, summary)
+            await asyncio.to_thread(self.export_store.record_export, export_id, summary)
             self._emit_project(key, "export_progress", summary)
 
         return batch.summary()
@@ -2350,7 +2503,25 @@ class OrchestratorService:
             return batch.summary()
         persisted = self.export_store.get_export(export_id)
         if persisted is not None:
-            return persisted
+            masked = dict(persisted)
+            if masked.get("path"):
+                masked["path"] = Path(str(masked["path"])).name
+            if "destination" in masked:
+                masked.pop("destination", None)
+            if masked.get("artifact_path"):
+                masked["artifact_path"] = Path(str(masked["artifact_path"])).name
+            if isinstance(masked.get("items"), list):
+                pub_items = []
+                for it in masked["items"]:
+                    if isinstance(it, dict):
+                        pit = {k: v for k, v in it.items() if k != "destination"}
+                        if pit.get("path"):
+                            pit["path"] = Path(str(pit["path"])).name
+                        pub_items.append(pit)
+                    else:
+                        pub_items.append(it)
+                masked["items"] = pub_items
+            return masked
         raise NotFoundError(f"Export not found: {export_id}")
 
     async def cancel_export(self, export_id: str) -> dict[str, Any]:
@@ -2376,13 +2547,46 @@ class OrchestratorService:
         return None
 
     def get_fast_embedded_thumb(self, photo_id: str) -> tuple[bytes, str] | None:
-        """Pure-Python cached embedded JPEG preview for instant unedited thumbs/placeholders."""
+        """Pure-Python cached embedded JPEG preview for instant unedited stage placeholders."""
         _, _, _, entry = self._require_photo(photo_id)
         return self.projects.get_fast_embedded_jpeg(entry.source_path)
+
+    def get_fast_filmstrip_thumb(self, photo_id: str) -> tuple[bytes, str] | None:
+        """Pure-Python small thumbnail fallback (EXIF IFD1 / RAW preview; caps direct raster bytes)."""
+        _, _, _, entry = self._require_photo(photo_id)
+        return self.projects.get_fast_embedded_jpeg(
+            entry.source_path,
+            prefer_exif_thumb=True,
+            max_direct_bytes=2 * 1024 * 1024,
+        )
 
     def should_serve_fast_thumb(self, photo_id: str) -> bool:
         _, _, store, _ = self._require_photo(photo_id)
         return _is_default_neutral_edits(store.snapshot_edits(photo_id))
+
+    def resolve_and_open_photo_media(
+        self,
+        photo_id: str,
+        kind: str,
+        *,
+        uncropped: bool = False,
+        match: bool = True,
+    ) -> tuple[str, int, int, str] | None:
+        cache_key = self.resolve_photo_media_key(photo_id, kind, uncropped=uncropped, match=match)
+        if cache_key is None:
+            return None
+        opened = self.open_media_pinned(cache_key)
+        if opened is None:
+            return None
+        fd, size, mime = opened
+        return cache_key, fd, size, mime
+
+    def is_photo_quarantined(self, photo_id: str) -> bool:
+        try:
+            _, _, store, _ = self._require_photo(photo_id)
+            return store.is_quarantined(photo_id)
+        except NotFoundError:
+            return False
 
     def resolve_photo_media_key(
         self,
@@ -2726,7 +2930,7 @@ class OrchestratorService:
         fut: asyncio.Future[JobResult | None] = loop.create_future()
         self._roi_waiters[spec.job_id] = fut
         try:
-            job_id = await self._submit_job(key, spec, front=bool(prefetch), silent_backpressure=bool(prefetch))
+            job_id = await self._submit_job(key, spec, front=False, silent_backpressure=bool(prefetch))
         except QueueBackpressureError:
             self._roi_waiters.pop(spec.job_id, None)
             return None

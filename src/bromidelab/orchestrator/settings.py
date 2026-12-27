@@ -109,6 +109,9 @@ class SettingsStore:
         self._themes_lock = threading.Lock()
         self._settings_lock = threading.Lock()
         self._themes: dict[str, ThemeSpec] = {}
+        self._cached_settings: AppSettings | None = None
+        self._cached_sig: tuple[int, int] | None = None
+        self._cached_valid_themes: frozenset[str] | None = None
         self.reload_themes()
 
     def reload_themes(self) -> list[dict[str, Any]]:
@@ -133,6 +136,10 @@ class SettingsStore:
 
         with self._themes_lock:
             self._themes = loaded
+            with self._settings_lock:
+                self._cached_settings = None
+                self._cached_sig = None
+                self._cached_valid_themes = None
             return [spec.model_dump() for spec in self._themes.values()]
 
     def list_themes(self) -> list[dict[str, Any]]:
@@ -157,27 +164,54 @@ class SettingsStore:
     def _save_locked(self, settings: AppSettings) -> None:
         atomic_write_text(self.settings_file, settings.model_dump_json(indent=2))
 
+    def _settings_file_sig(self) -> tuple[int, int] | None:
+        try:
+            st = self.settings_file.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
     def get_settings(self) -> AppSettings:
         valid_themes = self.valid_theme_ids()
+        valid_frozen = frozenset(valid_themes)
         with self._settings_lock:
-            return self._load_locked(valid_themes)
+            sig = self._settings_file_sig()
+            if (
+                self._cached_settings is not None
+                and self._cached_sig == sig
+                and self._cached_valid_themes == valid_frozen
+            ):
+                return self._cached_settings.model_copy(deep=True)
+            loaded = self._load_locked(valid_themes)
+            self._cached_settings = loaded
+            self._cached_sig = sig
+            self._cached_valid_themes = valid_frozen
+            return loaded.model_copy(deep=True)
 
     def update_settings(self, patch: dict[str, Any]) -> AppSettings:
         valid_themes = self.valid_theme_ids()
+        valid_frozen = frozenset(valid_themes)
         with self._settings_lock:
             merged = self._load_locked(valid_themes).model_dump()
             if isinstance(patch, dict):
                 merged.update(patch)
             updated = AppSettings.sanitize(merged, valid_themes=valid_themes)
             self._save_locked(updated)
-            return updated
+            self._cached_settings = updated
+            self._cached_sig = self._settings_file_sig()
+            self._cached_valid_themes = valid_frozen
+            return updated.model_copy(deep=True)
 
     def reset_settings(self) -> AppSettings:
         valid_themes = self.valid_theme_ids()
+        valid_frozen = frozenset(valid_themes)
         with self._settings_lock:
             defaults = AppSettings.sanitize({}, valid_themes=valid_themes)
             self._save_locked(defaults)
-            return defaults
+            self._cached_settings = defaults
+            self._cached_sig = self._settings_file_sig()
+            self._cached_valid_themes = valid_frozen
+            return defaults.model_copy(deep=True)
 
     def preview_quality_edge(self, settings: AppSettings | None = None) -> int:
         active = settings if settings is not None else self.get_settings()

@@ -35,10 +35,21 @@ def _q4(val: float) -> float:
 
 
 def _make_cache_key(
-    spec: FilmStockSpec, edits: EditParams, modern_w: float
+    spec: FilmStockSpec, edits: EditParams, film_base_w: float
 ) -> tuple[Any, ...]:
-    """Build cache key covering every parameter affecting hd_curve, tone_presence (no clarity), and grading."""
-    curve_key = tuple((_q4(x), _q4(y)) for x, y in edits.curve_points)
+    """Build cache key covering parameters affecting hd_curve, tone_presence (no clarity), and grading.
+
+    Excludes highlights, shadows, and whites because they apply in the linear recovery stage.
+    """
+    curve_key = tuple(
+        tuple((_q4(x), _q4(y)) for x, y in pts)
+        for pts in (
+            edits.curve_points,
+            edits.curve_points_r,
+            edits.curve_points_g,
+            edits.curve_points_b,
+        )
+    )
     hsl_key = tuple(
         (_q4(edits.hsl[b].hue), _q4(edits.hsl[b].sat), _q4(edits.hsl[b].lum))
         for b in HSL_BANDS
@@ -46,12 +57,9 @@ def _make_cache_key(
     return (
         spec.stock_id,
         _q4(edits.stock_strength),
-        bool(edits.modern_film),
-        _q4(modern_w),
+        str(edits.film_mode),
+        _q4(film_base_w),
         _q4(edits.contrast),
-        _q4(edits.highlights),
-        _q4(edits.shadows),
-        _q4(edits.whites),
         _q4(edits.blacks),
         curve_key,
         _q4(edits.vibrance),
@@ -69,7 +77,7 @@ def _make_cache_key(
 
 
 def _bake_float_luts(
-    spec: FilmStockSpec, edits: EditParams, modern_w: float
+    spec: FilmStockSpec, edits: EditParams, film_base_w: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """Bake read-only float32 vec4-aligned 1D (4096, 4) and 3D (17, 17, 17, 4) LUTs.
 
@@ -82,7 +90,7 @@ def _bake_float_luts(
     x = np.minimum(_SHAPER_HALF * u2 / denom, _LUT_MAX_LIN)
     grid_lin = np.repeat(x[:, None, None], 3, axis=2)  # (4096, 1, 3)
 
-    hd_out = apply_hd_tone_curve(grid_lin, spec, edits.stock_strength, modern_w=modern_w)
+    hd_out = apply_hd_tone_curve(grid_lin, spec, edits.stock_strength, film_base_w=film_base_w)
     toned_out = apply_display_tone_presence(
         hd_out,
         edits,
@@ -118,16 +126,16 @@ def _bake_float_luts(
 
 
 def get_float_luts(
-    spec: FilmStockSpec, edits: EditParams, modern_w: float
+    spec: FilmStockSpec, edits: EditParams, film_base_w: float
 ) -> tuple[np.ndarray, np.ndarray]:
     """Return cached read-only float32 (lut1d_4096x4, lut3d_17x17x17x4) LUTs for GPU shaders."""
-    key = _make_cache_key(spec, edits, modern_w)
+    key = _make_cache_key(spec, edits, film_base_w)
     with _CACHE_LOCK:
         cached = _FLOAT_LUT_CACHE.get(key)
         if cached is not None:
             _FLOAT_LUT_CACHE.move_to_end(key)
             return cached
-    pair = _bake_float_luts(spec, edits, modern_w)
+    pair = _bake_float_luts(spec, edits, film_base_w)
     with _CACHE_LOCK:
         _FLOAT_LUT_CACHE[key] = pair
         _FLOAT_LUT_CACHE.move_to_end(key)
@@ -137,10 +145,10 @@ def get_float_luts(
 
 
 def _bake_luts(
-    spec: FilmStockSpec, edits: EditParams, modern_w: float
+    spec: FilmStockSpec, edits: EditParams, film_base_w: float
 ) -> tuple[np.ndarray, ImageFilter.Color3DLUT]:
     """Bake 4096-entry uint8 per-channel 1D LUT + 17^3 Pillow Color3DLUT."""
-    lut1d_f32, lut3d_f32 = _bake_float_luts(spec, edits, modern_w)
+    lut1d_f32, lut3d_f32 = _bake_float_luts(spec, edits, film_base_w)
     lut1d_u8 = np.ascontiguousarray(
         np.clip(lut1d_f32[:, :3] * np.float32(255.0) + np.float32(0.5), 0.0, 255.0),
         dtype=np.uint8,
@@ -152,15 +160,15 @@ def _bake_luts(
 
 
 def _get_luts(
-    spec: FilmStockSpec, edits: EditParams, modern_w: float
+    spec: FilmStockSpec, edits: EditParams, film_base_w: float
 ) -> tuple[np.ndarray, ImageFilter.Color3DLUT]:
-    key = _make_cache_key(spec, edits, modern_w)
+    key = _make_cache_key(spec, edits, film_base_w)
     with _CACHE_LOCK:
         cached = _LUT_CACHE.get(key)
         if cached is not None:
             _LUT_CACHE.move_to_end(key)
             return cached
-    pair = _bake_luts(spec, edits, modern_w)
+    pair = _bake_luts(spec, edits, film_base_w)
     with _CACHE_LOCK:
         _LUT_CACHE[key] = pair
         _LUT_CACHE.move_to_end(key)
@@ -174,14 +182,14 @@ def fast_film_sim(
     spec: FilmStockSpec,
     edits: EditParams,
     *,
-    modern_w: float,
+    film_base_w: float,
 ) -> np.ndarray:
     """Fast LUT-fused Stage 6 photochemical pass returning C-contiguous uint8 (H, W, 3).
 
     Only call when ``abs(edits.clarity) < 1e-3`` (clarity is spatial and not representable
     in a pointwise 1D/3D LUT). Highlights above 32.0 clamp gracefully without NaN/Inf.
     """
-    lut1d_u8, pil_lut3d = _get_luts(spec, edits, modern_w)
+    lut1d_u8, pil_lut3d = _get_luts(spec, edits, film_base_w)
     srgb_lin = rec2020_to_srgb_with_mix(patch_lin, spec, edits.stock_strength)
 
     pos = np.maximum(
@@ -190,7 +198,7 @@ def fast_film_sim(
     )
     u = pos / (pos + _SHAPER_HALF)
     np.sqrt(u, out=u)
-    idx = (u * np.float32(4095.0)).astype(np.int32)
+    idx = np.rint(u * np.float32(4095.0)).astype(np.int32)
     np.minimum(idx, 4095, out=idx)
     u8 = np.empty(pos.shape, dtype=np.uint8)
     u8[..., 0] = lut1d_u8[idx[..., 0], 0]

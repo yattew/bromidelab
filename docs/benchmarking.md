@@ -1,6 +1,6 @@
 # BromideLab Benchmarking Guide
 
-This document defines BromideLab's manual-only benchmarking, UI health verification, and export fidelity suite.
+This document defines BromideLab's manual-only benchmarking, UI health verification, and export fidelity suite. For the full inventory of active, legacy, soak, ad-hoc, and planned suites, see [benchmark_registry.md](./benchmark_registry.md).
 
 ## Purpose & Manual-Only Policy
 

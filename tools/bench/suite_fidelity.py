@@ -64,7 +64,7 @@ MODE_A_PRESETS: list[tuple[str, dict[str, Any]]] = [
         "portra400_heavy",
         {
             "stock_id": "kodak_portra_400",
-            "modern_film": True,
+            "film_mode": "film_base",
             "clarity": 28.0,
             "sharpening": 25.0,
             "exposure_ev": 0.0,
@@ -487,7 +487,10 @@ def _make_job_spec(
     from bromidelab.contracts import EditParams, JobSpec, SourceFingerprint
 
     st = source_path.stat()
-    edits = EditParams(**_filter_model_fields(EditParams, edit_kwargs))
+    mode_kwargs = dict(edit_kwargs)
+    if "film_mode" in mode_kwargs and "film_mode" not in getattr(EditParams, "model_fields", {}):
+        mode_kwargs["modern_film"] = mode_kwargs.pop("film_mode") == "film_base"
+    edits = EditParams(**_filter_model_fields(EditParams, mode_kwargs))
     rb = getattr(compute, "render_backend", "cpu")
     return JobSpec(
         **_filter_model_fields(

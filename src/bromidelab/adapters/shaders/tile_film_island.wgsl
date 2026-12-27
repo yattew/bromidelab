@@ -47,18 +47,31 @@ fn smoothstep_clamped(edge0: f32, edge1: f32, x: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
+fn sanitize_nonfinite(v: f32, pos_inf: f32, neg_inf: f32) -> f32 {
+    let bits = bitcast<u32>(v);
+    if ((bits & 0x7f800000u) == 0x7f800000u) {
+        if ((bits & 0x007fffffu) != 0u) {
+            return 0.0; // NaN -> 0
+        }
+        return select(pos_inf, neg_inf, (bits & 0x80000000u) != 0u);
+    }
+    return v;
+}
+
 fn reflect_index(idx: i32, size: i32) -> u32 {
     // Matches OpenCV cv2.BORDER_REFLECT: fedcba|abcdefgh|hgfedcb
     if (size <= 1) {
         return 0u;
     }
     var i = idx;
-    if (i < 0) {
-        i = -i - 1;
-    } else if (i >= size) {
-        i = 2 * size - 1 - i;
+    while (i < 0 || i >= size) {
+        if (i < 0) {
+            i = -i - 1;
+        } else {
+            i = 2 * size - 1 - i;
+        }
     }
-    return u32(clamp(i, 0, size - 1));
+    return u32(i);
 }
 
 fn sample_bilinear_veil(
@@ -190,7 +203,11 @@ fn tone_dehaze_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let in_x = gid.x + u_tone.tile_offsets.x;
     let in_y = gid.y + u_tone.tile_offsets.y;
     let in_idx = (in_y * in_w + in_x) * 3u;
-    var rgb = vec3<f32>(b_in_rgb[in_idx], b_in_rgb[in_idx + 1u], b_in_rgb[in_idx + 2u]);
+    var rgb = vec3<f32>(
+        sanitize_nonfinite(b_in_rgb[in_idx], 64.0, 0.0),
+        sanitize_nonfinite(b_in_rgb[in_idx + 1u], 64.0, 0.0),
+        sanitize_nonfinite(b_in_rgb[in_idx + 2u], 64.0, 0.0),
+    );
 
     // WB / EV linear gains
     rgb = rgb * u_tone.wb_gains.xyz;
@@ -262,9 +279,11 @@ fn sharp_init_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let idx = gid.y * sw + gid.x;
     var rgb = b_sh_rgb_in[idx].xyz;
     // Match CPU nan_to_num(nan=0.0, posinf=64.0, neginf=0.0)
-    if (rgb.r != rgb.r) { rgb.r = 0.0; }
-    if (rgb.g != rgb.g) { rgb.g = 0.0; }
-    if (rgb.b != rgb.b) { rgb.b = 0.0; }
+    rgb = vec3<f32>(
+        sanitize_nonfinite(rgb.r, 64.0, 0.0),
+        sanitize_nonfinite(rgb.g, 64.0, 0.0),
+        sanitize_nonfinite(rgb.b, 64.0, 0.0),
+    );
     rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(64.0));
     let y_lin = max(0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b, 1e-5);
     b_sh_y[idx] = y_lin;
@@ -537,9 +556,11 @@ fn sharp_finish_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let dy = y_final - y_lin;
 
     var rgb = b_f_rgb_in[sidx].xyz;
-    if (rgb.r != rgb.r) { rgb.r = 0.0; }
-    if (rgb.g != rgb.g) { rgb.g = 0.0; }
-    if (rgb.b != rgb.b) { rgb.b = 0.0; }
+    rgb = vec3<f32>(
+        sanitize_nonfinite(rgb.r, 64.0, 0.0),
+        sanitize_nonfinite(rgb.g, 64.0, 0.0),
+        sanitize_nonfinite(rgb.b, 64.0, 0.0),
+    );
     rgb = clamp(rgb, vec3<f32>(0.0), vec3<f32>(64.0));
     b_f_out[gid.y * tw + gid.x] = vec4<f32>(max(rgb + vec3<f32>(dy), vec3<f32>(0.0)), 1.0);
 }
@@ -634,9 +655,11 @@ fn film_lut_pack_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let idx = gid.y * tw + gid.x;
     var rec = b_film_in[idx].xyz;
-    if (rec.r != rec.r) { rec.r = 0.0; }
-    if (rec.g != rec.g) { rec.g = 0.0; }
-    if (rec.b != rec.b) { rec.b = 0.0; }
+    rec = vec3<f32>(
+        sanitize_nonfinite(rec.r, 64.0, -64.0),
+        sanitize_nonfinite(rec.g, 64.0, -64.0),
+        sanitize_nonfinite(rec.b, 64.0, -64.0),
+    );
     rec = clamp(rec, vec3<f32>(-64.0), vec3<f32>(64.0));
 
     // Exact _REC2020_TO_SRGB conversion

@@ -73,6 +73,7 @@ class TileCtx:
     render_backend: Any = None
     lin_core_key: tuple[Any, ...] = ()
     post_optics_key: tuple[Any, ...] = ()
+    chroma_sigmas: tuple[float, float] | None = None
 
 
 class RenderEngine(Protocol):

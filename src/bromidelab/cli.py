@@ -85,17 +85,17 @@ def render(
     stock: str = typer.Option("kodak_gold_200", "--stock", "-s", help="Film simulation ID."),
     out: Path = typer.Option(Path("out"), "--out", "-o", help="Output directory."),
     fmt: Literal["jpeg", "png", "tiff", "webp"] = typer.Option("jpeg", "--format", "-f", help="Export format."),
-    quality: int = typer.Option(96, "--quality", "-q", help="JPEG/WebP quality (1-100)."),
-    max_edge: int | None = typer.Option(None, "--max-edge", help="Optional maximum output edge in pixels."),
+    quality: int = typer.Option(96, "--quality", "-q", min=1, max=100, help="JPEG/WebP quality (1-100)."),
+    max_edge: int | None = typer.Option(None, "--max-edge", min=64, max=16384, help="Optional maximum output edge in pixels."),
     ev: float = typer.Option(0.0, "--ev", help="Exposure shift (-3.0..+3.0 EV)."),
-    modern: bool = typer.Option(False, "--modern/--accurate", help="Modern Film refined recreation vs. Accurate analog."),
+    film_base: bool = typer.Option(False, "--film-base/--film-sim", help="Film-Base clean filmic starting point (no halation/bloom) vs. Film-Sim full analog emulation."),
     chroma_nr: float | None = typer.Option(None, "--chroma-nr", help="Chroma noise reduction (0-100)."),
     luma_nr: float | None = typer.Option(None, "--luma-nr", help="Luminance noise reduction (0-100)."),
-    auto_nr: bool = typer.Option(False, "--auto-nr/--no-auto-nr", help="Auto-enable noise-calibrated OIDN + wavelet NR."),
+    auto_nr: bool | None = typer.Option(None, "--auto-nr/--no-auto-nr", help="Auto-enable noise-calibrated OIDN + wavelet NR."),
     device: ComputeDeviceMode = typer.Option("auto", "--device", help="Compute device mode: auto, metal, cpu."),
     gpu: bool = typer.Option(False, "--gpu", help="Force WebGPU (wgpu) render backend when supported."),
     cpu: bool = typer.Option(False, "--cpu", help="Force CPU render backend."),
-    max_threads: int = typer.Option(0, "--max-threads", help="Thread cap (0 = default)."),
+    max_threads: int = typer.Option(0, "--max-threads", min=0, max=64, help="Thread cap (0 = default)."),
 ) -> None:
     """Render a file or folder through the BromideLab aligned 9-stage pipeline."""
     if not source.exists():
@@ -121,7 +121,8 @@ def render(
         max_threads=max(0, int(max_threads)),
         render_backend=render_backend,
     )
-    use_auto_nr = auto_nr or (modern and chroma_nr is None and luma_nr is None)
+    film_mode = "film_base" if film_base else "film_sim"
+    use_auto_nr = auto_nr if auto_nr is not None else (film_base and chroma_nr is None and luma_nr is None)
     base_dir = source.parent if source.is_file() else source
     project_id = make_project_id(base_dir)
 
@@ -137,13 +138,13 @@ def render(
         c_nr = float(chroma_nr or 0.0)
         l_nr = float(luma_nr or 0.0)
         if use_auto_nr and chroma_nr is None and luma_nr is None:
-            c_nr, l_nr = recommend_nr_for_sigma(analysis.noise_sigma, modern_film=modern)
+            c_nr, l_nr = recommend_nr_for_sigma(analysis.noise_sigma, film_mode=film_mode)
 
         edits = EditParams.sanitize(
             {
                 "stock_id": stock,
                 "exposure_ev": ev,
-                "modern_film": modern,
+                "film_mode": film_mode,
                 "chroma_nr": c_nr,
                 "luma_nr": l_nr,
             }
@@ -182,10 +183,15 @@ def render(
             max_edge=max_edge,
             compute=compute,
         )
-        output = render_job(job, decoded=decoded, analysis=analysis)
         tmp = dest.with_name(f".{dest.name}.tmp.{os.getpid()}")
         try:
-            tmp.write_bytes(output.encoded_bytes)
+            output = render_job(job, decoded=decoded, analysis=analysis)
+            if not output.encoded_bytes:
+                raise RuntimeError(f"Empty render output for {path.name}")
+            with tmp.open("wb") as fh:
+                fh.write(output.encoded_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, dest)
         except Exception:
             tmp.unlink(missing_ok=True)
@@ -232,14 +238,32 @@ def ui(
 
 
 def _brand_macos_electron_bundle(electron_dir: Path) -> None:
-    """Ensure the Electron macOS bundle displays 'BromideLab' instead of 'Electron' in the menu bar."""
+    """Ensure the Electron macOS bundle displays 'BromideLab' instead of 'Electron'."""
     if sys.platform != "darwin":
         return
-    bundle = electron_dir / "node_modules" / "electron" / "dist" / "Electron.app"
-    plist_path = bundle / "Contents" / "Info.plist"
-    if not plist_path.exists():
-        return
+    dist_dir = electron_dir / "node_modules" / "electron" / "dist"
+    electron_app = dist_dir / "Electron.app"
+    branded_app = dist_dir / "BromideLab.app"
+    path_txt = electron_dir / "node_modules" / "electron" / "path.txt"
+    changed = False
     try:
+        if electron_app.exists() and not branded_app.exists():
+            electron_app.rename(branded_app)
+            changed = True
+        bundle = branded_app if branded_app.exists() else electron_app
+        plist_path = bundle / "Contents" / "Info.plist"
+        if not plist_path.exists():
+            return
+        macos_dir = bundle / "Contents" / "MacOS"
+        exec_name = "Electron"
+        if bundle == branded_app:
+            old_exec = macos_dir / "Electron"
+            new_exec = macos_dir / "BromideLab"
+            if old_exec.exists() and not new_exec.exists():
+                old_exec.rename(new_exec)
+                changed = True
+            if new_exec.exists():
+                exec_name = "BromideLab"
         with plist_path.open("rb") as f:
             plist = plistlib.load(f)
         desired = {
@@ -247,13 +271,19 @@ def _brand_macos_electron_bundle(electron_dir: Path) -> None:
             "CFBundleDisplayName": "BromideLab",
             "CFBundleIdentifier": "com.bromidelab.desktop",
             "CFBundleIconFile": "bromidelab",
+            "CFBundleExecutable": exec_name,
         }
-        changed = False
         if any(plist.get(k) != v for k, v in desired.items()):
             plist.update(desired)
             with plist_path.open("wb") as f:
                 plistlib.dump(plist, f, sort_keys=False)
             changed = True
+        rel_exec = f"{bundle.name}/Contents/MacOS/{exec_name}"
+        if (dist_dir / rel_exec).exists():
+            cur_rel = path_txt.read_text(encoding="utf-8") if path_txt.exists() else ""
+            if cur_rel != rel_exec:
+                path_txt.write_text(rel_exec, encoding="utf-8")
+                changed = True
         icon_src = electron_dir / "assets" / "icon.icns"
         res_dir = bundle / "Contents" / "Resources"
         if icon_src.is_file() and res_dir.is_dir():

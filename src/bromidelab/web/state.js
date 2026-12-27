@@ -284,6 +284,10 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
         }
       }
       p.urls = merged;
+    } else if (Array.isArray(clearMissingKeys) && p.urls) {
+      const merged = { ...p.urls };
+      for (const key of clearMissingKeys) delete merged[key];
+      p.urls = merged;
     }
     if (serverState && typeof serverState === "object") {
       p.state = serverState;
@@ -396,6 +400,8 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
           }
         } catch (err) {
           if (err && err.isConflict) {
+            slot.dirty = false;
+            slot.gestureId = null;
             state.sessionConflict = { message: err.message, reason: "conflict" };
             if (onConflict) onConflict(state.sessionConflict);
             break;
@@ -479,6 +485,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
           photoRev: Number.isFinite(resp.photo_rev) ? resp.photo_rev : null,
           urls: resp.urls || null,
           serverState: resp.state || null,
+          clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
         });
         setUndoMeta(photoId, resp.can_undo, resp.can_redo);
         if (onPhotoUpdated) onPhotoUpdated(photoId, { resp, fromUndo: true, actionSeq: reqActionSeq });
@@ -519,6 +526,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
           photoRev: Number.isFinite(resp.photo_rev) ? resp.photo_rev : null,
           urls: resp.urls || null,
           serverState: resp.state || null,
+          clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
         });
         setUndoMeta(photoId, resp.can_undo, resp.can_redo);
         if (onPhotoUpdated) onPhotoUpdated(photoId, { resp, fromRedo: true, actionSeq: reqActionSeq });

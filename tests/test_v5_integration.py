@@ -290,6 +290,7 @@ class TestEndToEndV5(unittest.TestCase):
         env = dict(os.environ)
         env["PYTHONUNBUFFERED"] = "1"
         env["BROMIDELAB_CACHE_DIR"] = str(self.cache_dir)
+        env["BROMIDELAB_DISABLE_BASE_CACHE"] = "1"
         self.proc = subprocess.Popen(
             [
                 sys.executable,
@@ -543,7 +544,10 @@ class TestEndToEndV5(unittest.TestCase):
 
         # 11. Remove project deregisters WITHOUT deleting photos on disk!
         st, rm, _ = _http_json(
-            self.base_url, "POST", "/api/projects/remove", {"folder_path": str(self.photos_dir)}
+            self.base_url,
+            "POST",
+            "/api/projects/remove",
+            {"folder_path": str(self.photos_dir), "session_token": tok2},
         )
         self.assertEqual(st, 200, rm)
         self.assertTrue(rm["removed"])
@@ -585,7 +589,7 @@ class TestRealRawPipeline(unittest.TestCase):
                 worker_epoch=1,
                 session_epoch=1,
                 photo_rev=1,
-                edits=EditParams(stock_id="kodak_gold_200", modern_film=True, exposure_ev=0.3, bloom=20.0, halation=15.0, vignette=-20.0),
+                edits=EditParams(stock_id="kodak_gold_200", film_mode="film_base", exposure_ev=0.3, bloom=20.0, halation=15.0, vignette=-20.0),
                 quality_edge=960,
                 compute=ComputeProfile(device="auto", max_threads=0),
             )
@@ -604,6 +608,7 @@ class TestCropCompareAndSteakLunchE2E(unittest.TestCase):
         env = dict(os.environ)
         env["PYTHONUNBUFFERED"] = "1"
         env["BROMIDELAB_CACHE_DIR"] = str(cache_dir)
+        env["BROMIDELAB_DISABLE_BASE_CACHE"] = "1"
         proc = subprocess.Popen(
             [
                 sys.executable, "-m", "bromidelab.cli", "ui",
@@ -852,6 +857,7 @@ class TestCropCompareAndSteakLunchE2E(unittest.TestCase):
             base_url = f"http://127.0.0.1:{port}"
             env = dict(os.environ)
             env["PYTHONUNBUFFERED"] = "1"
+            env["BROMIDELAB_DISABLE_BASE_CACHE"] = "1"
             env.pop("BROMIDELAB_CACHE_DIR", None)
             proc = subprocess.Popen(
                 [

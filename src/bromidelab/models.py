@@ -1110,7 +1110,7 @@ class EditParams(BaseModel):
     # Core Film Simulation
     stock_id: str = "neutral"
     stock_strength: float = Field(default=1.0, ge=0.0, le=1.5)
-    modern_film: bool = False
+    film_mode: Literal["film_base", "film_sim"] = "film_sim"
 
     # White Balance
     wb_temp_k: float = Field(default=0.0, ge=-2000.0, le=2000.0)
@@ -1124,8 +1124,11 @@ class EditParams(BaseModel):
     whites: float = Field(default=0.0, ge=-100.0, le=100.0)
     blacks: float = Field(default=0.0, ge=-100.0, le=100.0)
 
-    # Interactive Point Tone Curve
+    # Interactive Point Tone Curves (Master RGB + per-channel R/G/B)
     curve_points: list[tuple[float, float]] = Field(default_factory=lambda: list(DEFAULT_CURVE_POINTS))
+    curve_points_r: list[tuple[float, float]] = Field(default_factory=lambda: list(DEFAULT_CURVE_POINTS))
+    curve_points_g: list[tuple[float, float]] = Field(default_factory=lambda: list(DEFAULT_CURVE_POINTS))
+    curve_points_b: list[tuple[float, float]] = Field(default_factory=lambda: list(DEFAULT_CURVE_POINTS))
 
     # Presence & Detail (zero grain)
     clarity: float = Field(default=0.0, ge=-100.0, le=100.0)
@@ -1170,18 +1173,34 @@ class EditParams(BaseModel):
     @classmethod
     def sanitize(cls, raw: dict) -> "EditParams":
         """Parse and defensively clamp all numeric develop fields, ignoring legacy grain/AI keys."""
-        data = dict(raw)
+        def _finite_float(value: object, default: float) -> float:
+            try:
+                num = float(value)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return default
+            return num if math.isfinite(num) else default
+
+        data = {k: v for k, v in raw.items() if v is not None}
         if data.get("stock_id") not in STOCK_SPECS:
             data["stock_id"] = "neutral"
 
+        curve_fields = ("curve_points", "curve_points_r", "curve_points_g", "curve_points_b")
         for name, field in cls.model_fields.items():
-            if name not in data or data[name] is None or name in ("hsl", "curve_points", "rotate_90", "flip_h", "stock_id", "crop_aspect", "modern_film"):
+            if name not in data or name in ("hsl", *curve_fields, "rotate_90", "flip_h", "stock_id", "crop_aspect", "film_mode"):
                 continue
             lo = next((m.ge for m in field.metadata if hasattr(m, "ge")), None)
             hi = next((m.le for m in field.metadata if hasattr(m, "le")), None)
             if lo is None and hi is None:
                 continue
-            val = float(data[name])
+            default_val = float(field.default) if isinstance(field.default, (int, float)) else 0.0
+            try:
+                val = float(data[name])
+            except (TypeError, ValueError):
+                data[name] = default_val
+                continue
+            if not math.isfinite(val):
+                data[name] = default_val
+                continue
             if "_hue" in name:
                 val = val % 360.0
             if lo is not None:
@@ -1191,41 +1210,42 @@ class EditParams(BaseModel):
             data[name] = val
 
         # Normalize rotate_90
-        r90 = int(data.get("rotate_90", 0)) % 360
+        r90 = int(_finite_float(data.get("rotate_90", 0), 0.0)) % 360
         data["rotate_90"] = (round(r90 / 90) * 90) % 360
 
         # Clamp crop rectangle cleanly within [0..1]
-        cx = max(0.0, min(0.95, float(data.get("crop_x", 0.0))))
-        cy = max(0.0, min(0.95, float(data.get("crop_y", 0.0))))
-        cw = max(0.05, min(1.0 - cx, float(data.get("crop_w", 1.0))))
-        ch = max(0.05, min(1.0 - cy, float(data.get("crop_h", 1.0))))
+        cx = max(0.0, min(0.95, _finite_float(data.get("crop_x", 0.0), 0.0)))
+        cy = max(0.0, min(0.95, _finite_float(data.get("crop_y", 0.0), 0.0)))
+        cw = max(0.05, min(1.0 - cx, _finite_float(data.get("crop_w", 1.0), 1.0)))
+        ch = max(0.05, min(1.0 - cy, _finite_float(data.get("crop_h", 1.0), 1.0)))
         data["crop_x"], data["crop_y"], data["crop_w"], data["crop_h"] = cx, cy, cw, ch
 
-        # Normalize curve_points sorted & monotonically bounded
-        raw_pts = data.get("curve_points") or DEFAULT_CURVE_POINTS
-        pts: list[tuple[float, float]] = []
-        for pt in raw_pts:
-            if isinstance(pt, (list, tuple)) and len(pt) == 2:
-                px = max(0.0, min(1.0, float(pt[0])))
-                py = max(0.0, min(1.0, float(pt[1])))
-                pts.append((px, py))
-        if len(pts) < 2:
-            pts = list(DEFAULT_CURVE_POINTS)
-        else:
-            pts.sort(key=lambda t: t[0])
-            pts[0] = (0.0, pts[0][1])
-            pts[-1] = (1.0, pts[-1][1])
-            deduped: list[tuple[float, float]] = [pts[0]]
-            for px, py in pts[1:]:
-                if px > deduped[-1][0] + 0.015:
-                    deduped.append((px, py))
-            if deduped[-1][0] < 1.0:
-                if len(deduped) >= 2 and 1.0 - deduped[-1][0] < 0.02:
-                    deduped[-1] = (1.0, pts[-1][1])
-                else:
-                    deduped.append((1.0, pts[-1][1]))
-            pts = deduped
-        data["curve_points"] = pts
+        # Normalize master and per-channel tone curves sorted & monotonically bounded
+        for ckey in curve_fields:
+            raw_pts = data.get(ckey) or DEFAULT_CURVE_POINTS
+            pts: list[tuple[float, float]] = []
+            for pt in raw_pts:
+                if isinstance(pt, (list, tuple)) and len(pt) == 2:
+                    px = max(0.0, min(1.0, _finite_float(pt[0], 0.0)))
+                    py = max(0.0, min(1.0, _finite_float(pt[1], 0.0)))
+                    pts.append((px, py))
+            if len(pts) < 2:
+                pts = list(DEFAULT_CURVE_POINTS)
+            else:
+                pts.sort(key=lambda t: t[0])
+                pts[0] = (0.0, pts[0][1])
+                pts[-1] = (1.0, pts[-1][1])
+                deduped: list[tuple[float, float]] = [pts[0]]
+                for px, py in pts[1:]:
+                    if px > deduped[-1][0] + 0.015:
+                        deduped.append((px, py))
+                if deduped[-1][0] < 1.0:
+                    if len(deduped) >= 2 and 1.0 - deduped[-1][0] < 0.02:
+                        deduped[-1] = (1.0, pts[-1][1])
+                    else:
+                        deduped.append((1.0, pts[-1][1]))
+                pts = deduped
+            data[ckey] = pts
 
         # Ensure all 8 HSL bands exist and are clamped
         raw_hsl = data.get("hsl") if isinstance(data.get("hsl"), dict) else {}
@@ -1236,14 +1256,14 @@ class EditParams(BaseModel):
                 bdata = bdata.model_dump()
             if isinstance(bdata, dict):
                 hsl_clean[band] = HslBandAdjust(
-                    hue=max(-30.0, min(30.0, float(bdata.get("hue", 0.0)))),
-                    sat=max(-100.0, min(100.0, float(bdata.get("sat", 0.0)))),
-                    lum=max(-100.0, min(100.0, float(bdata.get("lum", 0.0)))),
+                    hue=max(-30.0, min(30.0, _finite_float(bdata.get("hue", 0.0), 0.0))),
+                    sat=max(-100.0, min(100.0, _finite_float(bdata.get("sat", 0.0), 0.0))),
+                    lum=max(-100.0, min(100.0, _finite_float(bdata.get("lum", 0.0), 0.0))),
                 )
             else:
                 hsl_clean[band] = HslBandAdjust()
         data["hsl"] = hsl_clean
-        data["modern_film"] = bool(data.get("modern_film", False))
+        data["film_mode"] = "film_base" if data.get("film_mode") == "film_base" else "film_sim"
 
         return cls.model_validate(data)
 

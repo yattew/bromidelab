@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 import math
 from pathlib import Path
+import threading
 import time
 from typing import Any
 
@@ -43,17 +45,21 @@ from bromidelab.pipeline.kernels import (
     apply_linear_tone_recovery_and_dehaze,
     apply_stock_channel_mix,
     apply_vignette,
+    bloom_halation_active,
     compute_dehaze_maps,
     compute_scene_telemetry,
     compute_wb_exposure_gains,
     downsample_proxy,
     effective_clarity,
     estimate_noise_sigma,
-    modern_weight,
+    film_base_weight,
     precompute_clarity_coarse,
     rec2020_to_soft_srgb_linear,
 )
 
+log = logging.getLogger("bromidelab.runner")
+
+_DEFAULT_DENOISER_LOCK = threading.Lock()
 _DEFAULT_DENOISER: DenoiserPort | None = None
 _DEFAULT_CODEC = PillowCodec()
 
@@ -61,7 +67,9 @@ _DEFAULT_CODEC = PillowCodec()
 def _get_default_denoiser() -> DenoiserPort:
     global _DEFAULT_DENOISER
     if _DEFAULT_DENOISER is None:
-        _DEFAULT_DENOISER = make_denoiser("oidn_subgrid")
+        with _DEFAULT_DENOISER_LOCK:
+            if _DEFAULT_DENOISER is None:
+                _DEFAULT_DENOISER = make_denoiser("oidn_subgrid")
     return _DEFAULT_DENOISER
 
 
@@ -133,7 +141,10 @@ def decode_source(
         source_path,
         half_size=half_size,
         cancel=cancel,
-        use_gpu_demosaic=(compute.render_backend == "wgpu"),
+        use_gpu_demosaic=(
+            compute.render_backend == "wgpu"
+            or (compute.render_backend == "auto" and wgpu_backend is not None)
+        ),
         wgpu_backend=wgpu_backend,
     )
 
@@ -272,6 +283,53 @@ def _build_inverse_affine_out_to_patch(
     return np.array([[m00, m01, m02], [m10, m11, m12]], dtype=np.float64)
 
 
+_GPU_ROUTE_KINDS = frozenset(
+    ("export", "preview", "original_preview", "roi", "switching_preview", "preview_uncropped")
+)
+
+
+def _prepare_gpu_job(job: JobSpec) -> JobSpec | None:
+    """Adapt a JobSpec so render_export_gpu matches runner.py geometry and edits exactly.
+
+    Returns None when the job has a combination render_export_gpu cannot match
+    verbatim (for example roi with a smaller job.max_edge than roi.max_edge).
+    """
+    if job.kind not in _GPU_ROUTE_KINDS:
+        return None
+    updates: dict[str, Any] = {}
+    if job.compute.render_backend == "auto":
+        updates["compute"] = job.compute.model_copy(update={"render_backend": "wgpu"})
+    if job.kind == "export":
+        return job.model_copy(update=updates) if updates else job
+
+    if job.kind == "original_preview":
+        updates["edits"] = neutral_edits_preserving_geometry(job.edits)
+        if job.roi is not None:
+            updates["roi"] = job.roi.model_copy(update={"apply_crop": bool(job.apply_crop)})
+    elif job.kind == "preview_uncropped":
+        updates["apply_crop"] = False
+        if job.roi is not None:
+            updates["roi"] = job.roi.model_copy(update={"apply_crop": False})
+
+    if job.roi is not None:
+        target_edge = max(64, int(job.roi.max_edge))
+        if job.max_edge is not None and int(job.max_edge) < target_edge:
+            # runner.py renders ROI at roi.max_edge then downscales on encode.
+            return None
+        updates["max_edge"] = target_edge
+    else:
+        if job.max_edge is not None and int(job.max_edge) < 64:
+            return None
+        target_edge = (
+            int(job.quality_edge)
+            if job.max_edge is None
+            else min(int(job.quality_edge), int(job.max_edge))
+        )
+        updates["max_edge"] = max(64, target_edge)
+
+    return job.model_copy(update=updates) if updates else job
+
+
 def render_job(
     job: JobSpec,
     *,
@@ -283,28 +341,46 @@ def render_job(
     codec: CodecPort | None = None,
     wgpu_backend: Any | None = None,
     pre_denoised: np.ndarray | None = None,
+    on_denoised: Callable[[np.ndarray], None] | None = None,
 ) -> StageOutput:
     """Execute the strict aligned 9-stage atomic pipeline for one JobSpec."""
-    if (
-        job.kind == "export"
-        and wgpu_backend is not None
-        and job.compute.render_backend == "wgpu"
-    ):
-        from bromidelab.pipeline.export_gpu import render_export_gpu
+    if wgpu_backend is not None and job.compute.render_backend != "cpu":
+        gpu_job = _prepare_gpu_job(job)
+        if gpu_job is not None:
+            from bromidelab.pipeline.export_gpu import render_export_gpu
 
-        gpu_out = render_export_gpu(
-            job,
-            decoded=decoded,
-            analysis=analysis,
-            cancel=cancel,
-            on_progress=on_progress,
-            denoiser=denoiser,
-            codec=codec,
-            wgpu_backend=wgpu_backend,
-            pre_denoised=pre_denoised,
-        )
-        if gpu_out is not None:
-            return gpu_out
+            gpu_pre_denoised = (
+                pre_denoised
+                if (
+                    job.kind == "export"
+                    or gpu_job.edits.chroma_nr > 1e-3
+                    or gpu_job.edits.luma_nr > 1e-3
+                )
+                else None
+            )
+            gpu_handoff: dict[str, Any] = {}
+            gpu_out = render_export_gpu(
+                gpu_job,
+                decoded=decoded,
+                analysis=analysis,
+                cancel=cancel,
+                on_progress=on_progress,
+                denoiser=denoiser,
+                codec=codec,
+                wgpu_backend=wgpu_backend,
+                pre_denoised=gpu_pre_denoised,
+                handoff=gpu_handoff,
+                on_denoised=on_denoised,
+            )
+            if gpu_out is not None:
+                return gpu_out
+            if pre_denoised is None and "pre_denoised" in gpu_handoff:
+                pre_denoised = gpu_handoff["pre_denoised"]
+            log.warning(
+                "GPU render returned None for %s job %s; falling back to CPU",
+                job.kind,
+                job.job_id,
+            )
 
     apply_thread_cap(job.compute)
     active_denoiser = denoiser or _get_default_denoiser()
@@ -319,7 +395,7 @@ def render_job(
         else:
             effective_apply_crop = job.roi.apply_crop if job.roi is not None else job.apply_crop
     spec = get_stock_spec(edits.stock_id)
-    mod_w = modern_weight(edits)
+    fb_w = film_base_weight(edits)
     stage_ms: dict[str, float] = {}
 
     orig_w = int(analysis.orig_w or decoded.width)
@@ -418,8 +494,7 @@ def render_job(
             or edits.luma_nr > 1e-3
             or edits.sharpening > 1e-3
             or abs(effective_clarity(edits)) > 1e-3
-            or edits.bloom > 1e-3
-            or edits.halation > 1e-3
+            or bloom_halation_active(edits)
             or abs(edits.dehaze) > 1e-3
         )
         if has_spatial_ops:
@@ -489,6 +564,13 @@ def render_job(
     ):
         patch = np.ascontiguousarray(pre_denoised, dtype=np.float32)
     elif edits.chroma_nr > 1e-3 or edits.luma_nr > 1e-3:
+        chroma_sigmas: tuple[float, float] | None = None
+        if edits.chroma_nr > 1e-3:
+            from bromidelab.adapters.gpu_wavelets import estimate_chroma_sigmas
+
+            chroma_sigmas = estimate_chroma_sigmas(
+                decoded.linear_rec2020, noise_sigma=noise_sigma
+            )
         patch = active_denoiser.denoise(
             patch,
             chroma_nr=edits.chroma_nr,
@@ -498,7 +580,10 @@ def render_job(
             compute=job.compute,
             cancel=cancel,
             wgpu_backend=wgpu_backend,
+            chroma_sigmas=chroma_sigmas,
         )
+        if on_denoised is not None:
+            on_denoised(patch)
     stage_ms["denoise"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ---- Stage 5: tone_color (linear WB/exposure + tone recovery + dehaze with full-frame maps) ----
@@ -526,7 +611,7 @@ def render_job(
         patch,
         edits.sharpening,
         is_proxy=is_proxy,
-        modern_w=mod_w,
+        film_base_w=fb_w,
         noise_sigma=noise_sigma,
         fast_mode=(job.kind != "export"),
     )
@@ -538,7 +623,7 @@ def render_job(
     _check_cancel(cancel, "film_sim")
     _emit_progress(on_progress, 0.74, "film_sim")
     if job.kind != "export" and abs(effective_clarity(edits)) < 1e-3:
-        out_u8 = fast_film_sim(patch, spec, edits, modern_w=mod_w)
+        out_u8 = fast_film_sim(patch, spec, edits, film_base_w=fb_w)
         del patch
     else:
         clarity_coarse = precompute_clarity_coarse(patch, spec, edits, ref_width=ref_width)
@@ -555,7 +640,7 @@ def render_job(
             srgb_lin = apply_stock_channel_mix(
                 rec2020_to_soft_srgb_linear(patch[sy0:sy1]), spec, edits.stock_strength
             )
-            srgb_curve = apply_hd_tone_curve(srgb_lin, spec, edits.stock_strength, modern_w=mod_w)
+            srgb_curve = apply_hd_tone_curve(srgb_lin, spec, edits.stock_strength, film_base_w=fb_w)
             srgb_toned = apply_display_tone_presence(
                 srgb_curve,
                 edits,
@@ -589,10 +674,26 @@ def render_job(
         and out_w == inner_w
         and out_h == inner_h
     )
+    is_identity_warp = (
+        abs(edits.rotate_deg) < 1e-4
+        and job.roi is None
+        and cx0_px == 0
+        and cy0_px == 0
+        and px0 == 0
+        and py0 == 0
+        and px1 == wo
+        and py1 == ho
+        and inner_w == wo
+        and inner_h == ho
+        and out_w == out_u8.shape[1]
+        and out_h == out_u8.shape[0]
+    )
     if is_exact_slice:
         sx0 = cx0_px + fx0 - px0
         sy0 = cy0_px + fy0 - py0
         cropped_u8 = np.ascontiguousarray(out_u8[sy0 : sy0 + inner_h, sx0 : sx0 + inner_w])
+    elif is_identity_warp:
+        cropped_u8 = np.ascontiguousarray(out_u8)
     else:
         m_inv = _build_inverse_affine_out_to_patch(
             out_w=out_w,
@@ -641,6 +742,7 @@ def render_job(
         quality=job.fmt_quality,
         exif_bytes=decoded.exif_bytes,
         max_edge=job.max_edge,
+        subsampling=2 if job.kind == "thumb" else 0,
     )
     stage_ms["encode"] = round((time.perf_counter() - t0) * 1000.0, 2)
     _emit_progress(on_progress, 1.0, "done")

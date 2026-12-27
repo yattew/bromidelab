@@ -5,11 +5,14 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
+import hashlib
 import json
 import logging
 import os
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import threading
 import time
 from typing import Any
@@ -32,6 +35,15 @@ logger = logging.getLogger("bromidelab.projects")
 
 MAX_RECENT_PROJECTS = 25
 PREVIEW_THUMB_LRU_LIMIT = 128
+PREVIEW_THUMB_LRU_MAX_BYTES = 96 * 1024 * 1024
+_MAX_DIRECT_PREVIEW_BYTES = 24 * 1024 * 1024
+_PICKER_THUMB_MAX_EDGE = 320
+_PICKER_THUMB_DIRECT_MAX_BYTES = 256 * 1024
+_PICKER_THUMB_DISK_MAX_FILES = 2000
+_PICKER_THUMB_TIMEOUT_S = 10.0
+_PICKER_THUMB_SUBPROCESS_EXTS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"})
+_MIN_EXIF_THUMB_BYTES = 1024
+_MAX_EXIF_THUMB_BYTES = 512 * 1024
 _RAW_SCAN_BYTES = 12 * 1024 * 1024
 _MAX_EMBEDDED_JPEG_BYTES = 16 * 1024 * 1024
 _MIN_EMBEDDED_JPEG_BYTES = 4 * 1024
@@ -375,11 +387,115 @@ def _scan_raw_for_jpeg_bytes(path: Path) -> bytes | None:
     return best
 
 
-def extract_embedded_preview_bytes(path: Path) -> tuple[bytes, str] | None:
+def _extract_jpeg_exif_thumbnail(path: Path) -> bytes | None:
+    """Extract embedded APP1 EXIF IFD1 JPEG thumbnail via seek() (pure Python)."""
+    try:
+        with path.open("rb") as fh:
+            if fh.read(2) != b"\xff\xd8":
+                return None
+            for _ in range(128):
+                b = fh.read(1)
+                if b != b"\xff":
+                    return None
+                while b == b"\xff":
+                    b = fh.read(1)
+                    if not b:
+                        return None
+                marker = b[0]
+                if marker in (0xD9, 0xDA):  # EOI / SOS
+                    return None
+                if marker in (0x01, 0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7):
+                    continue
+                len_bytes = fh.read(2)
+                if len(len_bytes) < 2:
+                    return None
+                seg_len = (len_bytes[0] << 8) | len_bytes[1]
+                if seg_len < 2:
+                    return None
+                payload_len = seg_len - 2
+                if marker != 0xE1 or payload_len < 14:
+                    fh.seek(payload_len, os.SEEK_CUR)
+                    continue
+                seg = fh.read(payload_len)
+                if len(seg) < payload_len:
+                    return None
+                if not seg.startswith(b"Exif\x00\x00"):
+                    continue
+                tiff = seg[6:]
+                if len(tiff) < 8:
+                    return None
+                bo = tiff[:2]
+                if bo == b"II":
+                    endian = "<"
+                elif bo == b"MM":
+                    endian = ">"
+                else:
+                    return None
+                if struct.unpack_from(f"{endian}H", tiff, 2)[0] != 42:
+                    return None
+                ifd0 = struct.unpack_from(f"{endian}I", tiff, 4)[0]
+                if ifd0 <= 0 or ifd0 + 2 > len(tiff):
+                    return None
+                (cnt0,) = struct.unpack_from(f"{endian}H", tiff, ifd0)
+                if cnt0 > 512 or ifd0 + 2 + cnt0 * 12 + 4 > len(tiff):
+                    return None
+                orient0 = 0
+                for i in range(cnt0):
+                    off = ifd0 + 2 + i * 12
+                    tag, typ, cnt, val_raw = struct.unpack_from(f"{endian}HHI4s", tiff, off)
+                    if tag == 274 and typ == 3 and cnt == 1:
+                        orient0 = struct.unpack_from(f"{endian}H", val_raw, 0)[0]
+                (ifd1,) = struct.unpack_from(f"{endian}I", tiff, ifd0 + 2 + cnt0 * 12)
+                if ifd1 <= 0 or ifd1 + 2 > len(tiff):
+                    return None
+                (cnt1,) = struct.unpack_from(f"{endian}H", tiff, ifd1)
+                if cnt1 > 512 or ifd1 + 2 + cnt1 * 12 > len(tiff):
+                    return None
+                jpeg_off = 0
+                jpeg_len = 0
+                orient1 = 0
+                for i in range(cnt1):
+                    off = ifd1 + 2 + i * 12
+                    tag, typ, cnt, val_raw = struct.unpack_from(f"{endian}HHI4s", tiff, off)
+                    if typ == 3 and cnt == 1:
+                        val = struct.unpack_from(f"{endian}H", val_raw, 0)[0]
+                    else:
+                        val = struct.unpack_from(f"{endian}I", val_raw, 0)[0]
+                    if tag == 513:
+                        jpeg_off = val
+                    elif tag == 514:
+                        jpeg_len = val
+                    elif tag == 274 and typ == 3 and cnt == 1:
+                        orient1 = val
+                if jpeg_off <= 0 or not (_MIN_EXIF_THUMB_BYTES <= jpeg_len <= _MAX_EXIF_THUMB_BYTES):
+                    return None
+                if jpeg_off + jpeg_len > len(tiff):
+                    return None
+                blob = tiff[jpeg_off : jpeg_off + jpeg_len]
+                if blob.startswith(b"\xff\xd8") and blob.rstrip(b"\x00").endswith(b"\xff\xd9"):
+                    return _ensure_jpeg_exif_orientation(blob, orient1 or orient0)
+                return None
+    except OSError:
+        return None
+    return None
+
+
+def extract_embedded_preview_bytes(
+    path: Path,
+    *,
+    prefer_exif_thumb: bool = False,
+    max_direct_bytes: int = _MAX_DIRECT_PREVIEW_BYTES,
+) -> tuple[bytes, str] | None:
     """Return (image_bytes, mime_type) using pure-Python reads (zero pixel libraries)."""
     ext = path.suffix.lower()
+    if prefer_exif_thumb and ext in (".jpg", ".jpeg"):
+        exif_thumb = _extract_jpeg_exif_thumbnail(path)
+        if exif_thumb is not None:
+            return exif_thumb, "image/jpeg"
     if ext in _DIRECT_MIME_MAP:
         try:
+            if path.stat().st_size > max_direct_bytes:
+                return None
             return path.read_bytes(), _DIRECT_MIME_MAP[ext]
         except OSError:
             return None
@@ -427,6 +543,10 @@ class ProjectRegistry:
         self._lock = threading.Lock()
         self._thumb_lock = threading.Lock()
         self._thumb_lru: OrderedDict[str, tuple[bytes, str]] = OrderedDict()
+        self._thumb_lru_bytes: int = 0
+        self._picker_thumb_dir = self.cache_dir / "picker_thumbs"
+        self._picker_gen_sem = threading.Semaphore(2)
+        self._picker_disk_lock = threading.Lock()
         self._seed_if_missing()
 
     def _load_entries_locked(self) -> list[dict[str, Any]]:
@@ -521,12 +641,21 @@ class ProjectRegistry:
         photos: list[PhotoEntry] = []
         by_id: dict[str, PhotoEntry] = {}
         for f in files:
+            if f.is_symlink():
+                try:
+                    f_resolved = f.resolve()
+                except OSError:
+                    continue
+                if f_resolved.parent != resolved or _is_blocked_system_dir(f_resolved):
+                    continue
             rel_name = normalize_rel_path(f.name)
+            pid = make_photo_id(project_id, rel_name)
+            if pid in by_id:
+                continue
             try:
                 fp = make_source_fp(f)
             except OSError:
                 continue
-            pid = make_photo_id(project_id, rel_name)
             ext = f.suffix.lower()
             entry = PhotoEntry(
                 photo_id=pid,
@@ -549,9 +678,22 @@ class ProjectRegistry:
             by_id=by_id,
         )
 
-    def _inspect_photo_meta(self, project_id: str, resolved: Path, f: Path) -> tuple[bool, str, bool]:
-        rel_name = normalize_rel_path(f.name)
-        photo_id = make_photo_id(project_id, rel_name)
+    def _inspect_photo_meta(
+        self,
+        project_id: str,
+        resolved: Path,
+        f: Path,
+        *,
+        rel_name: str | None = None,
+        photo_id: str | None = None,
+        legacy_folder_dir: Path | None = None,
+        legacy_dir_checked: bool = False,
+        legacy_cache_exists: bool = False,
+    ) -> tuple[bool, str, str]:
+        if rel_name is None:
+            rel_name = normalize_rel_path(f.name)
+        if photo_id is None:
+            photo_id = make_photo_id(project_id, rel_name)
         if self._state_lookup is not None:
             try:
                 st = self._state_lookup(project_id, photo_id)
@@ -559,14 +701,18 @@ class ProjectRegistry:
                 st = None
             if st is not None:
                 has_edit = bool(st.exported_file) or st.edits != _DEFAULT_EDITS
-                return has_edit, st.edits.stock_id, bool(st.edits.modern_film)
+                return has_edit, st.edits.stock_id, str(st.edits.film_mode)
 
         # Fallback: inspect legacy .cache/ui/<folder>/<stem>/state.json metadata read-only
-        if self._legacy_cache_dir is not None and self._legacy_cache_dir.is_dir():
-            import hashlib
-
-            key = hashlib.sha1(str(resolved).encode("utf-8")).hexdigest()[:12]
-            legacy_state = self._legacy_cache_dir / "_folders" / f"{resolved.name}_{key}" / f.stem / "state.json"
+        if legacy_dir_checked:
+            check_legacy = legacy_cache_exists and self._legacy_cache_dir is not None
+        else:
+            check_legacy = self._legacy_cache_dir is not None and self._legacy_cache_dir.is_dir()
+        if check_legacy and self._legacy_cache_dir is not None:
+            if legacy_folder_dir is None:
+                key = hashlib.sha1(str(resolved).encode("utf-8")).hexdigest()[:12]
+                legacy_folder_dir = self._legacy_cache_dir / "_folders" / f"{resolved.name}_{key}"
+            legacy_state = legacy_folder_dir / f.stem / "state.json"
             if not legacy_state.exists():
                 legacy_state = self._legacy_cache_dir / f.stem / "state.json"
             if legacy_state.exists():
@@ -577,12 +723,18 @@ class ProjectRegistry:
                     if isinstance(edits, dict):
                         parsed = EditParams.sanitize(edits)
                         has_edit = bool(exported) or parsed != _DEFAULT_EDITS
-                        return has_edit, parsed.stock_id, bool(parsed.modern_film)
+                        return has_edit, parsed.stock_id, str(parsed.film_mode)
                 except Exception:
                     pass
-        return False, "neutral", False
+        return False, "neutral", "film_sim"
 
-    def _summarize_folder(self, folder_path: Path, active_project_id: str | None = None) -> dict[str, Any]:
+    def _summarize_folder(
+        self,
+        folder_path: Path,
+        active_project_id: str | None = None,
+        *,
+        include_photo_meta: bool = True,
+    ) -> dict[str, Any]:
         expanded = folder_path.expanduser()
         if not expanded.exists() or not expanded.is_dir():
             return {
@@ -602,21 +754,46 @@ class ProjectRegistry:
 
         resolved = expanded.resolve()
         project_id = make_project_id(resolved)
-        files = list_supported_images(resolved)
+        raw_files = list_supported_images(resolved)
+        files: list[Path] = []
+        for f in raw_files:
+            if f.is_symlink():
+                try:
+                    f_resolved = f.resolve()
+                except OSError:
+                    continue
+                if f_resolved.parent != resolved or _is_blocked_system_dir(f_resolved):
+                    continue
+            files.append(f)
         raw_count = sum(1 for f in files if f.suffix.lower() in RAW_EXTENSIONS)
         edited_count = 0
         last_stock_name: str | None = None
         photo_meta: dict[str, dict[str, Any]] = {}
+        legacy_cache_exists = self._legacy_cache_dir is not None and self._legacy_cache_dir.is_dir()
+        legacy_folder_dir: Path | None = None
+        if legacy_cache_exists and self._legacy_cache_dir is not None:
+            key = hashlib.sha1(str(resolved).encode("utf-8")).hexdigest()[:12]
+            legacy_folder_dir = self._legacy_cache_dir / "_folders" / f"{resolved.name}_{key}"
         for f in files:
-            has_edit, stock_id, modern_film = self._inspect_photo_meta(project_id, resolved, f)
             rel_name = normalize_rel_path(f.name)
             photo_id = make_photo_id(project_id, rel_name)
-            photo_meta[rel_name] = {
-                "photo_id": photo_id,
-                "has_edit": has_edit,
-                "stock_id": stock_id,
-                "modern_film": modern_film,
-            }
+            has_edit, stock_id, film_mode = self._inspect_photo_meta(
+                project_id,
+                resolved,
+                f,
+                rel_name=rel_name,
+                photo_id=photo_id,
+                legacy_folder_dir=legacy_folder_dir,
+                legacy_dir_checked=True,
+                legacy_cache_exists=legacy_cache_exists,
+            )
+            if include_photo_meta:
+                photo_meta[rel_name] = {
+                    "photo_id": photo_id,
+                    "has_edit": has_edit,
+                    "stock_id": stock_id,
+                    "film_mode": film_mode,
+                }
             if has_edit:
                 edited_count += 1
                 _, sname, _ = _get_stock_meta(stock_id)
@@ -642,7 +819,11 @@ class ProjectRegistry:
             entries = self._load_entries_locked()
         out: list[dict[str, Any]] = []
         for entry in entries:
-            info = self._summarize_folder(Path(entry["path"]), active_project_id=active_project_id)
+            info = self._summarize_folder(
+                Path(entry["path"]),
+                active_project_id=active_project_id,
+                include_photo_meta=False,
+            )
             out.append(
                 {
                     "project_id": info["project_id"] or entry.get("project_id"),
@@ -697,7 +878,7 @@ class ProjectRegistry:
                     "stock_id": sid,
                     "stock_name": sname,
                     "stock_color": scolor,
-                    "modern_film": bool(meta.get("modern_film", False)),
+                    "film_mode": "film_base" if meta.get("film_mode") == "film_base" else "film_sim",
                 }
             )
         return {
@@ -714,6 +895,95 @@ class ProjectRegistry:
             "remaining_count": max(0, len(files) - len(shown)),
             "items": items,
         }
+
+    def _picker_thumb_cache_path(self, candidate: Path, st: os.stat_result) -> Path:
+        digest = hashlib.sha256(
+            f"{candidate}|{st.st_mtime_ns}|{st.st_size}|{_PICKER_THUMB_MAX_EDGE}".encode("utf-8")
+        ).hexdigest()
+        return self._picker_thumb_dir / f"{digest}.jpg"
+
+    def _trim_picker_thumb_cache_locked(self) -> None:
+        try:
+            entries: list[tuple[int, Path]] = []
+            with os.scandir(self._picker_thumb_dir) as it:
+                for ent in it:
+                    if not ent.name.endswith(".jpg"):
+                        continue
+                    try:
+                        entries.append((ent.stat(follow_symlinks=False).st_mtime_ns, Path(ent.path)))
+                    except OSError:
+                        continue
+            excess = len(entries) - _PICKER_THUMB_DISK_MAX_FILES
+            if excess <= 0:
+                return
+            entries.sort(key=lambda pair: pair[0])
+            for _, p in entries[:excess]:
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+    def _get_or_generate_picker_thumb(self, candidate: Path, st: os.stat_result) -> bytes | None:
+        cache_path = self._picker_thumb_cache_path(candidate, st)
+        if cache_path.is_file():
+            try:
+                cached = cache_path.read_bytes()
+                if cached.startswith(b"\xff\xd8"):
+                    return cached
+            except OSError:
+                pass
+        with self._picker_gen_sem:
+            if cache_path.is_file():
+                try:
+                    cached = cache_path.read_bytes()
+                    if cached.startswith(b"\xff\xd8"):
+                        return cached
+                except OSError:
+                    pass
+            try:
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "bromidelab.adapters.picker_thumb",
+                        str(candidate),
+                        str(_PICKER_THUMB_MAX_EDGE),
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    timeout=_PICKER_THUMB_TIMEOUT_S,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                logger.debug("picker_thumb subprocess failed for %s: %s", candidate.name, exc)
+                return None
+            blob = proc.stdout
+            if proc.returncode != 0 or len(blob) < 512 or not blob.startswith(b"\xff\xd8"):
+                logger.debug(
+                    "picker_thumb returned rc=%s len=%d for %s",
+                    proc.returncode,
+                    len(blob),
+                    candidate.name,
+                )
+                return None
+            tmp = cache_path.with_name(f"{cache_path.stem}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                self._picker_thumb_dir.mkdir(parents=True, exist_ok=True)
+                tmp.write_bytes(blob)
+                os.replace(tmp, cache_path)
+            except OSError as exc:
+                logger.debug("Failed to persist picker_thumb cache for %s: %s", candidate.name, exc)
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return blob
+            with self._picker_disk_lock:
+                self._trim_picker_thumb_cache_locked()
+            return blob
 
     def get_project_thumb_bytes(
         self,
@@ -779,43 +1049,91 @@ class ProjectRegistry:
             st = candidate.stat()
         except OSError:
             return None
-        lru_key = f"{candidate}::{st.st_mtime_ns}::{st.st_size}"
+        lru_key = f"t:{candidate}::{st.st_mtime_ns}::{st.st_size}"
         with self._thumb_lock:
             hit = self._thumb_lru.get(lru_key)
             if hit is not None:
                 self._thumb_lru.move_to_end(lru_key)
                 return hit
 
-        extracted = extract_embedded_preview_bytes(candidate)
+        ext = candidate.suffix.lower()
+        extracted: tuple[bytes, str] | None = None
+        if ext in (".jpg", ".jpeg"):
+            exif_thumb = _extract_jpeg_exif_thumbnail(candidate)
+            if exif_thumb is not None:
+                extracted = (exif_thumb, "image/jpeg")
+        elif ext in RAW_EXTENSIONS or ext in (".tif", ".tiff"):
+            extracted = extract_embedded_preview_bytes(candidate, prefer_exif_thumb=True)
+
+        if extracted is None and ext in _PICKER_THUMB_SUBPROCESS_EXTS:
+            if ext in _DIRECT_MIME_MAP and st.st_size <= _PICKER_THUMB_DIRECT_MAX_BYTES:
+                try:
+                    extracted = (candidate.read_bytes(), _DIRECT_MIME_MAP[ext])
+                except OSError:
+                    return None
+            else:
+                downscaled = self._get_or_generate_picker_thumb(candidate, st)
+                if downscaled is not None:
+                    extracted = (downscaled, "image/jpeg")
+
+        if extracted is None:
+            extracted = extract_embedded_preview_bytes(candidate, prefer_exif_thumb=True)
         if extracted is None:
             return None
 
-        with self._thumb_lock:
-            self._thumb_lru[lru_key] = extracted
-            self._thumb_lru.move_to_end(lru_key)
-            while len(self._thumb_lru) > PREVIEW_THUMB_LRU_LIMIT:
-                self._thumb_lru.popitem(last=False)
+        self._thumb_lru_put(lru_key, extracted)
         return extracted
 
-    def get_fast_embedded_jpeg(self, source_path: str | Path) -> tuple[bytes, str] | None:
+    def _thumb_lru_put(self, lru_key: str, value: tuple[bytes, str]) -> None:
+        size = len(value[0])
+        if size > PREVIEW_THUMB_LRU_MAX_BYTES:
+            return
+        with self._thumb_lock:
+            prev = self._thumb_lru.pop(lru_key, None)
+            if prev is not None:
+                self._thumb_lru_bytes -= len(prev[0])
+            self._thumb_lru[lru_key] = value
+            self._thumb_lru_bytes += size
+            self._thumb_lru.move_to_end(lru_key)
+            while (
+                len(self._thumb_lru) > PREVIEW_THUMB_LRU_LIMIT
+                or self._thumb_lru_bytes > PREVIEW_THUMB_LRU_MAX_BYTES
+            ) and self._thumb_lru:
+                _, evicted = self._thumb_lru.popitem(last=False)
+                self._thumb_lru_bytes = max(0, self._thumb_lru_bytes - len(evicted[0]))
+
+    def get_fast_embedded_jpeg(
+        self,
+        source_path: str | Path,
+        *,
+        prefer_exif_thumb: bool = False,
+        max_direct_bytes: int = _MAX_DIRECT_PREVIEW_BYTES,
+    ) -> tuple[bytes, str] | None:
         """Pure-Python cached embedded JPEG preview reader (<1ms on Sony ARW / DNG / JPEG)."""
         candidate = Path(source_path)
         try:
             st = candidate.stat()
         except OSError:
             return None
-        lru_key = f"{candidate}::{st.st_mtime_ns}::{st.st_size}"
+        mode = "t" if prefer_exif_thumb else "f"
+        lru_key = f"{mode}:{candidate}::{st.st_mtime_ns}::{st.st_size}"
         with self._thumb_lock:
             hit = self._thumb_lru.get(lru_key)
             if hit is not None:
+                if (
+                    max_direct_bytes < _MAX_DIRECT_PREVIEW_BYTES
+                    and candidate.suffix.lower() in _DIRECT_MIME_MAP
+                    and len(hit[0]) > max_direct_bytes
+                ):
+                    return None
                 self._thumb_lru.move_to_end(lru_key)
                 return hit
-        extracted = extract_embedded_preview_bytes(candidate)
+        extracted = extract_embedded_preview_bytes(
+            candidate,
+            prefer_exif_thumb=prefer_exif_thumb,
+            max_direct_bytes=max_direct_bytes,
+        )
         if extracted is None:
             return None
-        with self._thumb_lock:
-            self._thumb_lru[lru_key] = extracted
-            self._thumb_lru.move_to_end(lru_key)
-            while len(self._thumb_lru) > PREVIEW_THUMB_LRU_LIMIT:
-                self._thumb_lru.popitem(last=False)
+        self._thumb_lru_put(lru_key, extracted)
         return extracted

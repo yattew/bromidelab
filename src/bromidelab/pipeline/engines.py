@@ -17,6 +17,7 @@ from bromidelab.pipeline.kernels import (
     apply_linear_capture_sharpen,
     apply_linear_tone_recovery_and_dehaze,
     apply_stock_channel_mix,
+    bloom_halation_active,
     effective_clarity,
     rec2020_to_soft_srgb_linear,
 )
@@ -140,6 +141,9 @@ class WaveletNREngine:
                     luma_nr=edits.luma_nr,
                     noise_sigma=ctx.noise_sigma,
                     is_proxy=ctx.is_proxy,
+                    compute=ctx.job.compute,
+                    wgpu_backend=ctx.render_backend,
+                    chroma_sigmas=ctx.chroma_sigmas,
                     cancel=ctx.cancel,
                 )
             else:
@@ -161,8 +165,36 @@ class WaveletNREngine:
                         luma_nr=edits.luma_nr,
                         noise_sigma=ctx.noise_sigma,
                         is_proxy=ctx.is_proxy,
+                        compute=ctx.job.compute,
+                        wgpu_backend=ctx.render_backend,
+                        chroma_sigmas=ctx.chroma_sigmas,
                         cancel=ctx.cancel,
                     )
+                elif can_split:
+                    fallback = getattr(active_denoiser, "_fallback", None)
+                    if fallback is not None:
+                        dn_pad = fallback.denoise(
+                            pad_patch,
+                            chroma_nr=edits.chroma_nr,
+                            luma_nr=edits.luma_nr,
+                            noise_sigma=ctx.noise_sigma,
+                            is_proxy=ctx.is_proxy,
+                            compute=ctx.job.compute,
+                            chroma_sigmas=ctx.chroma_sigmas,
+                            cancel=ctx.cancel,
+                        )
+                    else:
+                        dn_pad = active_denoiser.denoise(
+                            pad_patch,
+                            chroma_nr=edits.chroma_nr,
+                            luma_nr=edits.luma_nr,
+                            noise_sigma=ctx.noise_sigma,
+                            is_proxy=ctx.is_proxy,
+                            compute=ctx.job.compute,
+                            chroma_sigmas=ctx.chroma_sigmas,
+                            wgpu_backend=ctx.render_backend,
+                            cancel=ctx.cancel,
+                        )
                 else:
                     dn_pad = active_denoiser.denoise(
                         pad_patch,
@@ -171,6 +203,7 @@ class WaveletNREngine:
                         noise_sigma=ctx.noise_sigma,
                         is_proxy=ctx.is_proxy,
                         compute=ctx.job.compute,
+                        wgpu_backend=ctx.render_backend,
                         cancel=ctx.cancel,
                     )
 
@@ -313,7 +346,7 @@ class SharpenEngine:
                 patch,
                 edits.sharpening,
                 is_proxy=ctx.is_proxy,
-                modern_w=ctx.mod_w,
+                film_base_w=ctx.mod_w,
                 noise_sigma=ctx.noise_sigma,
                 fast_mode=True,
             )
@@ -340,7 +373,7 @@ class OpticsApplyEngine:
     deps: tuple[str, ...] = ("sharpen",)
 
     def is_active(self, edits: EditParams, ctx: TileCtx) -> bool:
-        return edits.bloom > 1e-3 or edits.halation > 1e-3
+        return bloom_halation_active(edits)
 
     def backend(self, ctx: TileCtx) -> BackendName:
         return "cpu"
@@ -405,7 +438,7 @@ class FilmSimEngine:
 
         lin_core = frame.data
         if abs(effective_clarity(edits)) < 1e-3:
-            tile_u8 = fast_film_sim(lin_core, ctx.spec, edits, modern_w=ctx.mod_w)
+            tile_u8 = fast_film_sim(lin_core, ctx.spec, edits, film_base_w=ctx.mod_w)
         else:
             from bromidelab.pipeline.tile_engine import _sample_clarity_coarse_tile
 
@@ -433,7 +466,7 @@ class FilmSimEngine:
                 rec2020_to_soft_srgb_linear(lin_core), ctx.spec, edits.stock_strength
             )
             srgb_curve = apply_hd_tone_curve(
-                srgb_lin, ctx.spec, edits.stock_strength, modern_w=ctx.mod_w
+                srgb_lin, ctx.spec, edits.stock_strength, film_base_w=ctx.mod_w
             )
             srgb_toned = apply_display_tone_presence(
                 srgb_curve,

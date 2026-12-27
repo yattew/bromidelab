@@ -147,24 +147,14 @@ fn cam_to_rec2020_orient_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let b3 = b_blue[i3]; let b4 = b_blue[i4]; let b5 = b_blue[i5];
     let b6 = b_blue[i6]; let b7 = b_blue[i7]; let b8 = b_blue[i8];
 
-    // 3x3 median false-color suppression (FCS) on (R - G, B - G).
-    let rg_med = median9(
-        r0 - g0, r1 - g1, r2 - g2,
-        r3 - g3, r4 - g_c, r5 - g5,
-        r6 - g6, r7 - g7, r8 - g8,
-    );
-    let bg_med = median9(
-        b0 - g0, b1 - g1, b2 - g2,
-        b3 - g3, b4 - g_c, b5 - g5,
-        b6 - g6, b7 - g7, b8 - g8,
-    );
-
-    var r_c = max(g_c + rg_med, 0.0);
     var g_out = max(g_c, 0.0);
-    var b_c = max(g_c + bg_med, 0.0);
+    var r_c = 0.0;
+    var b_c = 0.0;
 
     // Optional radial lateral CA warp (bit 5), skipped completely when
     // disabled or when both radial coefficients are near zero.
+    // Preserves 3x3 median false-color suppression (FCS) by running median9 on
+    // CA-warped (R_warp - G, B_warp - G) color differences.
     let ca_r_k = params.ca_params.x;
     let ca_b_k = params.ca_params.y;
     let ca_enabled = ((params.cfg.w & 32u) != 0u) && (abs(ca_r_k) > 1e-7 || abs(ca_b_k) > 1e-7);
@@ -192,10 +182,49 @@ fn cam_to_rec2020_orient_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         let sx_f = f32(sx);
         let sy_f = f32(sy);
-        let r_warp = bilinear_sample_red(sx_f + dx_r, sy_f + dy_r, w, h);
-        let b_warp = bilinear_sample_blue(sx_f + dx_b, sy_f + dy_b, w, h);
-        r_c = clamp(r_warp, 0.0, 1.0);
-        b_c = clamp(b_warp, 0.0, 1.0);
+        let r_base_x = sx_f + dx_r;
+        let r_base_y = sy_f + dy_r;
+        let b_base_x = sx_f + dx_b;
+        let b_base_y = sy_f + dy_b;
+
+        let rg_med_ca = median9(
+            bilinear_sample_red(r_base_x - 1.0, r_base_y - 1.0, w, h) - g0,
+            bilinear_sample_red(r_base_x,       r_base_y - 1.0, w, h) - g1,
+            bilinear_sample_red(r_base_x + 1.0, r_base_y - 1.0, w, h) - g2,
+            bilinear_sample_red(r_base_x - 1.0, r_base_y,       w, h) - g3,
+            bilinear_sample_red(r_base_x,       r_base_y,       w, h) - g_c,
+            bilinear_sample_red(r_base_x + 1.0, r_base_y,       w, h) - g5,
+            bilinear_sample_red(r_base_x - 1.0, r_base_y + 1.0, w, h) - g6,
+            bilinear_sample_red(r_base_x,       r_base_y + 1.0, w, h) - g7,
+            bilinear_sample_red(r_base_x + 1.0, r_base_y + 1.0, w, h) - g8,
+        );
+        let bg_med_ca = median9(
+            bilinear_sample_blue(b_base_x - 1.0, b_base_y - 1.0, w, h) - g0,
+            bilinear_sample_blue(b_base_x,       b_base_y - 1.0, w, h) - g1,
+            bilinear_sample_blue(b_base_x + 1.0, b_base_y - 1.0, w, h) - g2,
+            bilinear_sample_blue(b_base_x - 1.0, b_base_y,       w, h) - g3,
+            bilinear_sample_blue(b_base_x,       b_base_y,       w, h) - g_c,
+            bilinear_sample_blue(b_base_x + 1.0, b_base_y,       w, h) - g5,
+            bilinear_sample_blue(b_base_x - 1.0, b_base_y + 1.0, w, h) - g6,
+            bilinear_sample_blue(b_base_x,       b_base_y + 1.0, w, h) - g7,
+            bilinear_sample_blue(b_base_x + 1.0, b_base_y + 1.0, w, h) - g8,
+        );
+        r_c = clamp(g_c + rg_med_ca, 0.0, 1.0);
+        b_c = clamp(g_c + bg_med_ca, 0.0, 1.0);
+    } else {
+        // 3x3 median false-color suppression (FCS) on (R - G, B - G).
+        let rg_med = median9(
+            r0 - g0, r1 - g1, r2 - g2,
+            r3 - g3, r4 - g_c, r5 - g5,
+            r6 - g6, r7 - g7, r8 - g8,
+        );
+        let bg_med = median9(
+            b0 - g0, b1 - g1, b2 - g2,
+            b3 - g3, b4 - g_c, b5 - g5,
+            b6 - g6, b7 - g7, b8 - g8,
+        );
+        r_c = max(g_c + rg_med, 0.0);
+        b_c = max(g_c + bg_med, 0.0);
     }
 
     // Optional partial highlight clipping recovery (bit 3).

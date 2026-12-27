@@ -10,12 +10,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import secrets
 import shutil
 import threading
+import time
 from typing import Any
 
 from bromidelab.contracts import (
@@ -25,8 +27,11 @@ from bromidelab.contracts import (
     canonicalize_edits,
 )
 
+logger = logging.getLogger("bromidelab.state_store")
+
 MAX_UNDO_ENTRIES = 40
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_DEFAULT_STATE = PhotoState()
 
 
 def _validate_id(raw: str, label: str) -> str:
@@ -139,6 +144,7 @@ class ProjectStateStore:
         client_seq: int = 0,
         gesture_id: str | None = None,
         commit_gesture: bool = True,
+        persist: bool = True,
     ) -> tuple[PhotoState, int, bool]:
         """Apply monotonic edit mutation with gesture-boundary Undo coalescing.
 
@@ -196,7 +202,8 @@ class ProjectStateStore:
             if seq > 0:
                 rec.applied_client_seq = seq
 
-            self._persist_state_locked(bucket)
+            if persist:
+                self._persist_state_locked(bucket)
             if history_dirty:
                 self._persist_history_locked(bucket, pid, rec)
 
@@ -209,6 +216,13 @@ class ProjectStateStore:
         with self._lock:
             bucket = self._get_bucket_locked()
             rec = self._get_record_locked(bucket, pid, load_history=True)
+            if seq > 0 and seq <= rec.applied_client_seq:
+                return (
+                    rec.state.model_copy(deep=True),
+                    rec.photo_rev,
+                    bool(rec.undo_stack),
+                    bool(rec.redo_stack),
+                )
             rec.active_gesture_id = None
             if seq > 0:
                 rec.applied_client_seq = max(rec.applied_client_seq, seq)
@@ -242,6 +256,13 @@ class ProjectStateStore:
         with self._lock:
             bucket = self._get_bucket_locked()
             rec = self._get_record_locked(bucket, pid, load_history=True)
+            if seq > 0 and seq <= rec.applied_client_seq:
+                return (
+                    rec.state.model_copy(deep=True),
+                    rec.photo_rev,
+                    bool(rec.undo_stack),
+                    bool(rec.redo_stack),
+                )
             rec.active_gesture_id = None
             if seq > 0:
                 rec.applied_client_seq = max(rec.applied_client_seq, seq)
@@ -272,7 +293,13 @@ class ProjectStateStore:
         pid = _validate_id(photo_id, "photo_id")
         with self._lock:
             bucket = self._get_bucket_locked()
-            rec = self._get_record_locked(bucket, pid, load_history=True)
+            rec = bucket.photos.get(pid)
+            if rec is None:
+                if not self._history_path(bucket, pid).is_file():
+                    return False, False
+                rec = self._get_record_locked(bucket, pid, load_history=True)
+            elif not rec.history_loaded:
+                self._load_history_locked(bucket, pid, rec)
             return bool(rec.undo_stack), bool(rec.redo_stack)
 
     def save_telemetry(self, photo_id: str, telemetry: SceneTelemetry) -> None:
@@ -291,14 +318,20 @@ class ProjectStateStore:
             tel = bucket.telemetry.get(pid)
             return tel.model_copy(deep=True) if tel is not None else None
 
-    def set_export_mark(self, photo_id: str, marked: bool) -> PhotoState:
+    def set_export_mark(self, photo_id: str, marked: bool, *, persist: bool = True) -> PhotoState:
         pid = _validate_id(photo_id, "photo_id")
         with self._lock:
             bucket = self._get_bucket_locked()
             rec = self._get_record_locked(bucket, pid)
             rec.state.marked_for_export = bool(marked)
-            self._persist_state_locked(bucket)
+            if persist:
+                self._persist_state_locked(bucket)
             return rec.state.model_copy(deep=True)
+
+    def flush_state(self) -> None:
+        """Persist the active project's state.json atomically (after batched mutations)."""
+        with self._lock:
+            self._persist_state_locked(self._get_bucket_locked())
 
     def record_exported_file(self, photo_id: str, exported_file: str) -> PhotoState:
         pid = _validate_id(photo_id, "photo_id")
@@ -487,7 +520,13 @@ class ProjectStateStore:
             return
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
+            logger.warning("Corrupt state file %s (%s); renaming to %s", path, exc, backup)
+            try:
+                path.replace(backup)
+            except OSError:
+                pass
             return
         photos_raw = raw.get("photos") if isinstance(raw, dict) else None
         if not isinstance(photos_raw, dict):
@@ -520,7 +559,13 @@ class ProjectStateStore:
             return
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
+            logger.warning("Corrupt state file %s (%s); renaming to %s", path, exc, backup)
+            try:
+                path.replace(backup)
+            except OSError:
+                pass
             return
         if not isinstance(raw, dict):
             return
@@ -546,7 +591,13 @@ class ProjectStateStore:
             return
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
+            logger.warning("Corrupt state file %s (%s); renaming to %s", path, exc, backup)
+            try:
+                path.replace(backup)
+            except OSError:
+                pass
             return
         if not isinstance(raw, dict):
             return
@@ -564,11 +615,25 @@ class ProjectStateStore:
             target.clear()
             target.extend(parsed)
 
+    @staticmethod
+    def _is_default_record(rec: _PhotoRecord) -> bool:
+        return (
+            rec.photo_rev == 0
+            and not rec.quarantined
+            and rec.crash_count == 0
+            and not rec.last_error
+            and rec.state == _DEFAULT_STATE
+        )
+
     def _persist_state_locked(self, bucket: _ProjectBucket) -> None:
         payload = {
             "version": 1,
             "project_id": bucket.project_id,
-            "photos": {pid: rec.to_state_dict() for pid, rec in bucket.photos.items()},
+            "photos": {
+                pid: rec.to_state_dict()
+                for pid, rec in bucket.photos.items()
+                if not self._is_default_record(rec)
+            },
         }
         _atomic_write_json(self._state_path(bucket), payload)
 
