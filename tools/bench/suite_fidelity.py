@@ -61,9 +61,9 @@ BOOTSTRAP_RESAMPLES = 5000
 MODE_A_PRESETS: list[tuple[str, dict[str, Any]]] = [
     ("neutral", {"stock_id": "neutral", "sharpening": 25.0, "exposure_ev": 0.0}),
     (
-        "portra400_heavy",
+        "fine_portrait_heavy",
         {
-            "stock_id": "kodak_portra_400",
+            "stock_id": "fine_portrait",
             "film_mode": "film_base",
             "clarity": 28.0,
             "sharpening": 25.0,

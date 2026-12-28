@@ -278,17 +278,17 @@ class TestLiveClarityWgpu(unittest.TestCase):
             cpu_cache.clear()
 
     def test_parity_film_base_clarity_zero_L0_and_L1(self) -> None:
-        edits = EditParams(stock_id="kodak_portra_400", film_mode="film_base", clarity=0.0)
+        edits = EditParams(stock_id="neutral", film_mode="film_base", clarity=0.0)
         self._run_parity_case(name="film_base_c0", edits=edits, level=0, tx=1, ty=1)
         self._run_parity_case(name="film_base_c0", edits=edits, level=1, tx=0, ty=0)
 
     def test_parity_film_sim_clarity_pos35_L0_and_L1(self) -> None:
-        edits = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=35.0)
+        edits = EditParams(stock_id="neutral", film_mode="film_sim", clarity=35.0)
         self._run_parity_case(name="film_sim_c+35", edits=edits, level=0, tx=1, ty=0)
         self._run_parity_case(name="film_sim_c+35", edits=edits, level=1, tx=0, ty=0)
 
     def test_parity_film_sim_clarity_neg35_L0_and_L1(self) -> None:
-        edits = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=-35.0)
+        edits = EditParams(stock_id="neutral", film_mode="film_sim", clarity=-35.0)
         self._run_parity_case(name="film_sim_c-35", edits=edits, level=0, tx=0, ty=1)
         self._run_parity_case(name="film_sim_c-35", edits=edits, level=1, tx=0, ty=0)
 
@@ -299,10 +299,10 @@ class TestLiveClarityWgpu(unittest.TestCase):
         cache = TileIntermediateCache()
         photo_id = "switch-photo"
         try:
-            e_sim = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=0.0)
-            e_base = EditParams(stock_id="kodak_portra_400", film_mode="film_base", clarity=0.0)
-            e_pos = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=35.0)
-            e_neg = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=-35.0)
+            e_sim = EditParams(stock_id="neutral", film_mode="film_sim", clarity=0.0)
+            e_base = EditParams(stock_id="neutral", film_mode="film_base", clarity=0.0)
+            e_pos = EditParams(stock_id="neutral", film_mode="film_sim", clarity=35.0)
+            e_neg = EditParams(stock_id="neutral", film_mode="film_sim", clarity=-35.0)
 
             outs = []
             for edits in (e_sim, e_base, e_pos, e_neg):
@@ -350,7 +350,7 @@ class TestLiveClarityWgpu(unittest.TestCase):
         )
         analysis = _make_analysis(w, h)
         codec = PillowCodec()
-        edits = EditParams(stock_id="kodak_portra_400", film_mode="film_base", clarity=0.0)
+        edits = EditParams(stock_id="neutral", film_mode="film_base", clarity=0.0)
         photo_id = "bench-24"
         gpu_cache = TileIntermediateCache()
         cpu_cache = TileIntermediateCache()
@@ -413,6 +413,38 @@ class TestLiveClarityWgpu(unittest.TestCase):
             gpu_cache.clear()
             cpu_cache.clear()
             del decoded
+
+    def test_physics_stock_clarity_gpu_cpu_parity(self) -> None:
+        assert self.spy is not None
+        w, h = 1024, 1024
+        decoded = DecodedSource(
+            linear_rec2020=_make_synthetic_frame(w, h),
+            width=w,
+            height=h,
+        )
+        analysis = _make_analysis(w, h)
+        codec = PillowCodec()
+        photo_id = "phys-clar"
+        gpu_cache = TileIntermediateCache()
+        cpu_cache = TileIntermediateCache()
+        try:
+            for clar in (20.0, -20.0):
+                edits = EditParams(stock_id="bare_tungsten", scanner_id="cinema", clarity=clar)
+                j_gpu = _make_job(
+                    photo_id=photo_id, edits=edits, level=0, tx=0, ty=0, fmt="png", backend_mode="wgpu", w=w, h=h
+                )
+                j_cpu = _make_job(
+                    photo_id=photo_id, edits=edits, level=0, tx=0, ty=0, fmt="png", backend_mode="cpu", w=w, h=h
+                )
+                out_g = render_tile(j_gpu, decoded=decoded, analysis=analysis, codec=codec, tile_cache=gpu_cache, render_backend=self.spy)
+                out_c = render_tile(j_cpu, decoded=decoded, analysis=analysis, codec=codec, tile_cache=cpu_cache, render_backend=None)
+                psnr, max_diff = _psnr_and_max_diff(_decode_rgb(out_g.encoded_bytes), _decode_rgb(out_c.encoded_bytes))
+                self.assertLessEqual(max_diff, 2, f"physics clarity={clar}: max_diff={max_diff} psnr={psnr:.2f}")
+                self.assertGreaterEqual(psnr, 50.0)
+        finally:
+            self.spy.invalidate_photo(photo_id)
+            gpu_cache.clear()
+            cpu_cache.clear()
 
 
 if __name__ == "__main__":

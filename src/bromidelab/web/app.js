@@ -1229,11 +1229,11 @@ function resolveScannerIdForStock(stock, currentScannerId = null) {
   const list = Array.isArray(store.state.scanners) ? store.state.scanners : [];
   const def = scannerById(stock?.default_scanner);
   if (def) return def.scanner_id;
-  const neutral = scannerById("neutral");
-  if (neutral) return neutral.scanner_id;
+  const flat = scannerById("flat");
+  if (flat) return flat.scanner_id;
   const cur = scannerById(currentScannerId);
   if (cur) return cur.scanner_id;
-  return list[0]?.scanner_id || "neutral";
+  return list[0]?.scanner_id || "flat";
 }
 
 function buildScannerBar() {

@@ -51,7 +51,7 @@ _EXIF_MODEL_TAG = 0x0110
 
 PRESET_DEFS: dict[str, dict[str, Any]] = {
     "p1_fast_gold": {
-        "stock_id": "kodak_gold_200",
+        "stock_id": "gold_negative",
         "film_mode": "film_sim",
         "clarity": 0.0,
         "auto_nr": False,
@@ -62,7 +62,7 @@ PRESET_DEFS: dict[str, dict[str, Any]] = {
         "max_edge": None,
     },
     "p2_heavy_modern_nr": {
-        "stock_id": "kodak_portra_400",
+        "stock_id": "fine_portrait",
         "film_mode": "film_base",
         "clarity": 28.0,
         "auto_nr": True,
@@ -515,7 +515,7 @@ def _run_cold_cli_probe(photo: Path, backend: str) -> float:
             "render",
             str(photo),
             "--stock",
-            "kodak_gold_200",
+            "gold_negative",
             "--out",
             td,
             "--quality",

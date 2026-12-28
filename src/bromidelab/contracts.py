@@ -97,7 +97,7 @@ __all__ = [
 ]
 
 # Bump whenever any atomic pipeline stage changes output semantics.
-STAGE_PIPELINE_VERSION = "v5.7.0"
+STAGE_PIPELINE_VERSION = "v5.7.2"
 
 PREVIEW_QUALITY_EDGES: dict[str, int] = {
     "low": 960,

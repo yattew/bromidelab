@@ -12,7 +12,7 @@
     "#5d7c99"
   ],
   "is_monochrome": false,
-  "default_scanner": "warm_matte",
+  "default_scanner": "matte",
   "remjet": false,
   "tungsten_balanced": false,
   "calibrated": true,

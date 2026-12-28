@@ -687,7 +687,7 @@ def _build_html(title: str, payload: dict[str, Any]) -> str:
   const KEY_LIVE_SCENARIOS = [
     "decode_full_cold",
     "decode_full_warm",
-    "film_gold_200_24t",
+    "film_gold_negative_24t",
     "nr_cold_92_42_24t",
     "nr_cached_stock_swap_24t",
     "nr_slider_tweak_60_20_24t",

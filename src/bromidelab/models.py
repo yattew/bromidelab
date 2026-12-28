@@ -33,12 +33,10 @@ _CANONICAL_EMULSION_ORDER: tuple[str, ...] = (
     "neutral_panchromatic",
 )
 _CANONICAL_SCANNER_ORDER: tuple[str, ...] = (
-    "neutral",
     "flat",
     "matte",
     "gloss",
     "lustre",
-    "warm_matte",
     "cinema",
 )
 
@@ -542,7 +540,7 @@ def get_scanner_spec(scanner_id: str | None) -> ScannerSpec | None:
 
 
 def resolve_scanner_id(spec: FilmStockSpec, scanner_id: str | None = None) -> str | None:
-    """Resolve effective scanner_id for a stock, falling back to default_scanner (or 'neutral')."""
+    """Resolve effective scanner_id for a stock, falling back to default_scanner (or 'flat')."""
     proc = spec.process or ("neutral" if spec.engine != "physics" else "c41_negative")
     if scanner_id and scanner_id in SCANNER_SPECS:
         sc = SCANNER_SPECS[scanner_id]
@@ -551,9 +549,9 @@ def resolve_scanner_id(spec: FilmStockSpec, scanner_id: str | None = None) -> st
     default_id = spec.default_scanner
     if default_id and default_id in SCANNER_SPECS:
         return default_id
-    if "neutral" in SCANNER_SPECS:
-        return "neutral"
-    return None
+    if "flat" in SCANNER_SPECS:
+        return "flat"
+    return next(iter(SCANNER_SPECS), None)
 
 
 reload_stock_specs()

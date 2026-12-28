@@ -267,7 +267,7 @@ class TestExportGpuParallel(unittest.TestCase):
 
     def test_parity_film_sim_with_optics_and_clarity(self) -> None:
         edits = EditParams(
-            stock_id="kodak_gold_200",
+            stock_id="gold_negative",
             film_mode="film_sim",
             stock_strength=1.0,
             highlights=-25.0,
@@ -282,7 +282,7 @@ class TestExportGpuParallel(unittest.TestCase):
 
     def test_parity_film_base_with_clarity(self) -> None:
         edits = EditParams(
-            stock_id="kodak_gold_200",
+            stock_id="gold_negative",
             film_mode="film_base",
             stock_strength=1.0,
             sharpening=25.0,
@@ -298,7 +298,7 @@ class TestExportGpuParallel(unittest.TestCase):
             w, h = 1536, 1024
             decoded = DecodedSource(linear_rec2020=_make_synthetic_frame(w, h), width=w, height=h)
             analysis = _make_analysis(w, h)
-            edits = EditParams(stock_id="kodak_gold_200", sharpening=25.0, clarity=20.0)
+            edits = EditParams(stock_id="gold_negative", sharpening=25.0, clarity=20.0)
             job = _make_job("single-slot", edits, w, h, fmt="png")
 
             out_1 = render_export_gpu(
@@ -412,7 +412,7 @@ class TestExportGpuParallel(unittest.TestCase):
         decoded = DecodedSource(linear_rec2020=_make_synthetic_frame(w, h), width=w, height=h)
         analysis = _make_analysis(w, h)
         edits = EditParams(
-            stock_id="kodak_gold_200",
+            stock_id="gold_negative",
             film_mode="film_sim",
             stock_strength=1.0,
             highlights=-20.0,

@@ -788,6 +788,10 @@ class WgpuChromaWavelets:
             return None
 
         t0 = time.perf_counter()
+        # Stronger per-step luma curve across 0-100, clamped at 1.0 to avoid extrapolating past OIDN.
+        luma_w = float(min(1.0, luma_s ** 0.72)) if luma_s > 0.0 else 0.0
+        blend_w = float(min(1.0, chroma_s * 1.15))
+
         # Reuse precomputed full-frame chroma noise sigmas when provided so Fit,
         # all tile mip levels, and Export share identical Garrote thresholds.
         if chroma_sigmas is not None:
@@ -820,9 +824,6 @@ class WgpuChromaWavelets:
 
         max_req = max(rgb_bytes, aux_bytes)
         need_tiling = max_req > limit_bytes or est_slot_bytes > slot_cap_bytes
-        # Stronger per-step luma curve across 0-100, clamped at 1.0 to avoid extrapolating past OIDN.
-        luma_w = float(min(1.0, luma_s ** 0.72)) if luma_s > 0.0 else 0.0
-        blend_w = float(min(1.0, chroma_s * 1.15))
         sigmas = _PROXY_SIGMAS if is_proxy else _FULL_SIGMAS
 
         if not need_tiling:

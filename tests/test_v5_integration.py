@@ -356,7 +356,7 @@ class TestEndToEndV5(unittest.TestCase):
         self.assertIsNone(cfg.get("session_token"))
         self.assertGreaterEqual(len(cfg["stocks"]), 11)
         self.assertIn("scanners", cfg)
-        self.assertEqual(len(cfg["scanners"]), 7)
+        self.assertEqual(len(cfg["scanners"]), 5)
         self.assertGreaterEqual(len(cfg["themes"]), 11)
         tok1 = "tok_test_window_1"
 
@@ -442,9 +442,9 @@ class TestEndToEndV5(unittest.TestCase):
 
         # 7. Edit mutation: client_seq ordering + gesture-boundary Undo/Redo + real preview render
         base_edits = dict(p0["state"]["edits"])
-        g_edits1 = {**base_edits, "stock_id": "kodak_gold_200", "exposure_ev": 0.4}
-        g_edits2 = {**base_edits, "stock_id": "kodak_gold_200", "exposure_ev": 0.8}
-        g_edits_stale = {**base_edits, "stock_id": "kodak_gold_200", "exposure_ev": -1.5}
+        g_edits1 = {**base_edits, "stock_id": "gold_negative", "exposure_ev": 0.4}
+        g_edits2 = {**base_edits, "stock_id": "gold_negative", "exposure_ev": 0.8}
+        g_edits_stale = {**base_edits, "stock_id": "gold_negative", "exposure_ev": -1.5}
 
         st, r1, _ = _http_json(
             self.base_url, "POST", f"/api/photos/{pid0}/state",
@@ -591,7 +591,7 @@ class TestRealRawPipeline(unittest.TestCase):
                 worker_epoch=1,
                 session_epoch=1,
                 photo_rev=1,
-                edits=EditParams(stock_id="kodak_gold_200", film_mode="film_base", exposure_ev=0.3, bloom=20.0, halation=15.0, vignette=-20.0),
+                edits=EditParams(stock_id="gold_negative", film_mode="film_base", exposure_ev=0.3, bloom=20.0, halation=15.0, vignette=-20.0),
                 quality_edge=960,
                 compute=ComputeProfile(device="auto", max_threads=0),
             )
@@ -723,7 +723,7 @@ class TestCropCompareAndSteakLunchE2E(unittest.TestCase):
                     self.assertEqual(ed_im.size, o_im.size, "Cropped edited and matched original dims must match!")
                     self.assertGreater(ed_im.width, ed_im.height, "Crop should be landscape!")
                     diff = float(np.mean(np.abs(np.asarray(ed_im, dtype=np.float32) - np.asarray(o_im, dtype=np.float32))))
-                    self.assertGreater(diff, 1.0, "Portra 400 and Neutral original must differ in pixels!")
+                    self.assertGreater(diff, 1.0, "Fine Portrait and Neutral original must differ in pixels!")
 
                 # Request uncropped edited & uncropped original
                 st_eu, eu_bytes, _ = _http_bytes(base_url, f"/api/photos/{pid}/media/edited?uncropped=1")

@@ -61,9 +61,9 @@ def main() -> None:
     # Build grouped horizontal SVG bar chart for key zoomed metrics
     chart_keys = [
         k for k in [
-            "film_portra_160_24t",
-            "film_gold_200_24t",
-            "film_lomochrome_purple_24t",
+            "film_cool_portrait_24t",
+            "film_gold_negative_24t",
+            "film_fine_chroma_24t",
             "slider_exposure_ev_24t",
             "slider_contrast_curve_24t",
             "slider_sharpen_24t",
@@ -124,7 +124,7 @@ def main() -> None:
             )
         parity_html = (
             "<h2>Pixel Parity vs Baseline Reference</h2>"
-            "<p class='mut'>Note: table below compares <b>JPEG-decoded</b> tiles (where 1-LSB float rounding flips DCT quantization boundaries up to 13–20/255 at q=92 4:4:4). Direct <b>pre-JPEG raw uint8</b> parity for <code>wgpu_opt3</code> across all 9 scenarios (neutral, EV, contrast, sharpen 65, bloom/halation, dehaze +/−, NR 92/42, lomochrome_purple) is <b>52.59–63.70 dB PSNR, p99=1/255, max_diff=1/255</b> (seam delta mean 0.44, max 2.0/255).</p>"
+            "<p class='mut'>Note: table below compares <b>JPEG-decoded</b> tiles (where 1-LSB float rounding flips DCT quantization boundaries up to 13–20/255 at q=92 4:4:4). Direct <b>pre-JPEG raw uint8</b> parity for <code>wgpu_opt3</code> across all 9 scenarios (neutral, EV, contrast, sharpen 65, bloom/halation, dehaze +/−, NR 92/42, fine_chroma) is <b>52.59–63.70 dB PSNR, p99=1/255, max_diff=1/255</b> (seam delta mean 0.44, max 2.0/255).</p>"
             "<table><thead><tr><th>Run</th><th>Min PSNR (JPEG)</th><th>Max Diff (JPEG)</th><th>Worst Scenario</th></tr></thead>"
             f"<tbody>{''.join(prows)}</tbody></table>"
         )

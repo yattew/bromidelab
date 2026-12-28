@@ -440,8 +440,66 @@ class FilmSimEngine:
         _emit_progress(ctx, 0.78, "film_sim")
 
         lin_core = frame.data
-        if abs(effective_clarity(edits, ctx.spec)) < 1e-3:
+        eff_clar = effective_clarity(edits, ctx.spec)
+        if abs(eff_clar) < 1e-3:
             tile_u8 = fast_film_sim(lin_core, ctx.spec, edits, film_base_w=ctx.mod_w)
+        elif ctx.spec.engine == "physics":
+            # Match tile_film_island.wgsl direct Rec.2020 33^3 physics LUT + post-LUT clarity.
+            from bromidelab.pipeline.fast_lut import _LUT_MAX_LIN, _SHAPER_HALF, _trilinear_sample_bgr, get_float_luts
+            from bromidelab.pipeline.kernels import _smoothstep, compute_film_base_gpu_params
+            from bromidelab.pipeline.tile_engine import _sample_clarity_coarse_tile
+
+            tile = ctx.job.tile
+            assert tile is not None
+            luma_blur, _, _ = _sample_clarity_coarse_tile(
+                ctx.frame,
+                photo_id=ctx.job.photo_id,
+                src_fp_token=ctx.src_fp_token,
+                level=tile.level,
+                edits=edits,
+                spec=ctx.spec,
+                mod_w=ctx.mod_w,
+                wb_gains=ctx.wb_gains,
+                veil_oriented=ctx.veil_oriented,
+                t_oriented=ctx.t_oriented,
+                veil_scale=ctx.veil_scale,
+                x0=ctx.x0,
+                y0=ctx.y0,
+                x1=ctx.x1,
+                y1=ctx.y1,
+                tile_cache=ctx.tile_cache,
+            )
+            _, lut3d_f32 = get_float_luts(ctx.spec, edits, ctx.mod_w)
+            pos = np.clip(
+                np.nan_to_num(lin_core, nan=0.0, posinf=32.0, neginf=0.0),
+                np.float32(0.0),
+                _LUT_MAX_LIN,
+            )
+            u = np.sqrt(pos / (pos + _SHAPER_HALF))
+            graded = _trilinear_sample_bgr(lut3d_f32, u)
+            luma = (
+                np.float32(0.2126) * graded[..., 0]
+                + np.float32(0.7152) * graded[..., 1]
+                + np.float32(0.0722) * graded[..., 2]
+            )
+            w_mid = np.float32(4.0) * luma * (np.float32(1.0) - luma)
+            if ctx.mod_w > 1e-4 and edits.clarity >= 0.0:
+                fb = compute_film_base_gpu_params(
+                    ctx.spec, edits, film_base_w=ctx.mod_w, noise_sigma=ctx.noise_sigma
+                )
+                w_mid = w_mid * (
+                    np.float32(1.0 - ctx.mod_w)
+                    + np.float32(ctx.mod_w)
+                    * _smoothstep(fb["clarity_shadow_edge0"], fb["clarity_shadow_edge1"], luma)
+                )
+            clarity_amt = np.float32(eff_clar / 100.0 * 0.55)
+            luma_out = np.clip(luma + clarity_amt * w_mid * (luma - luma_blur), 0.0, 1.0)
+            ratio = luma_out / np.maximum(luma, np.float32(1e-4))
+            graded = np.clip(graded * ratio[..., None], 0.0, 1.0)
+            tile_u8 = np.ascontiguousarray(
+                np.clip(graded * np.float32(255.0) + np.float32(0.5), 0.0, 255.0),
+                dtype=np.uint8,
+            )
         else:
             from bromidelab.pipeline.tile_engine import _sample_clarity_coarse_tile
 
@@ -465,12 +523,18 @@ class FilmSimEngine:
                 y1=ctx.y1,
                 tile_cache=ctx.tile_cache,
             )
+            from bromidelab.models import get_scanner_spec, resolve_scanner_id
+            from bromidelab.pipeline.fast_lut import (
+                apply_legacy_scanner_curve,
+                apply_legacy_scanner_tint,
+                apply_legacy_scanner_tone,
+            )
+
+            sc = get_scanner_spec(resolve_scanner_id(ctx.spec, edits.scanner_id))
             srgb_lin = apply_stock_channel_mix(
                 rec2020_to_soft_srgb_linear(lin_core), ctx.spec, edits.stock_strength
             )
-            srgb_curve = apply_hd_tone_curve(
-                srgb_lin, ctx.spec, edits.stock_strength, film_base_w=ctx.mod_w
-            )
+            srgb_curve = apply_legacy_scanner_curve(srgb_lin, ctx.spec, edits, ctx.mod_w, sc)
             srgb_toned = apply_display_tone_presence(
                 srgb_curve,
                 edits,
@@ -478,7 +542,9 @@ class FilmSimEngine:
                 strip_y0=0,
                 spec=ctx.spec,
             )
+            srgb_toned = apply_legacy_scanner_tone(srgb_toned, sc)
             srgb_graded = apply_color_and_grading(srgb_toned, ctx.spec, edits)
+            srgb_graded = apply_legacy_scanner_tint(srgb_graded, sc, ctx.spec.is_monochrome)
             tile_u8 = np.clip(
                 srgb_graded * np.float32(255.0) + np.float32(0.5),
                 0.0,

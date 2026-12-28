@@ -12,7 +12,7 @@
     "#1c1a17"
   ],
   "is_monochrome": true,
-  "default_scanner": "neutral",
+  "default_scanner": "lustre",
   "remjet": false,
   "tungsten_balanced": false,
   "calibrated": true,

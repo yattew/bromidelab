@@ -237,7 +237,7 @@ def _get_physics_base_grid(
         paper_gamma=paper_gamma,
         neg_gamma_scale=float(pp.get("neg_gamma_scale", 1.0)),
         dmin_shadow_floor=dmin_floor,
-        paper_name=scanner_id or "neutral",
+        paper_name=scanner_id or "flat",
         tone_contrast=tone_contrast,
         black_lift=black_lift,
         warmth_b=warmth_b,
@@ -320,6 +320,89 @@ def _bake_physics_float_luts(
     return lut1d_f32, lut3d_f32
 
 
+def apply_legacy_scanner_curve(
+    grid_lin: np.ndarray,
+    spec: FilmStockSpec,
+    edits: EditParams,
+    film_base_w: float,
+    sc: Any | None,
+) -> np.ndarray:
+    """Apply legacy/neutral scanner linear pre-transform and H&D tone curve."""
+    if sc is not None and sc.mode == "film_base":
+        return apply_hd_tone_curve(grid_lin, spec, edits.stock_strength, film_base_w=1.0)
+    if sc is not None and sc.mode == "optical_print":
+        ts = sc.tone_shift_for_non_neg or {}
+        tc = float(ts.get("contrast", 0.0))
+        bl = float(ts.get("black_lift", 0.0))
+        wb = float(ts.get("warmth_b", 0.0))
+        x = np.maximum(grid_lin, np.float32(0.0))
+        if tc != 0.0:
+            g = np.float32(max(1.0 + tc, 0.05))
+            x = np.float32(0.18) * np.power(np.maximum(x / np.float32(0.18), np.float32(0.0)), g)
+        if bl != 0.0:
+            blf = np.float32(np.clip(bl, 0.0, 0.5))
+            x = blf + (np.float32(1.0) - blf) * x
+        if wb != 0.0:
+            x = np.maximum(
+                x * np.array([1.0 + wb, 1.0, 1.0 - wb], dtype=np.float32)[None, None, :],
+                np.float32(0.0),
+            )
+        return apply_hd_tone_curve(x, spec, edits.stock_strength, film_base_w=film_base_w)
+    return apply_hd_tone_curve(grid_lin, spec, edits.stock_strength, film_base_w=film_base_w)
+
+
+def apply_legacy_scanner_tone(arr: np.ndarray, sc: Any | None) -> np.ndarray:
+    """Apply legacy/neutral scanner toe lift/depth and shoulder rolloff in display domain."""
+    if sc is None or sc.mode == "direct":
+        return arr
+    out = arr
+    toe_depth = float(sc.toe_depth)
+    if toe_depth > 1e-6:
+        out = np.clip(
+            out
+            - np.float32(toe_depth)
+            * np.power(np.float32(1.0) - out, np.float32(2.6))
+            * (out * np.float32(3.5)),
+            0.0,
+            1.0,
+        )
+    elif toe_depth < -1e-6:
+        lift = np.float32(-toe_depth)
+        out = np.clip(lift + (np.float32(1.0) - lift) * out, 0.0, 1.0)
+    shoulder_soft = float(sc.shoulder_soft)
+    if shoulder_soft > 1e-6:
+        knee = np.float32(max(0.55, 1.0 - shoulder_soft * 1.4))
+        denom = np.float32(max(1.0 - float(knee), 1e-4))
+        out = np.clip(
+            np.where(out > knee, knee + denom * np.tanh((out - knee) / denom), out),
+            0.0,
+            1.0,
+        )
+    return out
+
+
+def apply_legacy_scanner_tint(arr: np.ndarray, sc: Any | None, is_monochrome: bool) -> np.ndarray:
+    """Apply legacy/neutral scanner shadow/highlight OKLab tints."""
+    if sc is None or sc.mode == "direct":
+        return arr
+    sh_a, sh_b = float(sc.shadow_tint_ab[0]), float(sc.shadow_tint_ab[1])
+    hi_a, hi_b = float(sc.highlight_tint_ab[0]), float(sc.highlight_tint_ab[1])
+    if is_monochrome:
+        sh_a *= 0.35
+        sh_b *= 0.35
+        hi_a *= 0.35
+        hi_b *= 0.35
+    if abs(sh_a) <= 1e-6 and abs(sh_b) <= 1e-6 and abs(hi_a) <= 1e-6 and abs(hi_b) <= 1e-6:
+        return arr
+    ok = _srgb_display_to_oklab(arr)
+    luma = np.clip(ok[..., 0], 0.0, 1.0)
+    sh_w = np.power(np.clip(np.float32(1.0) - luma, 0.0, 1.0), np.float32(1.8))
+    hi_w = np.power(luma, np.float32(1.8))
+    ok[..., 1] = ok[..., 1] + np.float32(sh_a) * sh_w + np.float32(hi_a) * hi_w
+    ok[..., 2] = ok[..., 2] + np.float32(sh_b) * sh_w + np.float32(hi_b) * hi_w
+    return _oklab_to_srgb_display(ok)
+
+
 def _bake_float_luts(
     spec: FilmStockSpec,
     edits: EditParams,
@@ -340,27 +423,9 @@ def _bake_float_luts(
     x = np.minimum(_SHAPER_HALF * u2 / denom, _LUT_MAX_LIN)
     grid_lin = np.repeat(x[:, None, None], 3, axis=2)  # (4096, 1, 3)
 
-    hd_out = apply_hd_tone_curve(grid_lin, spec, edits.stock_strength, film_base_w=film_base_w)
     resolved_sc = resolve_scanner_id(spec, edits.scanner_id)
     sc = get_scanner_spec(resolved_sc)
-    if sc is not None and sc.mode == "film_base":
-        hd_out = apply_hd_tone_curve(grid_lin, spec, edits.stock_strength, film_base_w=1.0)
-    elif sc is not None and sc.mode == "optical_print":
-        ts = sc.tone_shift_for_non_neg or {}
-        tc = float(ts.get("contrast", 0.0))
-        bl = float(ts.get("black_lift", 0.0))
-        wb = float(ts.get("warmth_b", 0.0))
-        # Apply tonal finish in linear space before OETF/display tone
-        x = np.maximum(grid_lin, np.float32(0.0))
-        if tc != 0.0:
-            g = np.float32(max(1.0 + tc, 0.05))
-            x = np.float32(0.18) * np.power(np.maximum(x / np.float32(0.18), np.float32(0.0)), g)
-        if bl != 0.0:
-            blf = np.float32(np.clip(bl, 0.0, 0.5))
-            x = blf + (np.float32(1.0) - blf) * x
-        if wb != 0.0:
-            x = np.maximum(x * np.array([1.0 + wb, 1.0, 1.0 - wb], dtype=np.float32)[None, None, :], np.float32(0.0))
-        hd_out = apply_hd_tone_curve(x, spec, edits.stock_strength, film_base_w=film_base_w)
+    hd_out = apply_legacy_scanner_curve(grid_lin, spec, edits, film_base_w, sc)
     toned_out = apply_display_tone_presence(
         hd_out,
         edits,
@@ -373,33 +438,7 @@ def _bake_float_luts(
         0.0,
         1.0,
     ).astype(np.float32)
-    if sc is not None and sc.mode != "direct":
-        toe_depth = float(sc.toe_depth)
-        if toe_depth > 1e-6:
-            lut1d_rgb = np.clip(
-                lut1d_rgb
-                - np.float32(toe_depth)
-                * np.power(np.float32(1.0) - lut1d_rgb, np.float32(2.6))
-                * (lut1d_rgb * np.float32(3.5)),
-                0.0,
-                1.0,
-            )
-        elif toe_depth < -1e-6:
-            lift = np.float32(-toe_depth)
-            lut1d_rgb = np.clip(lift + (np.float32(1.0) - lift) * lut1d_rgb, 0.0, 1.0)
-        shoulder_soft = float(sc.shoulder_soft)
-        if shoulder_soft > 1e-6:
-            knee = np.float32(max(0.55, 1.0 - shoulder_soft * 1.4))
-            denom = np.float32(max(1.0 - float(knee), 1e-4))
-            lut1d_rgb = np.clip(
-                np.where(
-                    lut1d_rgb > knee,
-                    knee + denom * np.tanh((lut1d_rgb - knee) / denom),
-                    lut1d_rgb,
-                ),
-                0.0,
-                1.0,
-            )
+    lut1d_rgb = apply_legacy_scanner_tone(lut1d_rgb, sc)
     lut1d_f32 = np.zeros((_LUT1D_SIZE, 4), dtype=np.float32)
     lut1d_f32[:, :3] = lut1d_rgb
     lut1d_f32.setflags(write=False)
@@ -416,22 +455,7 @@ def _bake_float_luts(
     graded = np.clip(
         np.nan_to_num(graded, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0
     ).astype(np.float32)
-    if sc is not None and sc.mode != "direct":
-        sh_a, sh_b = float(sc.shadow_tint_ab[0]), float(sc.shadow_tint_ab[1])
-        hi_a, hi_b = float(sc.highlight_tint_ab[0]), float(sc.highlight_tint_ab[1])
-        if spec.is_monochrome:
-            sh_a *= 0.35
-            sh_b *= 0.35
-            hi_a *= 0.35
-            hi_b *= 0.35
-        if abs(sh_a) > 1e-6 or abs(sh_b) > 1e-6 or abs(hi_a) > 1e-6 or abs(hi_b) > 1e-6:
-            ok = _srgb_display_to_oklab(graded)
-            luma = np.clip(ok[..., 0], 0.0, 1.0)
-            sh_w = np.power(np.clip(np.float32(1.0) - luma, 0.0, 1.0), np.float32(1.8))
-            hi_w = np.power(luma, np.float32(1.8))
-            ok[..., 1] = ok[..., 1] + np.float32(sh_a) * sh_w + np.float32(hi_a) * hi_w
-            ok[..., 2] = ok[..., 2] + np.float32(sh_b) * sh_w + np.float32(hi_b) * hi_w
-            graded = _oklab_to_srgb_display(ok)
+    graded = apply_legacy_scanner_tint(graded, sc, spec.is_monochrome)
     graded_bgr = np.transpose(graded, (2, 1, 0, 3))
     lut3d_f32 = np.zeros((_LUT3D_SIZE, _LUT3D_SIZE, _LUT3D_SIZE, 4), dtype=np.float32)
     lut3d_f32[..., :3] = graded_bgr

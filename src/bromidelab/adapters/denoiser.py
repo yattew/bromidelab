@@ -128,8 +128,12 @@ def _apply_opponent_chroma_wavelets(
         raw_f = np.nan_to_num(raw_f, nan=0.0, posinf=64.0, neginf=0.0)
     if not np.isfinite(oidn_f).all():
         oidn_f = np.nan_to_num(oidn_f, nan=0.0, posinf=64.0, neginf=0.0)
+    np.maximum(raw_f, np.float32(0.0), out=raw_f)
+    np.maximum(oidn_f, np.float32(0.0), out=oidn_f)
     # Stronger per-step luma curve across 0-100, clamped at 1.0 to avoid extrapolating past OIDN.
     luma_w = np.float32(min(1.0, luma_s ** 0.72)) if luma_s > 0.0 else np.float32(0.0)
+    if chroma_s <= 1e-3 and luma_w <= 1e-6:
+        return raw_f
     y_raw = _luma(raw_f)
     np.maximum(y_raw, np.float32(1e-6), out=y_raw)
     y_cln = _luma(oidn_f)
@@ -137,17 +141,26 @@ def _apply_opponent_chroma_wavelets(
     y_target = np.float32(1.0 - luma_w) * y_raw + luma_w * y_cln
 
     if chroma_s <= 1e-3:
-        return np.clip(raw_f * (y_target / y_raw)[..., None], 0.0, None).astype(np.float32)
+        # Clamp denominator relative to smooth OIDN luma so zero-clipped shadows never blow up.
+        gain = y_target / np.maximum(y_raw, y_cln * np.float32(0.5))
+        return np.clip(
+            raw_f * gain[..., None] + (y_target - y_raw * gain)[..., None], 0.0, None
+        ).astype(np.float32)
 
     if cancel is not None:
         cancel.raise_if_cancelled("denoise")
 
-    oidn_c = oidn_f * (y_raw / y_cln)[..., None]
     blend_w = np.float32(min(1.0, chroma_s * 1.15))
-    base_c = raw_f * np.float32(1.0 - blend_w) + oidn_c * blend_w
-    del oidn_c
 
-    np.maximum(base_c, np.float32(0.0), out=base_c)
+    # Normalize raw chroma to smooth OIDN luminance and blend clean OIDN BEFORE wavelets so
+    # OIDN's high-ISO chroma clouds get suppressed without polluting OIDN with noisy y_raw/y_cln.
+    raw_gain = y_cln / np.maximum(y_raw, y_cln * np.float32(0.5))
+    raw_norm = raw_f * raw_gain[..., None]
+    raw_c = np.maximum(raw_norm + (y_cln - _luma(raw_norm))[..., None], np.float32(0.0))
+    del raw_norm, raw_gain
+
+    base_c = raw_c * np.float32(1.0 - blend_w) + oidn_f * blend_w
+    del raw_c
     base_c += np.float32(1e-4)
     cv2.pow(base_c, 1.0 / 2.2, dst=base_c)
     p_src = base_c
@@ -197,16 +210,16 @@ def _apply_opponent_chroma_wavelets(
     bp = yp + c2_clean
     gp = (yp - np.float32(0.2627) * rp - np.float32(0.0593) * bp) / np.float32(0.6780)
     del yp, c1_clean, c2_clean
-    rgb_lin = np.stack([rp, gp, bp], axis=-1)
+    clean_c = np.stack([rp, gp, bp], axis=-1)
     del rp, gp, bp
-    np.maximum(rgb_lin, np.float32(0.0), out=rgb_lin)
-    cv2.pow(rgb_lin, 2.2, dst=rgb_lin)
-    rgb_lin -= np.float32(1e-4)
-    np.maximum(rgb_lin, np.float32(0.0), out=rgb_lin)
+    np.maximum(clean_c, np.float32(0.0), out=clean_c)
+    cv2.pow(clean_c, 2.2, dst=clean_c)
+    clean_c -= np.float32(1e-4)
+    np.maximum(clean_c, np.float32(0.0), out=clean_c)
 
-    y_out_rgb = _luma(rgb_lin)
+    y_out_rgb = _luma(clean_c)
     np.maximum(y_out_rgb, np.float32(1e-6), out=y_out_rgb)
-    return np.clip(rgb_lin * (y_target / y_out_rgb)[..., None], 0.0, None).astype(np.float32)
+    return np.clip(clean_c * (y_target / y_out_rgb)[..., None], 0.0, None).astype(np.float32)
 
 
 def _oidn_subgrid_step(height: int, width: int, is_proxy: bool) -> int:

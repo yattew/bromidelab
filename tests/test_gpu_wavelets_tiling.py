@@ -7,6 +7,7 @@ import threading
 import unittest
 from unittest import mock
 
+import cv2
 import numpy as np
 
 from bromidelab.adapters import denoiser as denoiser_mod
@@ -579,6 +580,88 @@ class TestCircuitBreakerAndRelease(unittest.TestCase):
             res = dn.run_oidn_only(raw, is_proxy=True, compute=compute)
         self.assertIsNone(res)
         self.assertTrue(any("OIDN failed" in m for m in cm_oidn.output))
+
+    def test_shadow_hue_stability_and_continuity_high_iso(self) -> None:
+        rng = np.random.default_rng(7)
+        h, w = 256, 256
+        # Dark cool-blue shadow with a bright warm neighbor to trigger cross-scale wavelet bleed if broken.
+        clean = np.full((h, w, 3), (0.006, 0.005, 0.012), dtype=np.float32)
+        clean[:, w // 2 :, :] = (0.08, 0.04, 0.01)
+        raw_l0 = np.clip(clean + rng.normal(0.0, 0.018, size=(h, w, 3)).astype(np.float32), 0.0, 64.0)
+        # 2x2 area-downsampled L1 proxy shares exact true mean with lower noise variance.
+        raw_l1 = raw_l0.reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3)).astype(np.float32)
+        oidn_l1 = clean.reshape(h // 2, 2, w // 2, 2, 3).mean(axis=(1, 3)).astype(np.float32)
+
+        # nr=(0, 0) must be a no-op.
+        passthrough = denoiser_mod._apply_opponent_chroma_wavelets(
+            raw_l0, clean, chroma_s=0.0, luma_s=0.0, is_proxy=False, noise_sigma=0.018
+        )
+        np.testing.assert_array_equal(passthrough, raw_l0)
+
+        # Pure OIDN chroma (nr=100, 100) still runs wavelets on OIDN (suppressing high-ISO chroma
+        # clouds) while keeping L0 and L1 shadow hue matched with no red cast.
+        out_l0 = denoiser_mod._apply_opponent_chroma_wavelets(
+            raw_l0, clean, chroma_s=1.0, luma_s=1.0, is_proxy=False, noise_sigma=0.018
+        )
+        out_l1 = denoiser_mod._apply_opponent_chroma_wavelets(
+            raw_l1, oidn_l1, chroma_s=1.0, luma_s=1.0, is_proxy=True, noise_sigma=0.018
+        )
+        sh_interior = slice(None), slice(0, w // 4)
+        sh_l1_interior = slice(None), slice(0, w // 8)
+        np.testing.assert_allclose(out_l0[sh_interior].mean(axis=(0, 1)), clean[sh_interior].mean(axis=(0, 1)), atol=1.5e-3)
+        np.testing.assert_allclose(
+            out_l0[sh_interior].mean(axis=(0, 1)), out_l1[sh_l1_interior].mean(axis=(0, 1)), atol=1.5e-3
+        )
+        sh_mask = clean[..., 0] < 0.01
+        sh_l1_mask = oidn_l1[..., 0] < 0.01
+
+        # Verify chroma wavelets actually suppress residual OIDN high-ISO chroma blotches at nr=100.
+        base_gray = np.full((h, w, 3), 0.04, dtype=np.float32)
+        blotch = cv2.GaussianBlur(
+            rng.normal(0.0, 0.06, size=(h, w, 3)).astype(np.float32), (0, 0), 3.0
+        )
+        blotchy_oidn = np.clip(base_gray + blotch, 0.0, 64.0)
+        blotch_out = denoiser_mod._apply_opponent_chroma_wavelets(
+            blotchy_oidn, blotchy_oidn, chroma_s=1.0, luma_s=1.0, is_proxy=False, noise_sigma=0.018
+        )
+        in_rb_std = float((blotchy_oidn[..., 0] - blotchy_oidn[..., 2]).std())
+        out_rb_std = float((blotch_out[..., 0] - blotch_out[..., 2]).std())
+        self.assertLess(out_rb_std, in_rb_std * 0.45)
+
+        # Partial chroma NR (86 -> 87 -> 100) must stay continuous with no blue-channel jump.
+        sh86 = denoiser_mod._apply_opponent_chroma_wavelets(
+            raw_l0, clean, chroma_s=0.86, luma_s=1.0, is_proxy=False, noise_sigma=0.018
+        )[sh_mask].mean(axis=0)
+        sh87 = denoiser_mod._apply_opponent_chroma_wavelets(
+            raw_l0, clean, chroma_s=0.87, luma_s=1.0, is_proxy=False, noise_sigma=0.018
+        )[sh_mask].mean(axis=0)
+        self.assertLess(float(np.max(np.abs(sh87 - sh86))), 0.001)
+
+        # Luma-only NR (0, 100) must stay bounded (no 1/y_raw blowup) across L0 vs L1.
+        l0_lnr = denoiser_mod._apply_opponent_chroma_wavelets(
+            raw_l0, clean, chroma_s=0.0, luma_s=1.0, is_proxy=False, noise_sigma=0.018
+        )
+        l1_lnr = denoiser_mod._apply_opponent_chroma_wavelets(
+            raw_l1, oidn_l1, chroma_s=0.0, luma_s=1.0, is_proxy=True, noise_sigma=0.018
+        )
+        self.assertLess(
+            float(np.max(np.abs(l0_lnr[sh_mask].mean(axis=0) - l1_lnr[sh_l1_mask].mean(axis=0)))),
+            0.005,
+        )
+
+        # GPU vs CPU parity check when WebGPU is available.
+        if _has_wgpu():
+            runner = gw.WgpuChromaWavelets()
+            try:
+                for cs, ls in ((0.5, 1.0), (0.85, 1.0), (1.0, 1.0), (1.0, 0.0)):
+                    wg = runner.apply(raw_l0, clean, chroma_s=cs, luma_s=ls, is_proxy=False, noise_sigma=0.018)
+                    wc = denoiser_mod._apply_opponent_chroma_wavelets(
+                        raw_l0, clean, chroma_s=cs, luma_s=ls, is_proxy=False, noise_sigma=0.018
+                    )
+                    self.assertIsNotNone(wg)
+                    self.assertLess(float(np.max(np.abs(wg - wc))), 1e-3)
+            finally:
+                runner.release()
 
 
 if __name__ == "__main__":

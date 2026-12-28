@@ -101,7 +101,6 @@ OPTICAL_SCANNER_IDS: tuple[str, ...] = (
     "matte",
     "gloss",
     "lustre",
-    "warm_matte",
     "cinema",
 )
 

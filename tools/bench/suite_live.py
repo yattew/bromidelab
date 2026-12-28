@@ -591,20 +591,20 @@ def main() -> int:
         # ---- 1. Film stocks (9 scenarios) ----
         film_scenarios = [
             ("film_neutral_24t", _stock_edits("neutral"), "neutral stock"),
-            ("film_portra_160_24t", _stock_edits("kodak_portra_160"), "kodak_portra_160"),
-            ("film_gold_200_24t", _stock_edits("kodak_gold_200"), "kodak_gold_200"),
-            ("film_velvia_50_24t", _stock_edits("fujifilm_velvia_50"), "fujifilm_velvia_50"),
-            ("film_cinestill_800t_24t", _stock_edits("cinestill_800t"), "cinestill_800t"),
-            ("film_lomochrome_purple_24t", _stock_edits("lomochrome_purple"), "lomochrome_purple channel mix"),
-            ("film_hp5_plus_400_24t", _stock_edits("ilford_hp5_plus_400"), "ilford_hp5_plus_400 B&W"),
-            ("film_strength_06_24t", _stock_edits("kodak_portra_400", stock_strength=0.6), "stock_strength=0.6"),
-            ("film_modern_portra_24t", _stock_edits("kodak_portra_400", **_film_base_override()), "film_mode=film_base"),
+            ("film_cool_portrait_24t", _stock_edits("cool_portrait"), "cool_portrait"),
+            ("film_gold_negative_24t", _stock_edits("gold_negative"), "gold_negative"),
+            ("film_saturated_slide_24t", _stock_edits("saturated_slide"), "saturated_slide"),
+            ("film_bare_tungsten_24t", _stock_edits("bare_tungsten"), "bare_tungsten"),
+            ("film_fine_chroma_24t", _stock_edits("fine_chroma"), "fine_chroma channel mix"),
+            ("film_classic_mono_24t", _stock_edits("classic_mono"), "classic_mono B&W"),
+            ("film_strength_06_24t", _stock_edits("fine_portrait", stock_strength=0.6), "stock_strength=0.6"),
+            ("film_modern_portrait_24t", _stock_edits("fine_portrait", **_film_base_override()), "film_mode=film_base"),
         ]
         for name, edits, note in film_scenarios:
             _bench_tile_scenario(name, edits, notes=note)
 
         # ---- 2. NR + Clarity (7 scenarios) ----
-        ed_nr_92 = _stock_edits("kodak_portra_160", chroma_nr=92.0, luma_nr=42.0)
+        ed_nr_92 = _stock_edits("cool_portrait", chroma_nr=92.0, luma_nr=42.0)
         _bench_tile_scenario("nr_cold_92_42_24t", ed_nr_92, fresh_cache_each_run=True, notes="cold OIDN + wavelets")
         # Reset VRAM checkpoints after cold run so the shared cache prime populates CPU oidn_pad too.
         if gpu_backend is not None and hasattr(gpu_backend, "invalidate_photo"):
@@ -616,36 +616,36 @@ def main() -> int:
         )
         _bench_tile_scenario(
             "nr_cached_stock_swap_24t",
-            _stock_edits("kodak_gold_200", chroma_nr=92.0, luma_nr=42.0),
+            _stock_edits("gold_negative", chroma_nr=92.0, luma_nr=42.0),
             notes="stock swap reusing OIDN/DN cache",
         )
         _bench_tile_scenario(
             "nr_slider_tweak_60_20_24t",
-            _stock_edits("kodak_gold_200", chroma_nr=60.0, luma_nr=20.0),
+            _stock_edits("gold_negative", chroma_nr=60.0, luma_nr=20.0),
             notes="NR slider tweak reusing OIDN cache",
         )
-        _bench_tile_scenario("clarity_pos_28_24t", _stock_edits("kodak_portra_400", clarity=28.0), notes="clarity=+28")
-        _bench_tile_scenario("clarity_neg_25_24t", _stock_edits("kodak_portra_400", clarity=-25.0), notes="clarity=-25")
-        _bench_tile_scenario("clarity_max_60_24t", _stock_edits("kodak_portra_400", clarity=60.0), notes="clarity=+60")
+        _bench_tile_scenario("clarity_pos_28_24t", _stock_edits("fine_portrait", clarity=28.0), notes="clarity=+28")
+        _bench_tile_scenario("clarity_neg_25_24t", _stock_edits("fine_portrait", clarity=-25.0), notes="clarity=-25")
+        _bench_tile_scenario("clarity_max_60_24t", _stock_edits("fine_portrait", clarity=60.0), notes="clarity=+60")
         _bench_tile_scenario(
             "combo_modern_clarity_nr_24t",
-            _stock_edits("kodak_portra_400", **_film_base_override(), clarity=28.0, chroma_nr=60.0, luma_nr=20.0),
+            _stock_edits("fine_portrait", **_film_base_override(), clarity=28.0, chroma_nr=60.0, luma_nr=20.0),
             notes="film_mode=film_base + clarity=28 + NR 60/20",
         )
 
         # ---- 3. All sliders (8 scenarios) ----
         slider_scenarios = [
-            ("slider_exposure_ev_24t", _stock_edits("kodak_portra_160", exposure_ev=0.75), "exposure_ev=+0.75"),
-            ("slider_wb_temp_tint_24t", _stock_edits("kodak_portra_160", wb_temp_k=650.0, wb_tint=12.0), "wb_temp_k=+650 tint=+12"),
+            ("slider_exposure_ev_24t", _stock_edits("cool_portrait", exposure_ev=0.75), "exposure_ev=+0.75"),
+            ("slider_wb_temp_tint_24t", _stock_edits("cool_portrait", wb_temp_k=650.0, wb_tint=12.0), "wb_temp_k=+650 tint=+12"),
             (
                 "slider_tone_recovery_dehaze_24t",
-                _stock_edits("kodak_portra_160", highlights=-45.0, shadows=45.0, whites=20.0, blacks=-15.0, dehaze=30.0),
+                _stock_edits("cool_portrait", highlights=-45.0, shadows=45.0, whites=20.0, blacks=-15.0, dehaze=30.0),
                 "highlights/shadows/whites/blacks/dehaze",
             ),
             (
                 "slider_contrast_curve_24t",
                 _stock_edits(
-                    "kodak_portra_160",
+                    "cool_portrait",
                     contrast=35.0,
                     vibrance=25.0,
                     saturation=15.0,
@@ -653,11 +653,11 @@ def main() -> int:
                 ),
                 "5-pt curve_points + contrast/vib/sat",
             ),
-            ("slider_hsl_8band_24t", _stock_edits("kodak_portra_160", hsl=_make_hsl_8band()), "8-band HSL mixer"),
+            ("slider_hsl_8band_24t", _stock_edits("cool_portrait", hsl=_make_hsl_8band()), "8-band HSL mixer"),
             (
                 "slider_color_grade_3way_24t",
                 _stock_edits(
-                    "kodak_portra_160",
+                    "cool_portrait",
                     grade_shadows_hue=215.0,
                     grade_shadows_sat=35.0,
                     grade_midtones_hue=45.0,
@@ -668,15 +668,15 @@ def main() -> int:
                 ),
                 "3-way color grading",
             ),
-            ("slider_sharpen_65_24t", _stock_edits("kodak_portra_160", sharpening=65.0), "sharpening=65"),
-            ("slider_bloom_halation_24t", _stock_edits("kodak_portra_160", bloom=35.0, halation=50.0), "bloom=35 halation=50"),
+            ("slider_sharpen_65_24t", _stock_edits("cool_portrait", sharpening=65.0), "sharpening=65"),
+            ("slider_bloom_halation_24t", _stock_edits("cool_portrait", bloom=35.0, halation=50.0), "bloom=35 halation=50"),
         ]
         for name, edits, note in slider_scenarios:
             _bench_tile_scenario(name, edits, notes=note)
 
         # ---- 4. Zoom / Pan / Preview / Crop (8 scenarios) ----
         # mipmap_l3_to_l0_sweep
-        ed_sweep = _stock_edits("kodak_portra_160")
+        ed_sweep = _stock_edits("cool_portrait")
         sweep_times: list[float] = []
         sweep_stages: list[dict[str, float]] = []
         for _ in range(runs):
@@ -705,12 +705,12 @@ def main() -> int:
 
         # Frame preview & crop scenarios
         frame_scenarios = [
-            ("preview_fit_1280", decoded_half, analysis_half, _stock_edits("kodak_portra_160"), 1280, True, "fit preview 1280"),
-            ("preview_fit_1920", decoded_half, analysis_half, _stock_edits("kodak_portra_160"), 1920, True, "fit preview 1920"),
-            ("preview_fit_vignette_1280", decoded_half, analysis_half, _stock_edits("kodak_portra_160", vignette=-45.0, vignette_midpoint=45.0), 1280, True, "fit preview with vignette"),
-            ("crop_fullres_roi_1280", decoded_full, analysis_full, _stock_edits("kodak_portra_160", crop_x=0.25, crop_y=0.25, crop_w=0.4, crop_h=0.4), 1280, True, "cropped ROI from full-res"),
-            ("crop_uncropped_1280", decoded_half, analysis_half, _stock_edits("kodak_portra_160", crop_x=0.25, crop_y=0.25, crop_w=0.4, crop_h=0.4), 1280, False, "uncropped context preview"),
-            ("crop_rotate_3p5_flip_1280", decoded_full, analysis_full, _stock_edits("kodak_portra_160", rotate_deg=3.5, flip_h=True, crop_x=0.1, crop_y=0.1, crop_w=0.8, crop_h=0.8), 1280, True, "rotate_deg=3.5 flip_h=True"),
+            ("preview_fit_1280", decoded_half, analysis_half, _stock_edits("cool_portrait"), 1280, True, "fit preview 1280"),
+            ("preview_fit_1920", decoded_half, analysis_half, _stock_edits("cool_portrait"), 1920, True, "fit preview 1920"),
+            ("preview_fit_vignette_1280", decoded_half, analysis_half, _stock_edits("cool_portrait", vignette=-45.0, vignette_midpoint=45.0), 1280, True, "fit preview with vignette"),
+            ("crop_fullres_roi_1280", decoded_full, analysis_full, _stock_edits("cool_portrait", crop_x=0.25, crop_y=0.25, crop_w=0.4, crop_h=0.4), 1280, True, "cropped ROI from full-res"),
+            ("crop_uncropped_1280", decoded_half, analysis_half, _stock_edits("cool_portrait", crop_x=0.25, crop_y=0.25, crop_w=0.4, crop_h=0.4), 1280, False, "uncropped context preview"),
+            ("crop_rotate_3p5_flip_1280", decoded_full, analysis_full, _stock_edits("cool_portrait", rotate_deg=3.5, flip_h=True, crop_x=0.1, crop_y=0.1, crop_w=0.8, crop_h=0.8), 1280, True, "rotate_deg=3.5 flip_h=True"),
         ]
         for name, dec_src, ana_src, edits, qedge, apply_crop, note in frame_scenarios:
             times_f: list[float] = []
@@ -749,7 +749,7 @@ def main() -> int:
         for i in range(scrub_steps_count):
             t_ev = -1.0 + (2.0 * i / max(1, scrub_steps_count - 1))
             t_ct = -25.0 + (50.0 * i / max(1, scrub_steps_count - 1))
-            ed_scrub = _stock_edits("kodak_portra_160", exposure_ev=round(t_ev, 3), contrast=round(t_ct, 1))
+            ed_scrub = _stock_edits("cool_portrait", exposure_ev=round(t_ev, 3), contrast=round(t_ct, 1))
             ms, _, _, _, _ = _run_tile_batch(
                 coords, src=src, fp=fp, decoded=decoded_full, analysis=analysis_full,
                 codec=codec, tile_cache=tile_cache, edits=ed_scrub, level=0,

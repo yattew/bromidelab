@@ -3,8 +3,7 @@
   "preset_version": "5.6.0",
   "notes": {
     "curve_domain": "Fixes u=0.775 white cap so sRGB 255 hits 1.0 on neutral.",
-    "lomochrome_purple": "channel_mix_matrix row 0 normalized by sum 1.15 to preserve neutral balance.",
-    "bw_micro_tints": "Zeroed shadows/midtones/highlights_strength on 5 B&W stocks to eliminate YCbCr shift."
+    "bw_micro_tints": "Zeroed shadows/midtones/highlights_strength on monochrome stocks to eliminate YCbCr shift."
   },
   "curve_domain": {
     "domain_mode": "srgb_oetf",
@@ -52,34 +51,6 @@
     "tint_damp_highlights": 0.45
   },
   "stock_order": [
-    "neutral",
-    "kodak_gold_200",
-    "kodak_colorplus_200",
-    "kodak_ultramax_400",
-    "kodak_portra_160",
-    "kodak_portra_400",
-    "kodak_portra_800",
-    "kodak_ektar_100",
-    "fujifilm_pro_400h",
-    "fujifilm_superia_400",
-    "fujifilm_c200",
-    "agfa_vista_200",
-    "kodak_ektachrome_e100",
-    "kodachrome_64",
-    "fujifilm_provia_100f",
-    "fujifilm_astia_100f",
-    "fujifilm_velvia_50",
-    "cinestill_800t",
-    "cinestill_400d",
-    "cinestill_50d",
-    "kodak_vision3_500t",
-    "lomography_cn_800",
-    "lomochrome_metropolis",
-    "lomochrome_purple",
-    "kodak_trix_400",
-    "ilford_hp5_plus_400",
-    "fujifilm_acros_100",
-    "ilford_fp4_plus_125",
-    "kodak_doublex_5222"
+    "neutral"
   ]
 }

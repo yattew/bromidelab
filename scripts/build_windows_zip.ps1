@@ -204,7 +204,7 @@ CLI Usage (after installing or from this folder):
   bromidelab ui --source C:\path\to\raw-folder
   bromidelab stocks
   bromidelab --version
-  bromidelab render C:\path\to\raws --stock kodak_gold_200 --out out\
+  bromidelab render C:\path\to\raws --stock gold_negative --out out\
 
 Uninstall:
   Settings -> Apps -> BromideLab, or:

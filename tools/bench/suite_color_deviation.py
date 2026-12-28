@@ -248,13 +248,13 @@ def _crop_mosaic(mos: np.ndarray, meta: dict[str, int], box: tuple[float, float,
 def _default_scenarios() -> list[dict[str, Any]]:
     core = REPO_ROOT / ".bench" / "corpus" / "core"
     presets = [
-        ("nikon_z6_low_noise", "08_nikon_z6_24mp.NEF", "Low Noise / Balanced", dict(stock_id="kodak_gold_200", sharpening=25.0, halation=12.0), (0.5, 0.5)),
-        ("leica_m10_highlights", "07_leica_m10_24mp.dng", "Highlight-Driven (6% Clip)", dict(stock_id="kodak_gold_200", highlights=-35.0, bloom=25.0, halation=30.0, chroma_nr=40.0, luma_nr=40.0), (0.5, 0.5)),
-        ("olympus_colorchecker", "06_olympus_em1mk2_colorchecker_20mp.ORF", "ColorChecker Underexposed", dict(stock_id="kodak_gold_200", exposure_ev=1.5, chroma_nr=20.0, luma_nr=20.0), (0.5, 0.5)),
+        ("nikon_z6_low_noise", "08_nikon_z6_24mp.NEF", "Low Noise / Balanced", dict(stock_id="gold_negative", sharpening=25.0, halation=12.0), (0.5, 0.5)),
+        ("leica_m10_highlights", "07_leica_m10_24mp.dng", "Highlight-Driven (6% Clip)", dict(stock_id="gold_negative", highlights=-35.0, bloom=25.0, halation=30.0, chroma_nr=40.0, luma_nr=40.0), (0.5, 0.5)),
+        ("olympus_colorchecker", "06_olympus_em1mk2_colorchecker_20mp.ORF", "ColorChecker Underexposed", dict(stock_id="gold_negative", exposure_ev=1.5, chroma_nr=20.0, luma_nr=20.0), (0.5, 0.5)),
         ("fuji_xt3_xtrans", "10_fujifilm_xt3_xtrans_26mp.RAF", "X-Trans Daylight", dict(stock_id="kodak_portra_400", sharpening=25.0), (0.5, 0.5)),
-        ("sony_a7rm2_42mp", "11_sony_a7rm2_42mp.ARW", "42 MP High-Res", dict(stock_id="kodak_gold_200", chroma_nr=25.0, luma_nr=25.0), (0.5, 0.5)),
-        ("iphone15_jpeg", "09_apple_iphone15_24mp.jpg", "Non-RAW JPEG Control", dict(stock_id="kodak_gold_200", sharpening=25.0), (0.5, 0.5)),
-        ("nikon_z6_vignette", "08_nikon_z6_24mp.NEF", "Vignette -60 Corner (17-stop CSS)", dict(stock_id="kodak_gold_200", vignette=-60.0), (0.15, 0.15)),
+        ("sony_a7rm2_42mp", "11_sony_a7rm2_42mp.ARW", "42 MP High-Res", dict(stock_id="gold_negative", chroma_nr=25.0, luma_nr=25.0), (0.5, 0.5)),
+        ("iphone15_jpeg", "09_apple_iphone15_24mp.jpg", "Non-RAW JPEG Control", dict(stock_id="gold_negative", sharpening=25.0), (0.5, 0.5)),
+        ("nikon_z6_vignette", "08_nikon_z6_24mp.NEF", "Vignette -60 Corner (17-stop CSS)", dict(stock_id="gold_negative", vignette=-60.0), (0.15, 0.15)),
     ]
     return [
         {"id": sid, "path": str(core / fname), "category": cat, "edits": ed, "anchor": anc}
@@ -293,7 +293,7 @@ td{{font-variant-numeric:tabular-nums}}small{{opacity:.7;font-weight:400}}
 def main() -> int:
     ap = argparse.ArgumentParser(description="Measure Fit vs 100%-600% zoom vs Export color deviation.")
     ap.add_argument("--image", action="append", default=[], help="Extra image path(s) to evaluate (repeatable).")
-    ap.add_argument("--stock", default="kodak_gold_200", help="Film stock for --image inputs.")
+    ap.add_argument("--stock", default="gold_negative", help="Film stock for --image inputs.")
     ap.add_argument("--chroma-nr", type=float, default=0.0, help="Chroma NR for --image inputs.")
     ap.add_argument("--luma-nr", type=float, default=0.0, help="Luma NR for --image inputs.")
     ap.add_argument("--stage-w", type=float, default=900.0)

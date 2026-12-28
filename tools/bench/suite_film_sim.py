@@ -14,7 +14,7 @@ for `double_simmed`, `lr_autotone_baseline`, and `quarantined_pairs`.
 
 Usage:
   uv run python tools/bench/suite_film_sim.py --open
-  uv run python tools/bench/suite_film_sim.py --stock kodak_portra_400 --open
+  uv run python tools/bench/suite_film_sim.py --stock fine_portrait --open
   uv run python tools/bench/suite_film_sim.py --stocks-dir .bench/candidates/latest
   uv run python tools/bench/suite_film_sim.py --verify-only
 """

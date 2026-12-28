@@ -359,13 +359,10 @@ fn bayer_fbdd_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
 
-    // R or B chroma site: tight 3x3 step-2 (5x5 px) neighborhood + green-edge guide.
+    // R or B chroma site: 5x5 step-2 (9x9 px) unbiased symmetric bilateral
+    // gated by co-located green cross edge so isolated high-ISO R/B confetti
+    // vanishes without dropping shadow blue or blurring sharp luma edges.
     let sigma = max(select(fbdd_b.y, fbdd_a.y, col == 0u), 1e-4);
-    let xm2 = pre_step_x(x, -2, w);
-    let xp2 = pre_step_x(x, 2, w);
-    let ym2 = pre_step_y(y, -2, h);
-    let yp2 = pre_step_y(y, 2, h);
-
     let xm1 = clamp_x(x - 1, w);
     let xp1 = clamp_x(x + 1, w);
     let ym1 = clamp_y(y - 1, h);
@@ -377,79 +374,52 @@ fn bayer_fbdd_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let gu = b_cfa[ym1 * w + gid.x];
     let gd = b_cfa[yp1 * w + gid.x];
     let g_grad = max(abs(gr - gl), abs(gd - gu));
-    let g_edge_keep = 1.0 - smoothstep(sigma_g * 3.5, sigma_g * 8.5, g_grad);
+    let g_edge_keep = 1.0 - smoothstep(sigma_g * 3.5, sigma_g * 9.0, g_grad);
 
-    let n0 = b_cfa[ym2 * w + xm2];
-    let n1 = b_cfa[ym2 * w + gid.x];
-    let n2 = b_cfa[ym2 * w + xp2];
-    let n3 = b_cfa[gid.y * w + xm2];
-    let n4 = b_cfa[gid.y * w + xp2];
-    let n5 = b_cfa[yp2 * w + xm2];
-    let n6 = b_cfa[yp2 * w + gid.x];
-    let n7 = b_cfa[yp2 * w + xp2];
-
-    let nb_med = pre_isp_median8(n0, n1, n2, n3, n4, n5, n6, n7);
-
-    // Tighter range sigma than v1 (no 5.4x watercolor bloat).
-    let sigma_r = sigma * (1.2 + 1.1 * strength);
+    // Wider range sigma than v1 (2.0..4.2x) avoids asymmetric zero-clipping bias
+    // and suppresses heavy ISO 40000 chroma noise clouds to match LibRaw FBDD=Full.
+    let sigma_r = sigma * (2.0 + 2.2 * strength);
     let inv_2sr2 = 0.5 / (sigma_r * sigma_r);
-    let inlier_thr = max(sigma * 2.5, 1e-4);
+    let inv_2sp2 = 1.0 / (2.0 * 2.2 * 2.2);
 
-    // Single-pass bilateral + unbiased inlier mean (rejects isolated >2.5 sigma
-    // neighbor spikes while keeping 99% of normal Gaussian noise unbiased).
     var bsum = c;
     var bw = 1.0;
-    var isum = 0.0;
-    var iw = 0.0;
-    var dev_sum = 0.0;
-    var d: f32;
-    var wr: f32;
-    var dm: f32;
-    var kw: f32;
+    var nb_sum = 0.0;
+    var nb_w = 0.0;
+    var nb_dev = 0.0;
 
-    d = n0 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n0 * wr; bw += wr;
-    dm = abs(n0 - nb_med); dev_sum += min(dm, sigma * 4.0);
-    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 0.5; isum += n0 * kw; iw += kw;
-
-    d = n1 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n1 * wr; bw += wr;
-    dm = abs(n1 - nb_med); dev_sum += min(dm, sigma * 4.0);
-    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 1.0; isum += n1 * kw; iw += kw;
-
-    d = n2 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n2 * wr; bw += wr;
-    dm = abs(n2 - nb_med); dev_sum += min(dm, sigma * 4.0);
-    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 0.5; isum += n2 * kw; iw += kw;
-
-    d = n3 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n3 * wr; bw += wr;
-    dm = abs(n3 - nb_med); dev_sum += min(dm, sigma * 4.0);
-    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 1.0; isum += n3 * kw; iw += kw;
-
-    d = n4 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n4 * wr; bw += wr;
-    dm = abs(n4 - nb_med); dev_sum += min(dm, sigma * 4.0);
-    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 1.0; isum += n4 * kw; iw += kw;
-
-    d = n5 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n5 * wr; bw += wr;
-    dm = abs(n5 - nb_med); dev_sum += min(dm, sigma * 4.0);
-    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 0.5; isum += n5 * kw; iw += kw;
-
-    d = n6 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n6 * wr; bw += wr;
-    dm = abs(n6 - nb_med); dev_sum += min(dm, sigma * 4.0);
-    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 1.0; isum += n6 * kw; iw += kw;
-
-    d = n7 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n7 * wr; bw += wr;
-    dm = abs(n7 - nb_med); dev_sum += min(dm, sigma * 4.0);
-    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 0.5; isum += n7 * kw; iw += kw;
+    for (var dy: i32 = -2; dy <= 2; dy = dy + 1) {
+        let sy = pre_step_y(y, dy * 2, h);
+        let row = sy * w;
+        for (var dx: i32 = -2; dx <= 2; dx = dx + 1) {
+            if (dx == 0 && dy == 0) {
+                continue;
+            }
+            let sx = pre_step_x(x, dx * 2, w);
+            let val = b_cfa[row + sx];
+            let dist2 = f32(dx * dx + dy * dy);
+            let wsp = exp(-dist2 * inv_2sp2);
+            let d = val - c;
+            let wr = exp(-(d * d) * inv_2sr2);
+            let w_tot = wsp * wr;
+            bsum += val * w_tot;
+            bw += w_tot;
+            // Also track symmetric spatial mean across same-color neighbors for isolated spike suppression.
+            nb_sum += val * wsp;
+            nb_w += wsp;
+            nb_dev += abs(val - c) * wsp;
+        }
+    }
 
     let bilat_val = bsum / max(bw, 1e-6);
-    let inlier_mean = select(nb_med, isum / max(iw, 1e-6), iw > 1e-3);
-    let avg_abs_dev = dev_sum * 0.125;
-
-    let c_flat_w = 1.0 - smoothstep(sigma * 1.8, sigma * 4.5, avg_abs_dev);
+    let spatial_mean = nb_sum / max(nb_w, 1e-6);
+    let mean_abs_dev = nb_dev / max(nb_w, 1e-6);
+    let c_flat_w = 1.0 - smoothstep(sigma * 2.6, sigma * 6.5, mean_abs_dev);
     let gate = c_flat_w * g_edge_keep;
 
-    // Aggressively pull isolated high-ISO R/B confetti spikes back to unbiased inlier mean.
-    let spike_w = smoothstep(sigma * 1.1, sigma * 2.1, abs(c - inlier_mean)) * gate;
-
-    var out_val = mix(c, bilat_val, strength * 0.90 * gate);
-    out_val = mix(out_val, inlier_mean, clamp(strength * spike_w, 0.0, 1.0));
+    // Pull isolated >2.4 sigma confetti spikes cleanly to the unbiased 9x9 spatial mean.
+    let spike_w = smoothstep(sigma * 2.0, sigma * 3.6, abs(c - spatial_mean)) * g_edge_keep;
+    var out_val = mix(c, bilat_val, strength * gate);
+    out_val = mix(out_val, spatial_mean, clamp(strength * 0.90 * spike_w, 0.0, 1.0));
     b_vh[idx] = clamp(out_val, -0.05, 1.0);
 }

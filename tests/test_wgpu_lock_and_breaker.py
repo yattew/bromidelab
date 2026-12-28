@@ -198,7 +198,7 @@ class TestWgpuLockAndConcurrency(unittest.TestCase):
 
         # Also test same-key concurrent miss race (both threads share bh_key, clarity_key, lut_key).
         shared_edits = EditParams(
-            stock_id="kodak_portra_400",
+            stock_id="fine_portrait",
             sharpening=20.0,
             bloom=12.0,
             dehaze=10.0,

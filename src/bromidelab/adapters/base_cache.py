@@ -40,7 +40,7 @@ from bromidelab.pipeline.context import CancelToken, DecodedSource
 
 log = logging.getLogger("bromidelab.base_cache")
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_MAX_MB = 4096
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _CRC_CHUNK_BYTES = 1024 * 1024

@@ -529,7 +529,7 @@ class TestWgpuBatchRealGpuParity(unittest.TestCase):
 
     def test_batch_matches_single_tile_exact_across_mixed_sizes_and_options(self) -> None:
         edits_full = EditParams(
-            stock_id="kodak_portra_400",
+            stock_id="fine_portrait",
             sharpening=30.0,
             bloom=18.0,
             dehaze=16.0,

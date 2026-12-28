@@ -107,7 +107,7 @@ def render(
     cpu: bool = typer.Option(False, "--cpu", help="Force CPU render backend."),
     max_threads: int = typer.Option(0, "--max-threads", min=0, max=64, help="Thread cap (0 = default)."),
     stocks_dir: Path | None = typer.Option(None, "--stocks-dir", help="Optional directory of JSON film stock presets to load."),
-    scanner: str | None = typer.Option(None, "--scanner", help="Optional finish ID (neutral, flat, matte, gloss, lustre, warm_matte, cinema)."),
+    scanner: str | None = typer.Option(None, "--scanner", help="Optional finish ID (flat, matte, gloss, lustre, cinema)."),
 ) -> None:
     """Render a file or folder through the BromideLab aligned 9-stage pipeline."""
     if stocks_dir is not None:

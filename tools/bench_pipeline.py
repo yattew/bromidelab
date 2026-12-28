@@ -2,7 +2,7 @@
 """Repeatable benchmark suite for BromideLab pipeline phases.
 
 Measures:
-  1. Film applications (neutral, portra_160, gold_200, lomochrome_purple, portra_400+clarity)
+  1. Film applications (neutral, cool_portrait, gold_negative, fine_chroma, fine_portrait+clarity)
   2. Denoising (OIDN full L0 + L1 warm, opponent chroma wavelets Portrait 92/42)
   3. Zooming (24x L0 512px tiles cold & warm stock switch, 4-thread concurrent)
   4. Cropping & Fit preview (full-frame crop render, 1280px preview)
@@ -315,10 +315,10 @@ def main() -> None:
 
     # 2. Film stock switches (all zoomed 24x L0 tiles)
     for key, edits in [
-        ("film_portra_160_24t", _stock_edits("kodak_portra_160")),
-        ("film_gold_200_24t", _stock_edits("kodak_gold_200")),
-        ("film_lomochrome_purple_24t", _stock_edits("lomochrome_purple")),
-        ("film_portra_clarity_24t", _stock_edits("kodak_portra_400", clarity=28.0)),
+        ("film_cool_portrait_24t", _stock_edits("cool_portrait")),
+        ("film_gold_negative_24t", _stock_edits("gold_negative")),
+        ("film_fine_chroma_24t", _stock_edits("fine_chroma")),
+        ("film_fine_portrait_clarity_24t", _stock_edits("fine_portrait", clarity=28.0)),
     ]:
         w_ms, st, jb = _run_tile_batch(
             coords, src=src, fp=fp, decoded=decoded_full, analysis=analysis_full, codec=codec,
@@ -329,11 +329,11 @@ def main() -> None:
 
     # 3. Slider tweaks (same stock, testing checkpoint reuse!)
     for key, edits in [
-        ("slider_exposure_ev_24t", _stock_edits("kodak_portra_160", exposure_ev=0.75)),
-        ("slider_contrast_curve_24t", _stock_edits("kodak_portra_160", contrast=35.0, vibrance=25.0, saturation=15.0)),
-        ("slider_sharpen_24t", _stock_edits("kodak_portra_160", sharpening=65.0)),
-        ("slider_bloom_hal_24t", _stock_edits("kodak_portra_160", bloom=35.0, halation=45.0)),
-        ("slider_dehaze_tone_24t", _stock_edits("kodak_portra_160", dehaze=30.0, highlights=-35.0, shadows=40.0)),
+        ("slider_exposure_ev_24t", _stock_edits("cool_portrait", exposure_ev=0.75)),
+        ("slider_contrast_curve_24t", _stock_edits("cool_portrait", contrast=35.0, vibrance=25.0, saturation=15.0)),
+        ("slider_sharpen_24t", _stock_edits("cool_portrait", sharpening=65.0)),
+        ("slider_bloom_hal_24t", _stock_edits("cool_portrait", bloom=35.0, halation=45.0)),
+        ("slider_dehaze_tone_24t", _stock_edits("cool_portrait", dehaze=30.0, highlights=-35.0, shadows=40.0)),
     ]:
         w_ms, st, jb = _run_tile_batch(
             coords, src=src, fp=fp, decoded=decoded_full, analysis=analysis_full, codec=codec,
@@ -343,7 +343,7 @@ def main() -> None:
         record(key, w_ms, st, jb)
 
     # 4. Denoising (OIDN + opponent chroma wavelets on 24x L0 tiles)
-    ed_nr_92 = _stock_edits("kodak_portra_160", chroma_nr=92.0, luma_nr=42.0)
+    ed_nr_92 = _stock_edits("cool_portrait", chroma_nr=92.0, luma_nr=42.0)
     w_ms, st, jb = _run_tile_batch(
         coords, src=src, fp=fp, decoded=decoded_full, analysis=analysis_full, codec=codec,
         tile_cache=tile_cache, edits=ed_nr_92, level=0, threads=args.threads,
@@ -352,7 +352,7 @@ def main() -> None:
     record("denoise_portrait_cold_24t", w_ms, st, jb)
 
     # Second NR run: change film stock while NR stays fixed (must hit post_dn / oidn cache!)
-    ed_nr_gold = _stock_edits("kodak_gold_200", chroma_nr=92.0, luma_nr=42.0)
+    ed_nr_gold = _stock_edits("gold_negative", chroma_nr=92.0, luma_nr=42.0)
     w_ms, st, jb = _run_tile_batch(
         coords, src=src, fp=fp, decoded=decoded_full, analysis=analysis_full, codec=codec,
         tile_cache=tile_cache, edits=ed_nr_gold, level=0, threads=args.threads,
@@ -361,7 +361,7 @@ def main() -> None:
     record("denoise_cached_stock_swap_24t", w_ms, st, jb)
 
     # Third NR run: tweak NR slider (must hit oidn cache, rerun wavelets only!)
-    ed_nr_60 = _stock_edits("kodak_gold_200", chroma_nr=60.0, luma_nr=20.0)
+    ed_nr_60 = _stock_edits("gold_negative", chroma_nr=60.0, luma_nr=20.0)
     w_ms, st, jb = _run_tile_batch(
         coords, src=src, fp=fp, decoded=decoded_full, analysis=analysis_full, codec=codec,
         tile_cache=tile_cache, edits=ed_nr_60, level=0, threads=args.threads,
@@ -371,9 +371,9 @@ def main() -> None:
 
     # 5. Cropping & Fit preview
     for key, dec_src, ana_src, edits, qedge, apply_crop in [
-        ("preview_fit_1280", decoded_half, analysis_half, _stock_edits("kodak_portra_160"), 1280, True),
-        ("crop_fullres_roi_1280", decoded_full, analysis_full, _stock_edits("kodak_portra_160", crop_x=0.25, crop_y=0.25, crop_w=0.4, crop_h=0.4), 1280, True),
-        ("crop_uncropped_1280", decoded_half, analysis_half, _stock_edits("kodak_portra_160", crop_x=0.25, crop_y=0.25, crop_w=0.4, crop_h=0.4), 1280, False),
+        ("preview_fit_1280", decoded_half, analysis_half, _stock_edits("cool_portrait"), 1280, True),
+        ("crop_fullres_roi_1280", decoded_full, analysis_full, _stock_edits("cool_portrait", crop_x=0.25, crop_y=0.25, crop_w=0.4, crop_h=0.4), 1280, True),
+        ("crop_uncropped_1280", decoded_half, analysis_half, _stock_edits("cool_portrait", crop_x=0.25, crop_y=0.25, crop_w=0.4, crop_h=0.4), 1280, False),
     ]:
         t0 = time.perf_counter()
         out = render_job(

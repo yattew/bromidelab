@@ -5,7 +5,7 @@
 // Usage:
 //   node tools/bench/suite_export_ui.mjs --run-dir <path> [--backend wgpu|cpu] [--tier core|ultra]
 //     [--source-dir <path>] [--port <int>] [--cdp-port <int>] [--cli-json <path>]
-//     [--stock kodak_gold_200] [--quality 96] [--max-photos <int>] [--timeout-sec 420]
+//     [--stock gold_negative] [--quality 96] [--max-photos <int>] [--timeout-sec 420]
 
 import { spawn, execSync, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -34,7 +34,7 @@ function parseArgs(argv) {
     port: 0,
     cdpPort: 0,
     cliJson: "",
-    stock: "kodak_gold_200",
+    stock: "gold_negative",
     quality: 96,
     maxPhotos: 0,
     timeoutSec: 420,
@@ -58,7 +58,7 @@ function parseArgs(argv) {
       case "--port": opts.port = Number(val); break;
       case "--cdp-port": opts.cdpPort = Number(val); break;
       case "--cli-json": opts.cliJson = val || ""; break;
-      case "--stock": opts.stock = val || "kodak_gold_200"; break;
+      case "--stock": opts.stock = val || "gold_negative"; break;
       case "--quality": opts.quality = Number(val); break;
       case "--max-photos": opts.maxPhotos = Number(val); break;
       case "--timeout-sec": opts.timeoutSec = Number(val); break;
@@ -784,7 +784,7 @@ async function main() {
         const key = path.basename(cp.filename || "");
         if (key) cliByName.set(key, cp);
       }
-      const stockSuffix = `_${opts.stock || "kodak_gold_200"}`;
+      const stockSuffix = `_${opts.stock || "gold_negative"}`;
       for (const up of result.photos) {
         const base = path.basename(up.filename || "");
         const outStem = normInputStem(base);

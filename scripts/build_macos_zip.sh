@@ -212,7 +212,7 @@ Portable Run (without installing):
        ./bromidelab ui --source /path/to/your/raw-folder
        ./bromidelab stocks
        ./bromidelab --version
-       ./bromidelab render /path/to/raws --stock kodak_gold_200 --out out/
+       ./bromidelab render /path/to/raws --stock gold_negative --out out/
 
 Uninstall:
   ./uninstall.sh           # keeps edits/cache in ~/Library/Application Support/BromideLab

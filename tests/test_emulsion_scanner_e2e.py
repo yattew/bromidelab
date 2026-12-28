@@ -37,10 +37,10 @@ class TestEmulsionScannerE2E(unittest.TestCase):
             self.assertEqual(spec.engine, "physics", sid)
             self.assertIsNotNone(spec.default_scanner, sid)
             self.assertIn(spec.default_scanner, SCANNER_SPECS, sid)
-        self.assertEqual(len(SCANNER_ORDER), 7)
+        self.assertEqual(len(SCANNER_ORDER), 5)
         self.assertEqual(
             list(SCANNER_ORDER),
-            ["neutral", "flat", "matte", "gloss", "lustre", "warm_matte", "cinema"],
+            ["flat", "matte", "gloss", "lustre", "cinema"],
         )
         for sc_id in SCANNER_ORDER:
             sc = SCANNER_SPECS[sc_id]
@@ -60,7 +60,7 @@ class TestEmulsionScannerE2E(unittest.TestCase):
             if m is not None:
                 self.fail(f"Brand string {m.group(0)!r} found in {p}")
 
-    def test_03_all_77_combos_bake_valid_and_distinct(self) -> None:
+    def test_03_all_55_combos_bake_valid_and_distinct(self) -> None:
         ramp = np.linspace(0.0, 1.0, 17, dtype=np.float32)
         patch = np.stack([ramp, ramp, ramp], axis=-1)[None, :, :]
         for sid in STOCK_ORDER:
@@ -79,7 +79,7 @@ class TestEmulsionScannerE2E(unittest.TestCase):
                     out = fast_film_sim(patch, spec, edits, film_base_w=0.0)
                     sigs.add(tuple(np.round(out[0, [2, 8, 14]].mean(axis=0), 1).tolist()))
             if sid in ("neutral", "gold_negative", "neutral_slide", "classic_mono"):
-                self.assertGreaterEqual(len(sigs), 5, f"Expected distinct outputs across 7 finishes for {sid}, got {len(sigs)}")
+                self.assertGreaterEqual(len(sigs), 4, f"Expected distinct outputs across 5 finishes for {sid}, got {len(sigs)}")
 
     def test_04_neutral_stays_17_cube_and_strength_zero_matches_neutral(self) -> None:
         n_spec = get_stock_spec("neutral")
@@ -102,14 +102,16 @@ class TestEmulsionScannerE2E(unittest.TestCase):
         self.assertLessEqual(mid_err, 3.0, f"strength=0 mid drift: {mid_err}")
 
     def test_05_edit_params_sanitize_scanner_and_legacy_fallback(self) -> None:
-        ed_ok = EditParams.sanitize({"stock_id": "fine_portrait", "scanner_id": "warm_matte"})
+        ed_ok = EditParams.sanitize({"stock_id": "fine_portrait", "scanner_id": "matte"})
         self.assertEqual(ed_ok.stock_id, "fine_portrait")
-        self.assertEqual(ed_ok.scanner_id, "warm_matte")
+        self.assertEqual(ed_ok.scanner_id, "matte")
 
-        ed_bad_sc = EditParams.sanitize({"stock_id": "fine_portrait", "scanner_id": "nonexistent_scanner"})
-        self.assertIsNone(ed_bad_sc.scanner_id)
-        self.assertEqual(resolve_scanner_id(STOCK_SPECS["fine_portrait"], ed_bad_sc.scanner_id), "warm_matte")
-        self.assertEqual(resolve_scanner_id(STOCK_SPECS["neutral"], None), "neutral")
+        for removed in ("warm_matte", "neutral", "nonexistent_scanner"):
+            ed_bad_sc = EditParams.sanitize({"stock_id": "fine_portrait", "scanner_id": removed})
+            self.assertIsNone(ed_bad_sc.scanner_id, removed)
+        self.assertEqual(resolve_scanner_id(STOCK_SPECS["fine_portrait"], None), "matte")
+        self.assertEqual(resolve_scanner_id(STOCK_SPECS["neutral_slide"], None), "lustre")
+        self.assertEqual(resolve_scanner_id(STOCK_SPECS["neutral"], None), "flat")
 
         ed_legacy = EditParams.sanitize({"stock_id": "removed_legacy_id"})
         self.assertEqual(ed_legacy.stock_id, "neutral")
@@ -125,7 +127,7 @@ class TestEmulsionScannerE2E(unittest.TestCase):
         rng = np.random.default_rng(7)
         lin = rng.uniform(0.0, 1.2, size=(64, 64, 3)).astype(np.float32)
         spec = get_stock_spec("cinema_tungsten")
-        edits = EditParams(stock_id="cinema_tungsten", scanner_id="neutral", sharpening=0.0, bloom=0.0, dehaze=0.0)
+        edits = EditParams(stock_id="cinema_tungsten", scanner_id="cinema", sharpening=0.0, bloom=0.0, dehaze=0.0)
         cpu_u8 = fast_film_sim(lin, spec, edits, film_base_w=0.0)
 
         lut1d_f32, lut3d_f32 = get_float_luts(spec, edits, 0.0)

@@ -640,6 +640,14 @@ def render_job(
         out_u8 = fast_film_sim(patch, spec, edits, film_base_w=fb_w)
         del patch
     else:
+        from bromidelab.models import get_scanner_spec, resolve_scanner_id
+        from bromidelab.pipeline.fast_lut import (
+            apply_legacy_scanner_curve,
+            apply_legacy_scanner_tint,
+            apply_legacy_scanner_tone,
+        )
+
+        sc = get_scanner_spec(resolve_scanner_id(spec, edits.scanner_id))
         clarity_coarse = precompute_clarity_coarse(patch, spec, edits, ref_width=ref_width)
         ph, pw = int(patch.shape[0]), int(patch.shape[1])
         out_u8 = np.empty((ph, pw, 3), dtype=np.uint8)
@@ -654,7 +662,7 @@ def render_job(
             srgb_lin = apply_stock_channel_mix(
                 rec2020_to_soft_srgb_linear(patch[sy0:sy1]), spec, edits.stock_strength
             )
-            srgb_curve = apply_hd_tone_curve(srgb_lin, spec, edits.stock_strength, film_base_w=fb_w)
+            srgb_curve = apply_legacy_scanner_curve(srgb_lin, spec, edits, fb_w, sc)
             srgb_toned = apply_display_tone_presence(
                 srgb_curve,
                 edits,
@@ -662,7 +670,9 @@ def render_job(
                 strip_y0=sy0,
                 spec=spec,
             )
+            srgb_toned = apply_legacy_scanner_tone(srgb_toned, sc)
             srgb_graded = apply_color_and_grading(srgb_toned, spec, edits)
+            srgb_graded = apply_legacy_scanner_tint(srgb_graded, sc, spec.is_monochrome)
 
             top_crop = y0 - sy0
             bot_crop = top_crop + (y1 - y0)

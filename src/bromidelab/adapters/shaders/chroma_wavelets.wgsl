@@ -143,9 +143,13 @@ fn prep_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let inv_gamma = params.p0.w;
 
     let y_target = (1.0 - luma_w) * y_raw + luma_w * y_cln;
-    let oidn_c = oidn * (y_raw / y_cln);
-    let mixed = mix(raw, oidn_c, blend_w);
-    let base_c = pow(max(mixed, vec3<f32>(0.0)) + vec3<f32>(1e-4), vec3<f32>(inv_gamma));
+    // Normalize raw chroma to smooth OIDN luminance and blend clean OIDN BEFORE wavelets so
+    // OIDN's high-ISO chroma clouds get suppressed without polluting OIDN with noisy y_raw/y_cln.
+    let raw_gain = y_cln / max(y_raw, y_cln * 0.5);
+    let raw_norm = raw * raw_gain;
+    let raw_c = max(raw_norm + vec3<f32>(y_cln - luma_rec2020(raw_norm)), vec3<f32>(0.0));
+    let src_c = mix(raw_c, oidn, blend_w);
+    let base_c = pow(src_c + vec3<f32>(1e-4), vec3<f32>(inv_gamma));
 
     let yp = luma_rec2020(base_c);
     let c1 = base_c.x - yp;
@@ -387,11 +391,11 @@ fn recombine_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let gp = (yp - 0.2627 * rp - 0.0593 * bp) / 0.6780;
 
     let gamma = params.p1.z;
-    let rgb_lin = max(pow(max(vec3<f32>(rp, gp, bp), vec3<f32>(0.0)), vec3<f32>(gamma)) - vec3<f32>(1e-4), vec3<f32>(0.0));
-    let y_out = max(luma_rec2020(rgb_lin), 1e-6);
-    let out_rgb = max(rgb_lin * (y_target / y_out), vec3<f32>(0.0));
-
+    let clean_c = max(pow(max(vec3<f32>(rp, gp, bp), vec3<f32>(0.0)), vec3<f32>(gamma)) - vec3<f32>(1e-4), vec3<f32>(0.0));
     let base = idx * 3u;
+    let y_out = max(luma_rec2020(clean_c), 1e-6);
+    let out_rgb = max(clean_c * (y_target / y_out), vec3<f32>(0.0));
+
     rc_out[base + 0u] = out_rgb.x;
     rc_out[base + 1u] = out_rgb.y;
     rc_out[base + 2u] = out_rgb.z;

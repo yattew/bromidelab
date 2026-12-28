@@ -43,14 +43,15 @@ class TestFilmStocksJson(unittest.TestCase):
         # Always restore the default packaged stock directory after any temp reload test.
         reload_stock_specs()
 
-    def test_all_29_json_files_load_and_drop_legacy_fields(self) -> None:
+    def test_all_emulsion_json_files_load_and_drop_legacy_fields(self) -> None:
         self.assertEqual(len(models.STOCK_SPECS), 11)
         self.assertEqual(len(models.STOCK_ORDER), 11)
         self.assertIn("neutral", models.STOCK_SPECS)
 
         stocks_dir = get_stocks_dir()
         stock_files = sorted(p for p in stocks_dir.glob("*.json") if not p.name.startswith("_"))
-        self.assertEqual(len(stock_files), 29)
+        self.assertEqual(len(stock_files), 1)
+        self.assertEqual(stock_files[0].name, "neutral.json")
 
         model_fields = set(FilmStockSpec.model_fields.keys())
         for legacy in DROPPED_LEGACY_FIELDS:
@@ -83,8 +84,8 @@ class TestFilmStocksJson(unittest.TestCase):
             new_hash = reload_stock_specs(tmp_dir)
             self.assertNotEqual(new_hash, orig_hash)
             self.assertEqual(get_stocks_content_hash(), new_hash)
-            # Legacy override dir loads 29 base stocks + 1 custom = 30
-            self.assertEqual(len(models.STOCK_SPECS), 30)
+            # Legacy override dir loads neutral + 1 custom = 2
+            self.assertEqual(len(models.STOCK_SPECS), 2)
             self.assertIn("custom_test_100", models.STOCK_SPECS)
             self.assertIn("custom_test_100", models.STOCK_ORDER)
             self.assertTrue(models.STOCKS_IS_OVERRIDE)
@@ -107,10 +108,10 @@ class TestFilmStocksJson(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp) / "stocks"
             _copy_default_stocks(tmp_dir)
-            gold_path = tmp_dir / "kodak_gold_200.json"
-            payload = json.loads(gold_path.read_text(encoding="utf-8"))
+            neutral_path = tmp_dir / "neutral.json"
+            payload = json.loads(neutral_path.read_text(encoding="utf-8"))
             payload["stock_id"] = "wrong_id"
-            gold_path.write_text(json.dumps(payload), encoding="utf-8")
+            neutral_path.write_text(json.dumps(payload), encoding="utf-8")
             with self.assertRaises(ValueError):
                 reload_stock_specs(tmp_dir)
 
@@ -133,20 +134,6 @@ class TestFilmStocksJson(unittest.TestCase):
         self.assertEqual(len(fast_lut._FLOAT_LUT_CACHE), 0)
         self.assertEqual(len(fast_lut._LUT_CACHE), 0)
 
-    def test_lomochrome_purple_matrix_rows_sum_to_one(self) -> None:
-        p = get_stocks_dir() / "lomochrome_purple.json"
-        data = json.loads(p.read_text(encoding="utf-8"))
-        spec = FilmStockSpec.model_validate(data)
-        self.assertIsNotNone(spec.channel_mix_matrix)
-        assert spec.channel_mix_matrix is not None
-        for r_idx, row in enumerate(spec.channel_mix_matrix):
-            self.assertAlmostEqual(
-                sum(row),
-                1.0,
-                delta=1e-3,
-                msg=f"lomochrome_purple row {r_idx} sum={sum(row)} != 1.0",
-            )
-
     def test_bw_stocks_have_zero_tint_strengths(self) -> None:
         bw_specs = [s for s in models.STOCK_SPECS.values() if s.is_monochrome]
         self.assertEqual(len(bw_specs), 2)
@@ -166,7 +153,7 @@ class TestFilmStocksJson(unittest.TestCase):
             f"Neutral white point capped too low: {out_u8.tolist()}",
         )
 
-    def test_film_base_dr_invariant_across_all_29_stocks(self) -> None:
+    def test_film_base_dr_invariant_across_all_stocks(self) -> None:
         evs = np.linspace(-6.0, 4.0, 128, dtype=np.float32)
         lin = (0.18 * (2.0 ** evs)).astype(np.float32)
         ramp = np.repeat(lin[None, :, None], 3, axis=2)  # (1, 128, 3)
@@ -225,15 +212,18 @@ class TestFilmStocksJson(unittest.TestCase):
                 )
 
         # 2. Tweaking a stock JSON spec dynamically changes film_base output (legacy override dir).
-        target_id = "kodak_portra_400"
-        before_spec = FilmStockSpec.model_validate(json.loads((get_stocks_dir() / f"{target_id}.json").read_text(encoding="utf-8")))
+        target_id = "custom_curve_test"
+        base_payload = json.loads((get_stocks_dir() / "neutral.json").read_text(encoding="utf-8"))
+        base_payload["stock_id"] = target_id
+        base_payload["display_name"] = "Custom Curve Test"
+        before_spec = FilmStockSpec.model_validate(base_payload)
         before_base = kernels.apply_hd_tone_curve(ramp, before_spec, 1.0, film_base_w=1.0)
 
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp) / "stocks"
             _copy_default_stocks(tmp_dir)
             p = tmp_dir / f"{target_id}.json"
-            payload = json.loads(p.read_text(encoding="utf-8"))
+            payload = dict(base_payload)
             payload["shoulder_onset_ev"] = 2.0
             payload["tone_curve_nodes"] = [
                 [0.0, 0.05],
@@ -297,12 +287,12 @@ class TestFilmStocksJson(unittest.TestCase):
             try:
                 for _ in range(iterations):
                     neutral = get_stock_spec("neutral")
-                    portra = get_stock_spec("fine_portrait")
+                    portrait = get_stock_spec("fine_portrait")
                     h = get_stocks_content_hash()
                     if neutral.stock_id != "neutral":
                         raise AssertionError(f"Unexpected neutral stock_id: {neutral.stock_id!r}")
-                    if portra.stock_id != "fine_portrait":
-                        raise AssertionError(f"Unexpected portra stock_id: {portra.stock_id!r}")
+                    if portrait.stock_id != "fine_portrait":
+                        raise AssertionError(f"Unexpected portrait stock_id: {portrait.stock_id!r}")
                     if h != expected_hash:
                         raise AssertionError(f"Inconsistent hash during concurrent read: {h!r} != {expected_hash!r}")
                     if stop_event.is_set():
@@ -321,15 +311,18 @@ class TestFilmStocksJson(unittest.TestCase):
         self.assertEqual(errors, [], f"Concurrent reload/lookup raised: {errors!r}")
 
     def test_film_base_overrides_propagate_to_clarity_and_gpu_params(self) -> None:
-        target_id = "kodak_portra_400"
+        target_id = "custom_override_test"
         overrides = {
             "shadow_lift_pts": 55.0,
             "clarity_boost_pts": 40.0,
             "clarity_shadow_edge0": 0.12,
             "clarity_shadow_edge1": 0.38,
         }
-        edits = EditParams(stock_id=target_id, film_mode="film_base", clarity=0.0, shadows=0.0)
-        base_spec = get_stock_spec(target_id)
+        base_payload = json.loads((get_stocks_dir() / "neutral.json").read_text(encoding="utf-8"))
+        base_payload["stock_id"] = target_id
+        base_payload["display_name"] = "Custom Override Test"
+        edits = EditParams(stock_id="neutral", film_mode="film_base", clarity=0.0, shadows=0.0)
+        base_spec = FilmStockSpec.model_validate(base_payload)
         base_params = kernels.compute_film_base_gpu_params(base_spec, edits, film_base_w=1.0)
         base_eff_clarity = kernels.effective_clarity(edits, base_spec)
 
@@ -342,11 +335,12 @@ class TestFilmStocksJson(unittest.TestCase):
             tmp_dir = Path(tmp) / "stocks"
             _copy_default_stocks(tmp_dir)
             p = tmp_dir / f"{target_id}.json"
-            payload = json.loads(p.read_text(encoding="utf-8"))
+            payload = dict(base_payload)
             payload["film_base_overrides"] = overrides
             p.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
             reload_stock_specs(tmp_dir)
+            edits = EditParams(stock_id=target_id, film_mode="film_base", clarity=0.0, shadows=0.0)
             mod_spec = get_stock_spec(target_id)
             fb = get_film_base_profile(mod_spec)
 

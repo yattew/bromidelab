@@ -54,7 +54,7 @@ class TestFilmModeContract(unittest.TestCase):
         self.assertFalse(bloom_halation_active(base_on))
 
     def test_apply_bloom_and_halation_bypassed_in_film_base(self) -> None:
-        spec = get_stock_spec("kodak_gold_200")
+        spec = get_stock_spec("gold_negative")
         img = np.full((32, 32, 3), 0.15, dtype=np.float32)
         img[12:20, 12:20, :] = 1.6
 
@@ -86,8 +86,8 @@ class TestFilmModeContract(unittest.TestCase):
 
     def test_cache_key_differs_between_film_base_and_film_sim(self) -> None:
         fp = SourceFingerprint(size_bytes=12345, mtime_ns=67890)
-        ed_sim = EditParams(stock_id="kodak_portra_400", film_mode="film_sim")
-        ed_base = EditParams(stock_id="kodak_portra_400", film_mode="film_base")
+        ed_sim = EditParams(stock_id="fine_portrait", film_mode="film_sim")
+        ed_base = EditParams(stock_id="fine_portrait", film_mode="film_base")
 
         key_sim = build_cache_key(
             kind="preview",
