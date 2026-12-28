@@ -256,3 +256,200 @@ fn green_eq_pdaf_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     b_cfa[idx] = clamp(cur, -0.05, 1.0);
 }
+
+// ---------------------------------------------------------------------------
+// Pass 1c: Chroma-first, edge-aware Bayer FBDD (Fake Before Demosaicing Denoise)
+// Reads b_cfa, writes b_vh (caller blits b_vh -> b_cfa when enabled).
+// Flag bit 6 (64u) in params.cfg.w enables FBDD; otherwise copies.
+// FBDD parameters are packed as float16 pairs into unused mat_g.w / mat_b.w:
+//   mat_g.w -> (fbdd_strength, sigma_r)
+//   mat_b.w -> (sigma_g, sigma_b)
+//
+// Design:
+//   - Single-pass 8-neighbor kernel (9 taps total per pixel vs 50 in v1).
+//   - G sites: filter symmetrically across ALL 8 neighboring G sites (4
+//     opposite-parity diagonals ±1,±1 + 4 same-parity cardinals ±2,0 / 0,±2)
+//     with gentle strength (~0.30x) to prevent G1/G2 2x2 checkerboard dots
+//     while preserving crisp foliage/luma micro-detail.
+//   - R/B sites: tight 3x3 step-2 (5x5 px) bilateral + register-only median8
+//     outlier rejection, gated by co-located green edge gradient so edges stay
+//     razor sharp while isolated high-ISO chroma confetti spikes vanish.
+// ---------------------------------------------------------------------------
+@compute @workgroup_size(16, 16, 1)
+fn bayer_fbdd_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = params.dims.x;
+    let h = params.dims.y;
+    if (gid.x >= w || gid.y >= h) {
+        return;
+    }
+    let idx = gid.y * w + gid.x;
+    let c = b_cfa[idx];
+    if ((params.cfg.w & 64u) == 0u) {
+        b_vh[idx] = c;
+        return;
+    }
+
+    let fbdd_a = unpack2x16float(bitcast<u32>(params.mat_g.w));
+    let fbdd_b = unpack2x16float(bitcast<u32>(params.mat_b.w));
+    let strength = clamp(fbdd_a.x, 0.0, 1.0);
+    if (strength <= 0.0) {
+        b_vh[idx] = c;
+        return;
+    }
+
+    let x = i32(gid.x);
+    let y = i32(gid.y);
+    let col = cfa_color(cfa_phase(gid.x, gid.y));
+    let sigma_g = max(fbdd_b.x, 1e-4);
+
+    if (col == 1u) {
+        // Green site: combine 4 opposite-parity diagonal G neighbors (±1,±1)
+        // with 4 same-parity cardinal G neighbors (±2,0 / 0,±2). This locks
+        // G1 and G2 together and eliminates 2x2 checkerboard divergence.
+        let xm1 = clamp_x(x - 1, w);
+        let xp1 = clamp_x(x + 1, w);
+        let ym1 = clamp_y(y - 1, h);
+        let yp1 = clamp_y(y + 1, h);
+        let xm2 = pre_step_x(x, -2, w);
+        let xp2 = pre_step_x(x, 2, w);
+        let ym2 = pre_step_y(y, -2, h);
+        let yp2 = pre_step_y(y, 2, h);
+
+        let n0 = b_cfa[ym1 * w + xm1];
+        let n1 = b_cfa[ym1 * w + xp1];
+        let n2 = b_cfa[yp1 * w + xm1];
+        let n3 = b_cfa[yp1 * w + xp1];
+        let n4 = b_cfa[gid.y * w + xm2];
+        let n5 = b_cfa[gid.y * w + xp2];
+        let n6 = b_cfa[ym2 * w + gid.x];
+        let n7 = b_cfa[yp2 * w + gid.x];
+
+        let g_med = pre_isp_median8(n0, n1, n2, n3, n4, n5, n6, n7);
+        let sigma_r = sigma_g * (0.9 + 0.6 * strength);
+        let inv_2sr2 = 0.5 / (sigma_r * sigma_r);
+
+        // Diagonal G neighbors are closer (dist = sqrt(2)) than cardinal (dist = 2).
+        var bsum = c * 1.5;
+        var bw = 1.5;
+        var d: f32;
+        var wr: f32;
+
+        d = n0 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n0 * wr; bw += wr;
+        d = n1 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n1 * wr; bw += wr;
+        d = n2 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n2 * wr; bw += wr;
+        d = n3 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n3 * wr; bw += wr;
+        d = n4 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n4 * wr; bw += wr;
+        d = n5 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n5 * wr; bw += wr;
+        d = n6 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n6 * wr; bw += wr;
+        d = n7 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n7 * wr; bw += wr;
+
+        // Mean local green deviation gates gentle smoothing so foliage stays crisp.
+        let avg_dev = 0.125 * (
+            abs(n0 - g_med) + abs(n1 - g_med) + abs(n2 - g_med) + abs(n3 - g_med)
+            + abs(n4 - g_med) + abs(n5 - g_med) + abs(n6 - g_med) + abs(n7 - g_med)
+        );
+        let flat_w = 1.0 - smoothstep(sigma_g * 1.2, sigma_g * 3.0, avg_dev);
+        let bilat_g = bsum / max(bw, 1e-6);
+
+        // Gentle luma blend (max 0.35) + isolated G spike clamp (> 2.8 sigma).
+        let g_out_w = smoothstep(sigma_g * 2.2, sigma_g * 3.8, abs(c - g_med)) * flat_w;
+        var out_g = mix(c, bilat_g, strength * 0.35 * flat_w);
+        out_g = mix(out_g, g_med, strength * 0.65 * g_out_w);
+        b_vh[idx] = clamp(out_g, -0.05, 1.0);
+        return;
+    }
+
+    // R or B chroma site: tight 3x3 step-2 (5x5 px) neighborhood + green-edge guide.
+    let sigma = max(select(fbdd_b.y, fbdd_a.y, col == 0u), 1e-4);
+    let xm2 = pre_step_x(x, -2, w);
+    let xp2 = pre_step_x(x, 2, w);
+    let ym2 = pre_step_y(y, -2, h);
+    let yp2 = pre_step_y(y, 2, h);
+
+    let xm1 = clamp_x(x - 1, w);
+    let xp1 = clamp_x(x + 1, w);
+    let ym1 = clamp_y(y - 1, h);
+    let yp1 = clamp_y(y + 1, h);
+
+    // Co-located green cross edge detector: drops chroma smoothing across sharp luma edges.
+    let gl = b_cfa[gid.y * w + xm1];
+    let gr = b_cfa[gid.y * w + xp1];
+    let gu = b_cfa[ym1 * w + gid.x];
+    let gd = b_cfa[yp1 * w + gid.x];
+    let g_grad = max(abs(gr - gl), abs(gd - gu));
+    let g_edge_keep = 1.0 - smoothstep(sigma_g * 3.5, sigma_g * 8.5, g_grad);
+
+    let n0 = b_cfa[ym2 * w + xm2];
+    let n1 = b_cfa[ym2 * w + gid.x];
+    let n2 = b_cfa[ym2 * w + xp2];
+    let n3 = b_cfa[gid.y * w + xm2];
+    let n4 = b_cfa[gid.y * w + xp2];
+    let n5 = b_cfa[yp2 * w + xm2];
+    let n6 = b_cfa[yp2 * w + gid.x];
+    let n7 = b_cfa[yp2 * w + xp2];
+
+    let nb_med = pre_isp_median8(n0, n1, n2, n3, n4, n5, n6, n7);
+
+    // Tighter range sigma than v1 (no 5.4x watercolor bloat).
+    let sigma_r = sigma * (1.2 + 1.1 * strength);
+    let inv_2sr2 = 0.5 / (sigma_r * sigma_r);
+    let inlier_thr = max(sigma * 2.5, 1e-4);
+
+    // Single-pass bilateral + unbiased inlier mean (rejects isolated >2.5 sigma
+    // neighbor spikes while keeping 99% of normal Gaussian noise unbiased).
+    var bsum = c;
+    var bw = 1.0;
+    var isum = 0.0;
+    var iw = 0.0;
+    var dev_sum = 0.0;
+    var d: f32;
+    var wr: f32;
+    var dm: f32;
+    var kw: f32;
+
+    d = n0 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n0 * wr; bw += wr;
+    dm = abs(n0 - nb_med); dev_sum += min(dm, sigma * 4.0);
+    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 0.5; isum += n0 * kw; iw += kw;
+
+    d = n1 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n1 * wr; bw += wr;
+    dm = abs(n1 - nb_med); dev_sum += min(dm, sigma * 4.0);
+    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 1.0; isum += n1 * kw; iw += kw;
+
+    d = n2 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n2 * wr; bw += wr;
+    dm = abs(n2 - nb_med); dev_sum += min(dm, sigma * 4.0);
+    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 0.5; isum += n2 * kw; iw += kw;
+
+    d = n3 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n3 * wr; bw += wr;
+    dm = abs(n3 - nb_med); dev_sum += min(dm, sigma * 4.0);
+    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 1.0; isum += n3 * kw; iw += kw;
+
+    d = n4 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n4 * wr; bw += wr;
+    dm = abs(n4 - nb_med); dev_sum += min(dm, sigma * 4.0);
+    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 1.0; isum += n4 * kw; iw += kw;
+
+    d = n5 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n5 * wr; bw += wr;
+    dm = abs(n5 - nb_med); dev_sum += min(dm, sigma * 4.0);
+    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 0.5; isum += n5 * kw; iw += kw;
+
+    d = n6 - c; wr = exp(-(d * d) * inv_2sr2) * 1.0; bsum += n6 * wr; bw += wr;
+    dm = abs(n6 - nb_med); dev_sum += min(dm, sigma * 4.0);
+    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 1.0; isum += n6 * kw; iw += kw;
+
+    d = n7 - c; wr = exp(-(d * d) * inv_2sr2) * 0.5; bsum += n7 * wr; bw += wr;
+    dm = abs(n7 - nb_med); dev_sum += min(dm, sigma * 4.0);
+    kw = (1.0 - smoothstep(inlier_thr * 0.85, inlier_thr * 1.4, dm)) * 0.5; isum += n7 * kw; iw += kw;
+
+    let bilat_val = bsum / max(bw, 1e-6);
+    let inlier_mean = select(nb_med, isum / max(iw, 1e-6), iw > 1e-3);
+    let avg_abs_dev = dev_sum * 0.125;
+
+    let c_flat_w = 1.0 - smoothstep(sigma * 1.8, sigma * 4.5, avg_abs_dev);
+    let gate = c_flat_w * g_edge_keep;
+
+    // Aggressively pull isolated high-ISO R/B confetti spikes back to unbiased inlier mean.
+    let spike_w = smoothstep(sigma * 1.1, sigma * 2.1, abs(c - inlier_mean)) * gate;
+
+    var out_val = mix(c, bilat_val, strength * 0.90 * gate);
+    out_val = mix(out_val, inlier_mean, clamp(strength * spike_w, 0.0, 1.0));
+    b_vh[idx] = clamp(out_val, -0.05, 1.0);
+}

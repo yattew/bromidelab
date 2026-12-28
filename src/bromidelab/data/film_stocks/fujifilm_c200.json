@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "stock_id": "fujifilm_c200",
+  "display_name": "Fujicolor C200",
+  "family": "c41",
+  "category": "Daylight C-41",
+  "tagline": "Crisp separated blues & cool foliage greens, lively daylight snap",
+  "swatches": [
+    "#4a9ad4",
+    "#46a67e",
+    "#d46a6a"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": 0.0,
+  "native_tint_shift": -0.8,
+  "gamma_rgb": [
+    0.63,
+    0.64,
+    0.65
+  ],
+  "shoulder_onset_ev": 4.3,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.016
+    ],
+    [
+      0.1,
+      0.078
+    ],
+    [
+      0.25,
+      0.22
+    ],
+    [
+      0.5,
+      0.5
+    ],
+    [
+      0.75,
+      0.795
+    ],
+    [
+      0.9,
+      0.91
+    ],
+    [
+      1.0,
+      0.968
+    ]
+  ],
+  "shadows_hue_deg": 165.0,
+  "shadows_strength": 0.016,
+  "midtones_hue_deg": 190.0,
+  "midtones_strength": 0.004,
+  "highlights_hue_deg": 48.0,
+  "highlights_strength": 0.008,
+  "saturation_boost": 1.02,
+  "hue_rot_red_rad": -0.03,
+  "hue_rot_green_rad": 0.06,
+  "hue_rot_blue_rad": -0.02,
+  "chroma_band_scale": {
+    "yellow": 0.94,
+    "orange": 0.94,
+    "blue": 1.09,
+    "green": 1.08,
+    "aqua": 1.08,
+    "red": 1.06
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 8.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

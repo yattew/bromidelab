@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "emulsion_id": "cinema_tungsten",
+  "display_name": "Cinema Tungsten",
+  "family": "cinema",
+  "process": "cinema_negative",
+  "tagline": "Wide 14-stop cinema negative latitude, open shadows and anti-halation control",
+  "category": "ECN-2 Cinema",
+  "swatches": [
+    "#4d8aa1",
+    "#cf8c5b",
+    "#294659"
+  ],
+  "is_monochrome": false,
+  "default_scanner": "cinema",
+  "remjet": true,
+  "tungsten_balanced": true,
+  "calibrated": true,
+  "physics_params": {
+    "ev_offset": 0.18,
+    "wb_shift_r_log": -0.024,
+    "wb_shift_b_log": 0.02,
+    "dir_strength": 0.3,
+    "dir_green_to_red": 0.11,
+    "paper_blend": 0.56,
+    "paper_gamma": 0.96,
+    "neg_gamma_scale": 0.99,
+    "dmin_shadow_floor": 0.009
+  },
+  "halation": {
+    "amount": 6.0,
+    "threshold": 55.0,
+    "spread": 50.0,
+    "tint_rgb": [
+      1.0,
+      0.28,
+      0.14
+    ]
+  },
+  "film_base": {
+    "enabled": false,
+    "dmin_rgb": [
+      0.01,
+      0.01,
+      0.01
+    ]
+  }
+}

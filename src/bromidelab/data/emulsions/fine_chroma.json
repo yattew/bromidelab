@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "emulsion_id": "fine_chroma",
+  "display_name": "Fine Chroma",
+  "family": "c41",
+  "process": "c41_negative",
+  "tagline": "Ultra-vivid DIR primaries, cyan-blue skies, crisp firm contrast",
+  "category": "Vivid C-41",
+  "swatches": [
+    "#d94343",
+    "#2d78c4",
+    "#2f9c73"
+  ],
+  "is_monochrome": false,
+  "default_scanner": "gloss",
+  "remjet": false,
+  "tungsten_balanced": false,
+  "calibrated": true,
+  "physics_params": {
+    "ev_offset": 0.1,
+    "wb_shift_r_log": 0.018,
+    "wb_shift_b_log": -0.022,
+    "dir_strength": 0.38,
+    "dir_green_to_red": 0.2,
+    "paper_blend": 0.62,
+    "paper_gamma": 1.03,
+    "neg_gamma_scale": 1.04,
+    "dmin_shadow_floor": 0.004
+  },
+  "halation": {
+    "amount": 8.0,
+    "threshold": 55.0,
+    "spread": 50.0,
+    "tint_rgb": [
+      1.0,
+      0.28,
+      0.14
+    ]
+  },
+  "film_base": {
+    "enabled": false,
+    "dmin_rgb": [
+      0.006,
+      0.006,
+      0.006
+    ]
+  }
+}

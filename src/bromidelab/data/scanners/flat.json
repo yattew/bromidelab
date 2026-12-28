@@ -1,0 +1,32 @@
+{
+  "schema_version": 2,
+  "scanner_id": "flat",
+  "display_name": "Flat",
+  "tagline": "Wide dynamic range base with open shadows and gentle highlight slope",
+  "mode": "film_base",
+  "compatible_processes": [
+    "neutral",
+    "c41_negative",
+    "cinema_negative",
+    "e6_reversal",
+    "bw_panchromatic"
+  ],
+  "default_paper_blend": 0.0,
+  "gamma_mult": 1.0,
+  "shadow_floor_add": 0.0,
+  "toe_depth": -0.024,
+  "shoulder_soft": 0.14,
+  "shadow_tint_ab": [
+    0.0,
+    0.0
+  ],
+  "highlight_tint_ab": [
+    0.0,
+    0.0
+  ],
+  "tone_shift_for_non_neg": {
+    "contrast": -0.22,
+    "black_lift": 0.018,
+    "warmth_b": 0.0
+  }
+}

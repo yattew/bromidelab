@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "stock_id": "kodak_portra_160",
+  "display_name": "Kodak Portra 160",
+  "family": "c41",
+  "category": "Studio C-41",
+  "tagline": "Quiet pastel primaries, soft contrast, porcelain skin transitions",
+  "swatches": [
+    "#e6c3ab",
+    "#a8b295",
+    "#7a93a1"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": -35.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.52,
+    0.54,
+    0.55
+  ],
+  "shoulder_onset_ev": 5.8,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.022
+    ],
+    [
+      0.1,
+      0.095
+    ],
+    [
+      0.25,
+      0.245
+    ],
+    [
+      0.5,
+      0.515
+    ],
+    [
+      0.75,
+      0.775
+    ],
+    [
+      0.9,
+      0.905
+    ],
+    [
+      1.0,
+      0.96
+    ]
+  ],
+  "shadows_hue_deg": 198.0,
+  "shadows_strength": 0.01,
+  "midtones_hue_deg": 44.0,
+  "midtones_strength": 0.008,
+  "highlights_hue_deg": 48.0,
+  "highlights_strength": 0.007,
+  "saturation_boost": 0.95,
+  "hue_rot_red_rad": 0.01,
+  "hue_rot_green_rad": -0.04,
+  "hue_rot_blue_rad": 0.02,
+  "chroma_band_scale": {
+    "red": 0.94,
+    "blue": 0.95,
+    "green": 0.92,
+    "aqua": 1.04
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 6.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

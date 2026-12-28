@@ -31,10 +31,11 @@ struct FilmParams {
     mix_r: vec4<f32>,         // xyz = row 0 of mix matrix
     mix_g: vec4<f32>,         // xyz = row 1 of mix matrix
     mix_b: vec4<f32>,         // xyz = row 2 of mix matrix
-    dims: vec4<u32>,          // x = tw, y = th, z = has_mix, w = unused
-    clarity_cfg: vec4<f32>,   // x = amt, y = mod_w, z = edits_clarity_nonneg, w = unused
+    dims: vec4<u32>,          // x = tw, y = th, z = has_mix, w = lut3d_size (17 or 33)
+    clarity_cfg: vec4<f32>,   // x = amt, y = mod_w, z = edits_clarity_nonneg, w = direct_rec2020_lut
     clarity_tile: vec4<u32>,  // x = tile_x0, y = tile_y0, z = full_w, w = full_h
     clarity_grid: vec4<u32>,  // x = cw, y = ch, z = unused, w = unused
+    clarity_edges: vec4<f32>, // x = shadow_edge0, y = shadow_edge1, z = unused, w = unused
 };
 
 // ---------------------------------------------------------------------------
@@ -617,25 +618,28 @@ fn lut1d_sample(x: f32, ch: u32) -> f32 {
     return mix(b_lut1d[i0][ch], b_lut1d[i1][ch], frac);
 }
 
-fn lut3d_idx(r: u32, g: u32, b: u32) -> u32 {
+fn lut3d_idx(r: u32, g: u32, b: u32, n: u32) -> u32 {
     // Matches Pillow Color3DLUT ordering: B-major, G-mid, R-inner.
-    return (b * 17u + g) * 17u + r;
+    return (b * n + g) * n + r;
 }
 
 fn lut3d_sample(rgb: vec3<f32>) -> vec3<f32> {
-    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * 16.0;
-    let i0 = min(vec3<u32>(floor(c)), vec3<u32>(15u));
+    let n = max(u_film.dims.w, 17u);
+    let nf = f32(n - 1u);
+    let nmax = n - 2u;
+    let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)) * nf;
+    let i0 = min(vec3<u32>(floor(c)), vec3<u32>(nmax));
     let i1 = i0 + vec3<u32>(1u);
     let f = c - vec3<f32>(i0);
 
-    let c000 = b_lut3d[lut3d_idx(i0.r, i0.g, i0.b)].xyz;
-    let c100 = b_lut3d[lut3d_idx(i1.r, i0.g, i0.b)].xyz;
-    let c010 = b_lut3d[lut3d_idx(i0.r, i1.g, i0.b)].xyz;
-    let c110 = b_lut3d[lut3d_idx(i1.r, i1.g, i0.b)].xyz;
-    let c001 = b_lut3d[lut3d_idx(i0.r, i0.g, i1.b)].xyz;
-    let c101 = b_lut3d[lut3d_idx(i1.r, i0.g, i1.b)].xyz;
-    let c011 = b_lut3d[lut3d_idx(i0.r, i1.g, i1.b)].xyz;
-    let c111 = b_lut3d[lut3d_idx(i1.r, i1.g, i1.b)].xyz;
+    let c000 = b_lut3d[lut3d_idx(i0.r, i0.g, i0.b, n)].xyz;
+    let c100 = b_lut3d[lut3d_idx(i1.r, i0.g, i0.b, n)].xyz;
+    let c010 = b_lut3d[lut3d_idx(i0.r, i1.g, i0.b, n)].xyz;
+    let c110 = b_lut3d[lut3d_idx(i1.r, i1.g, i0.b, n)].xyz;
+    let c001 = b_lut3d[lut3d_idx(i0.r, i0.g, i1.b, n)].xyz;
+    let c101 = b_lut3d[lut3d_idx(i1.r, i0.g, i1.b, n)].xyz;
+    let c011 = b_lut3d[lut3d_idx(i0.r, i1.g, i1.b, n)].xyz;
+    let c111 = b_lut3d[lut3d_idx(i1.r, i1.g, i1.b, n)].xyz;
 
     let c00 = mix(c000, c100, f.r);
     let c10 = mix(c010, c110, f.r);
@@ -662,65 +666,90 @@ fn film_lut_pack_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     );
     rec = clamp(rec, vec3<f32>(-64.0), vec3<f32>(64.0));
 
-    // Exact _REC2020_TO_SRGB conversion
-    var srgb = vec3<f32>(
-        dot(vec3<f32>( 1.6604910, -0.5876411, -0.0728499), rec),
-        dot(vec3<f32>(-0.1245505,  1.1328999, -0.0083494), rec),
-        dot(vec3<f32>(-0.0181508, -0.1005789,  1.1187297), rec),
-    );
-
-    // Out-of-gamut luma-preserving soft clip
-    let neg = min(srgb.r, min(srgb.g, srgb.b));
-    if (neg < 0.0) {
-        let luma_pos = max(0.2126 * srgb.r + 0.7152 * srgb.g + 0.0722 * srgb.b, 0.0);
-        let denom = max(luma_pos - neg, 1e-6);
-        let t = clamp(luma_pos / denom, 0.0, 1.0);
-        srgb = vec3<f32>(luma_pos) + t * (srgb - vec3<f32>(luma_pos));
-    }
-    srgb = max(srgb, vec3<f32>(0.0));
-
-    // Optional stock coupler cross-routing mix (e.g. LomoChrome Purple)
-    if (u_film.dims.z != 0u) {
-        srgb = vec3<f32>(
-            dot(u_film.mix_r.xyz, srgb),
-            dot(u_film.mix_g.xyz, srgb),
-            dot(u_film.mix_b.xyz, srgb),
-        );
-        srgb = max(srgb, vec3<f32>(0.0));
-    }
-
-    // Fused 1D sqrt-shaper + midtone Clarity + 17^3 3D LUT
-    var toned = clamp(
-        vec3<f32>(
-            lut1d_sample(srgb.r, 0u),
-            lut1d_sample(srgb.g, 1u),
-            lut1d_sample(srgb.b, 2u),
-        ),
-        vec3<f32>(0.0),
-        vec3<f32>(1.0),
-    );
-
-    // Optional seam-free midtone Clarity using coarse low-pass luma grid
-    if (abs(u_film.clarity_cfg.x) > 1e-6) {
-        let luma = dot(vec3<f32>(0.2126, 0.7152, 0.0722), toned);
-        let luma_blur = sample_bilinear_clarity(
-            u_film.clarity_grid.x,
-            u_film.clarity_grid.y,
-            f32(u_film.clarity_tile.x + gid.x),
-            f32(u_film.clarity_tile.y + gid.y),
-            u_film.clarity_tile.z,
-            u_film.clarity_tile.w,
-        );
-        var w_mid = 4.0 * luma * (1.0 - luma);
-        if (u_film.clarity_cfg.y > 1e-4 && u_film.clarity_cfg.z > 0.5) {
-            w_mid = w_mid * ((1.0 - u_film.clarity_cfg.y) + u_film.clarity_cfg.y * smoothstep_clamped(0.06, 0.22, luma));
+    var graded: vec3<f32>;
+    if (u_film.clarity_cfg.w > 0.5) {
+        // Direct Rec.2020 HDR sqrt-shaper -> 33^3 physics 3D LUT -> optional clarity
+        let pos = clamp(rec, vec3<f32>(0.0), vec3<f32>(32.0));
+        let u = sqrt(pos / (pos + vec3<f32>(0.5)));
+        graded = lut3d_sample(u);
+        if (abs(u_film.clarity_cfg.x) > 1e-6) {
+            let luma = dot(vec3<f32>(0.2126, 0.7152, 0.0722), graded);
+            let luma_blur = sample_bilinear_clarity(
+                u_film.clarity_grid.x,
+                u_film.clarity_grid.y,
+                f32(u_film.clarity_tile.x + gid.x),
+                f32(u_film.clarity_tile.y + gid.y),
+                u_film.clarity_tile.z,
+                u_film.clarity_tile.w,
+            );
+            var w_mid = 4.0 * luma * (1.0 - luma);
+            if (u_film.clarity_cfg.y > 1e-4 && u_film.clarity_cfg.z > 0.5) {
+                w_mid = w_mid * ((1.0 - u_film.clarity_cfg.y) + u_film.clarity_cfg.y * smoothstep_clamped(u_film.clarity_edges.x, u_film.clarity_edges.y, luma));
+            }
+            let luma_out = clamp(luma + u_film.clarity_cfg.x * w_mid * (luma - luma_blur), 0.0, 1.0);
+            let ratio = luma_out / max(luma, 1e-4);
+            graded = clamp(graded * ratio, vec3<f32>(0.0), vec3<f32>(1.0));
         }
-        let luma_out = clamp(luma + u_film.clarity_cfg.x * w_mid * (luma - luma_blur), 0.0, 1.0);
-        let ratio = luma_out / max(luma, 1e-4);
-        toned = clamp(toned * ratio, vec3<f32>(0.0), vec3<f32>(1.0));
-    }
+    } else {
+        // Exact _REC2020_TO_SRGB conversion
+        var srgb = vec3<f32>(
+            dot(vec3<f32>( 1.6604910, -0.5876411, -0.0728499), rec),
+            dot(vec3<f32>(-0.1245505,  1.1328999, -0.0083494), rec),
+            dot(vec3<f32>(-0.0181508, -0.1005789,  1.1187297), rec),
+        );
 
-    let graded = lut3d_sample(toned);
+        // Out-of-gamut luma-preserving soft clip
+        let neg = min(srgb.r, min(srgb.g, srgb.b));
+        if (neg < 0.0) {
+            let luma_pos = max(0.2126 * srgb.r + 0.7152 * srgb.g + 0.0722 * srgb.b, 0.0);
+            let denom = max(luma_pos - neg, 1e-6);
+            let t = clamp(luma_pos / denom, 0.0, 1.0);
+            srgb = vec3<f32>(luma_pos) + t * (srgb - vec3<f32>(luma_pos));
+        }
+        srgb = max(srgb, vec3<f32>(0.0));
+
+        // Optional stock coupler cross-routing mix
+        if (u_film.dims.z != 0u) {
+            srgb = vec3<f32>(
+                dot(u_film.mix_r.xyz, srgb),
+                dot(u_film.mix_g.xyz, srgb),
+                dot(u_film.mix_b.xyz, srgb),
+            );
+            srgb = max(srgb, vec3<f32>(0.0));
+        }
+
+        // Fused 1D sqrt-shaper + midtone Clarity + 17^3 3D LUT
+        var toned = clamp(
+            vec3<f32>(
+                lut1d_sample(srgb.r, 0u),
+                lut1d_sample(srgb.g, 1u),
+                lut1d_sample(srgb.b, 2u),
+            ),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+
+        if (abs(u_film.clarity_cfg.x) > 1e-6) {
+            let luma = dot(vec3<f32>(0.2126, 0.7152, 0.0722), toned);
+            let luma_blur = sample_bilinear_clarity(
+                u_film.clarity_grid.x,
+                u_film.clarity_grid.y,
+                f32(u_film.clarity_tile.x + gid.x),
+                f32(u_film.clarity_tile.y + gid.y),
+                u_film.clarity_tile.z,
+                u_film.clarity_tile.w,
+            );
+            var w_mid = 4.0 * luma * (1.0 - luma);
+            if (u_film.clarity_cfg.y > 1e-4 && u_film.clarity_cfg.z > 0.5) {
+                w_mid = w_mid * ((1.0 - u_film.clarity_cfg.y) + u_film.clarity_cfg.y * smoothstep_clamped(u_film.clarity_edges.x, u_film.clarity_edges.y, luma));
+            }
+            let luma_out = clamp(luma + u_film.clarity_cfg.x * w_mid * (luma - luma_blur), 0.0, 1.0);
+            let ratio = luma_out / max(luma, 1e-4);
+            toned = clamp(toned * ratio, vec3<f32>(0.0), vec3<f32>(1.0));
+        }
+
+        graded = lut3d_sample(toned);
+    }
 
     // Quantize & pack BGRA8 (direct zero-copy input to OpenCV JPEG encoder)
     let rgb8 = vec3<u32>(clamp(graded * 255.0 + 0.5, vec3<f32>(0.0), vec3<f32>(255.0)));

@@ -64,7 +64,7 @@ try {
   }
 } catch {}
 </script>
-<title>BromideLab · Film Simulation Darkroom</title>
+<title>BromideLab · Film Emulsion Darkroom</title>
 <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -94,7 +94,7 @@ try {
       <div class="bar-divider"></div>
       <button type="button" class="btn btn-sm" id="copyEditsBtn" title="Copy develop &amp; film settings (Ctrl/Cmd+C)">Copy</button>
       <button type="button" class="btn btn-sm" id="pasteEditsBtn" disabled title="Paste develop &amp; film settings (Ctrl/Cmd+V)">Paste</button>
-      <button type="button" class="btn btn-sm" id="syncAllBtn" title="Apply current Film Sim &amp; tone settings to all photos in folder">Sync All</button>
+      <button type="button" class="btn btn-sm" id="syncAllBtn" title="Apply current Film Emulsion &amp; tone settings to all photos in folder">Sync All</button>
       <div class="bar-divider"></div>
       <button type="button" class="btn btn-sm" id="shortcutsBtn" aria-label="Keyboard shortcuts" title="Keyboard Shortcuts (?)">?</button>
       <button type="button" class="btn btn-export" id="openExportBtn">Export…</button>
@@ -119,7 +119,7 @@ try {
         </div>
 
         <div class="bar-group">
-          <span class="badge-pill teal" id="activeStockPill">Kodak Gold 200</span>
+          <span class="badge-pill teal" id="activeStockPill">Camera Neutral</span>
         </div>
 
         <div class="bar-group">
@@ -153,7 +153,7 @@ try {
               <span class="wipe-handle">⇄</span>
             </div>
             <span class="pane-tag pane-tag-before" id="beforeBadge" hidden>ORIGINAL</span>
-            <span class="pane-tag pane-tag-after" id="afterBadge" hidden>FILM SIM</span>
+            <span class="pane-tag pane-tag-after" id="afterBadge" hidden>FILM EMULSION</span>
 
             <!-- Interactive Crop & Straighten Overlay -->
             <div class="crop-overlay" id="cropOverlay" hidden>
@@ -273,28 +273,22 @@ try {
         <canvas id="histCanvas" width="320" height="84" aria-label="Live RGB luminance histogram"></canvas>
       </div>
 
-      <!-- CORE: Film Simulations -->
-      <section class="film-core" aria-label="Film Simulations">
+      <!-- CORE: Film Emulsion Core -->
+      <section class="film-core" aria-label="Film Emulsion Core">
         <div class="film-core-head">
-          <span class="rail-title">Film Simulation Core</span>
+          <span class="rail-title">Film Emulsion Core</span>
           <div class="film-core-actions">
-            <button type="button" class="btn btn-xs btn-icon-gear" id="openFilmSettingsBtn" title="Choose enabled film simulations" aria-label="Choose enabled film simulations">⚙</button>
+            <button type="button" class="btn btn-xs btn-icon-gear" id="openFilmSettingsBtn" title="Choose enabled film emulsions" aria-label="Choose enabled film emulsions">⚙</button>
             <button type="button" class="btn btn-xs" id="resetPhotoBtn" title="Reset current photo to defaults">Reset Photo</button>
           </div>
         </div>
-        <div class="film-mode-bar segmented" id="filmModeBar" role="radiogroup" aria-label="Film rendering style">
-          <button type="button" class="seg-btn active" role="radio" aria-checked="true" data-film-mode="film_sim" id="modeFilmSimBtn" title="Film-Sim: datasheet-calibrated full analog film simulation including stock halation">Film-Sim</button>
-          <button type="button" class="seg-btn" role="radio" aria-checked="false" data-film-mode="film_base" id="modeFilmBaseBtn" title="Film-Base: clean filmic starting point with no halation or bloom, wider dynamic range, refined color">Film-Base</button>
+        <div class="stock-grid scroller" id="stockGrid" role="radiogroup" aria-label="Choose emulsion"></div>
+        <div class="scanner-wrap" id="scannerWrap" hidden>
+          <div class="scanner-head">
+            <span class="scanner-label" id="scannerLabel">Scanner</span>
+          </div>
+          <div class="scanner-bar" id="scannerBar" role="radiogroup" aria-labelledby="scannerLabel"></div>
         </div>
-        <div class="stock-family-bar" id="stockFamilyBar" role="tablist" aria-label="Filter film emulsions">
-          <button type="button" class="seg-btn active" data-family="all">All</button>
-          <button type="button" class="seg-btn" data-family="c41">C-41</button>
-          <button type="button" class="seg-btn" data-family="slide">Slide</button>
-          <button type="button" class="seg-btn" data-family="cinema">Cinema</button>
-          <button type="button" class="seg-btn" data-family="bw">B&amp;W</button>
-          <button type="button" class="seg-btn" data-family="creative">Creative</button>
-        </div>
-        <div class="stock-grid scroller" id="stockGrid" role="radiogroup" aria-label="Choose film simulation"></div>
         <div class="core-strength-row" id="stockStrengthWrap"></div>
       </section>
 
@@ -587,7 +581,7 @@ try {
 <dialog id="resetConfirmDialog" closedby="any" aria-labelledby="resetDlgTitle">
   <form method="dialog" class="dlg-card">
     <h1 id="resetDlgTitle">Reset All Photos?</h1>
-    <p class="dlg-sub">Resets Develop sliders, Film Sim overrides, and Crops across all photos in this folder.</p>
+    <p class="dlg-sub">Resets Develop sliders, Film Emulsion overrides, and Crops across all photos in this folder.</p>
     <div class="dlg-actions">
       <button type="submit" value="cancel" class="btn" autofocus>Keep Edits</button>
       <button type="submit" value="confirm" class="btn btn-danger">Reset All</button>
@@ -619,7 +613,7 @@ try {
         </button>
         <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetFilms" data-settings-tab="films">
           <span class="snav-icon" aria-hidden="true">▤</span>
-          <span>Film Sims</span>
+          <span>Emulsions</span>
         </button>
         <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetPerformance" data-settings-tab="performance">
           <span class="snav-icon" aria-hidden="true">◴</span>
@@ -696,30 +690,22 @@ try {
             </button>
             <button type="button" class="mode-card" data-mode-opt="simple" role="radio" aria-checked="false">
               <span class="mode-card-title">Simple</span>
-              <span class="mode-card-desc">Focused workflow: Film Simulation presets, single Adjustments card (Exposure, Contrast, Auto-ISO Noise Reduction, Sharpness, Bloom, Halation) &amp; Crop</span>
+              <span class="mode-card-desc">Focused workflow: Film Emulsion Core presets, single Adjustments card (Exposure, Contrast, Auto-ISO Noise Reduction, Sharpness, Bloom, Halation) &amp; Crop</span>
             </button>
           </div>
         </section>
 
-        <!-- Pane 4: Enabled Film Simulations -->
+        <!-- Pane 4: Enabled Film Emulsion Core -->
         <section class="settings-panel" id="panelSetFilms" role="tabpanel" data-settings-panel="films" aria-labelledby="setFilmsLabel" hidden>
           <div class="settings-pane-head">
             <div>
-              <h2 id="setFilmsLabel">Enabled Film Simulations</h2>
-              <p class="settings-card-sub">Choose which film stocks appear in the editor (all enabled by default)</p>
+              <h2 id="setFilmsLabel">Enabled Film Emulsion Core</h2>
+              <p class="settings-card-sub">Choose which film emulsions appear in the editor (all enabled by default)</p>
             </div>
             <div class="settings-head-actions">
               <span class="cap-badge" id="enabledStocksCount">All enabled</span>
               <button type="button" class="btn btn-xs" id="enableAllStocksBtn">Enable All</button>
             </div>
-          </div>
-          <div class="stock-family-bar" id="setStockFamilyBar" role="tablist" aria-label="Filter film emulsions">
-            <button type="button" class="seg-btn active" role="tab" aria-selected="true" data-family="all">All</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="c41">C-41</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="slide">Slide</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="cinema">Cinema</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="bw">B&amp;W</button>
-            <button type="button" class="seg-btn" role="tab" aria-selected="false" data-family="creative">Creative</button>
           </div>
           <div class="stock-toggle-grid" id="setEnabledStocksGroup" role="group" aria-labelledby="setFilmsLabel"></div>
           <div class="enabled-stocks-msg" id="enabledStocksMsg" role="status" aria-live="polite"></div>
@@ -761,6 +747,7 @@ try {
               <div class="runtime-info-item"><dt>Platform</dt><dd id="rtPlatform">—</dd></div>
               <div class="runtime-info-item"><dt>IPC</dt><dd id="rtIpc">—</dd></div>
               <div class="runtime-info-item"><dt>Tile Workers</dt><dd id="rtTileWorkers">—</dd></div>
+              <div class="runtime-info-item"><dt>Emulsions &amp; Scanners</dt><dd id="rtFilmPresets">—</dd></div>
             </dl>
           </div>
           <p class="glass-note">Decoded RAWs are cached locally on disk so reopening a project skips re-decoding. Lowering preview quality reuses the existing cache with zero re-decoding.</p>

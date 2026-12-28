@@ -628,6 +628,8 @@ class WgpuChromaWavelets:
         enc = device.create_command_encoder(label="wv_encoder")
         cpass = enc.begin_compute_pass(label="wv_pass")
 
+        # Ramp shrinkage smoothly past legacy 1.0 ceiling while keeping 0-100 slider (0->0, 62->1.0, 100->2.0).
+        chroma_eff = float(chroma_s * (1.0 + chroma_s))
         p_idx = 0
         full_gx, full_gy = _dispatch_dims(w, h)
 
@@ -673,7 +675,7 @@ class WgpuChromaWavelets:
 
         # 4-scale Garrote wavelet shrinkage
         for sigma_px, mult in zip(sigmas, _MULTS):
-            thr_base = mult * (0.35 + 1.55 * chroma_s)
+            thr_base = mult * (0.35 + 1.55 * chroma_eff)
             thr1 = float(sig1 * thr_base)
             thr2 = float(sig2 * thr_base)
             if sigma_px >= 8.0 and min(h, w) >= 32:
@@ -685,28 +687,28 @@ class WgpuChromaWavelets:
 
                 emit(
                     "downsample_area_pass",
-                    _pack_params(w, h, w, h, sw, sh, 0, ds, chroma_s, luma_w, blend_w, thr1, thr2, zeros),
+                    _pack_params(w, h, w, h, sw, sh, 0, ds, chroma_eff, luma_w, blend_w, thr1, thr2, zeros),
                     sgx,
                     sgy,
                     (slot["b_c_cur"], slot["b_c_tmp"]),
                 )
                 emit(
                     "blur_h_pass",
-                    _pack_params(w, h, sw, sh, sw, sh, radius, ds, chroma_s, luma_w, blend_w, thr1, thr2, weights),
+                    _pack_params(w, h, sw, sh, sw, sh, radius, ds, chroma_eff, luma_w, blend_w, thr1, thr2, weights),
                     sgx,
                     sgy,
                     (slot["b_c_tmp"], slot["b_small_b"]),
                 )
                 emit(
                     "blur_v_pass",
-                    _pack_params(w, h, sw, sh, sw, sh, radius, ds, chroma_s, luma_w, blend_w, thr1, thr2, weights),
+                    _pack_params(w, h, sw, sh, sw, sh, radius, ds, chroma_eff, luma_w, blend_w, thr1, thr2, weights),
                     sgx,
                     sgy,
                     (slot["b_small_b"], slot["b_c_tmp"]),
                 )
                 emit(
                     "shrink_upsample_pass",
-                    _pack_params(w, h, sw, sh, w, h, radius, ds, chroma_s, luma_w, blend_w, thr1, thr2, weights),
+                    _pack_params(w, h, sw, sh, w, h, radius, ds, chroma_eff, luma_w, blend_w, thr1, thr2, weights),
                     full_gx,
                     full_gy,
                     (slot["b_c_tmp"], slot["b_aux"], slot["b_c_cur"], slot["b_c_acc"]),
@@ -715,14 +717,14 @@ class WgpuChromaWavelets:
                 radius, weights = _gaussian_half_kernel(sigma_px)
                 emit(
                     "blur_h_pass",
-                    _pack_params(w, h, w, h, w, h, radius, 1, chroma_s, luma_w, blend_w, thr1, thr2, weights),
+                    _pack_params(w, h, w, h, w, h, radius, 1, chroma_eff, luma_w, blend_w, thr1, thr2, weights),
                     full_gx,
                     full_gy,
                     (slot["b_c_cur"], slot["b_c_tmp"]),
                 )
                 emit(
                     "blur_v_shrink_pass",
-                    _pack_params(w, h, w, h, w, h, radius, 1, chroma_s, luma_w, blend_w, thr1, thr2, weights),
+                    _pack_params(w, h, w, h, w, h, radius, 1, chroma_eff, luma_w, blend_w, thr1, thr2, weights),
                     full_gx,
                     full_gy,
                     (slot["b_c_tmp"], slot["b_aux"], slot["b_c_cur"], slot["b_c_acc"]),
@@ -818,7 +820,8 @@ class WgpuChromaWavelets:
 
         max_req = max(rgb_bytes, aux_bytes)
         need_tiling = max_req > limit_bytes or est_slot_bytes > slot_cap_bytes
-        luma_w = float(0.90 * (luma_s ** 1.05))
+        # Stronger per-step luma curve across 0-100, clamped at 1.0 to avoid extrapolating past OIDN.
+        luma_w = float(min(1.0, luma_s ** 0.72)) if luma_s > 0.0 else 0.0
         blend_w = float(min(1.0, chroma_s * 1.15))
         sigmas = _PROXY_SIGMAS if is_proxy else _FULL_SIGMAS
 

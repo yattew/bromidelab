@@ -97,7 +97,11 @@ fn shrink_pair(
     let edge_protect = aux.w;
     let thr = thr_scale * shadow_boost;
     let shrink_ratio = clamp(vec2<f32>(1.0) - (thr * thr) / (band * band + vec2<f32>(1e-8)), vec2<f32>(0.0), vec2<f32>(1.0));
-    let keep = vec2<f32>(1.0) - vec2<f32>(chroma_s * edge_protect) * (vec2<f32>(1.0) - shrink_ratio);
+    let keep = clamp(
+        vec2<f32>(1.0) - vec2<f32>(chroma_s * edge_protect) * (vec2<f32>(1.0) - shrink_ratio),
+        vec2<f32>(0.0),
+        vec2<f32>(1.0),
+    );
     return band * keep;
 }
 

@@ -24,12 +24,16 @@ from typing import Any
 import cv2
 import numpy as np
 
-from bromidelab.hardware import get_hardware_profile
+from bromidelab.hardware import LOW_RAM_THRESHOLD_GB, get_hardware_profile, is_low_ram_host
 from bromidelab.models import EditParams, FilmStockSpec
 from bromidelab.pipeline.context import CancelledError
 from bromidelab.pipeline.fast_lut import _make_cache_key as _make_lut_cache_key
 from bromidelab.pipeline.fast_lut import get_float_luts
-from bromidelab.pipeline.kernels import bloom_halation_active, effective_clarity
+from bromidelab.pipeline.kernels import (
+    bloom_halation_active,
+    compute_film_base_gpu_params,
+    effective_clarity,
+)
 
 log = logging.getLogger("bromidelab.wgpu")
 
@@ -37,7 +41,6 @@ _SHADER_PATH = Path(__file__).resolve().parent / "shaders" / "tile_film_island.w
 _WG_SIZE = 16
 _MAX_BLUR_RADIUS = 15
 _DEFAULT_SLOT_COUNT = 2
-_LOW_RAM_THRESHOLD_GB = 16.5
 _MAX_VRAM_LOW_RAM = 256_000_000
 _MAX_VRAM_HIGH_RAM = 512_000_000
 _MAX_CONSECUTIVE_ERRORS = 3
@@ -55,7 +58,7 @@ _TONE_STRUCT = struct.Struct("<12f12I")
 _BLUR_STRUCT = struct.Struct("<4I16f")
 _SHARP_STRUCT = struct.Struct("<4f8I")
 _OPTICS_STRUCT = struct.Struct("<8I")
-_FILM_STRUCT = struct.Struct("<12f4I4f8I")
+_FILM_STRUCT = struct.Struct("<12f4I4f8I4f")
 
 _UNIFORM_SIZES: tuple[tuple[str, int], ...] = (
     ("tone", _TONE_STRUCT.size),
@@ -112,7 +115,7 @@ def _default_max_vram_bytes() -> int:
     try:
         from bromidelab.hardware import detect_total_ram_gb
 
-        if detect_total_ram_gb() <= _LOW_RAM_THRESHOLD_GB:
+        if is_low_ram_host(detect_total_ram_gb()):
             return _MAX_VRAM_LOW_RAM
     except Exception:
         return _MAX_VRAM_LOW_RAM
@@ -130,7 +133,7 @@ def _default_batch_budgets() -> tuple[int, int]:
     try:
         from bromidelab.hardware import detect_total_ram_gb
 
-        if detect_total_ram_gb() <= _LOW_RAM_THRESHOLD_GB:
+        if is_low_ram_host(detect_total_ram_gb()):
             return _BATCH_STAGING_MAX_LOW_RAM, _BATCH_SCRATCH_MAX_LOW_RAM
     except Exception:
         return _BATCH_STAGING_MAX_LOW_RAM, _BATCH_SCRATCH_MAX_LOW_RAM
@@ -713,7 +716,7 @@ class WgpuRenderBackend:
             self._lut_pairs.move_to_end(lut_key)
             return cached
         if luts is None:
-            lut1d_f32, lut3d_f32 = get_float_luts(spec, edits, film_base_w)
+            lut1d_f32, lut3d_f32 = get_float_luts(spec, edits, film_base_w, wgpu_backend=self)
         else:
             lut1d_f32, lut3d_f32 = luts
         wgpu = self._wgpu
@@ -983,7 +986,7 @@ class WgpuRenderBackend:
             has_bh = bloom_halation_active(edits)
             has_sharp = (float(edits.sharpening) / 100.0) > 1e-3
             has_dehaze = abs(edits.dehaze) > 1e-3
-            eff_clar = effective_clarity(edits)
+            eff_clar = effective_clarity(edits, spec)
             core_bytes = tw * th * 16
             halo_bytes = sw * sh * 16
             out_rgba_bytes = tw * th * 4
@@ -1176,14 +1179,17 @@ class WgpuRenderBackend:
         created_lin_core: Any = None
         created_post_opt: Any = None
 
+        fb_params = compute_film_base_gpu_params(
+            spec, edits, film_base_w=mod_w, noise_sigma=noise_sigma
+        )
         if need_tone and cached_in_src is not None:
             in_rgb_buf = tile_slot.get_scratch(dev, wgpu, "in_rgb", int(cached_in_src.nbytes))
             q.write_buffer(in_rgb_buf, 0, cached_in_src)
 
-            eff_hi = float(edits.highlights)
-            eff_sh = float(edits.shadows) + 32.0 * mod_w
-            eff_wh = float(edits.whites) - 14.0 * mod_w
-            sh_upper = (0.28 - 0.14 * mod_w) if abs(edits.shadows) < 1e-3 else 0.28
+            eff_hi = fb_params["eff_hi"]
+            eff_sh = fb_params["eff_sh"]
+            eff_wh = fb_params["eff_wh"]
+            sh_upper = fb_params["sh_upper"]
             flags = 0
             if abs(eff_hi) > 1e-3:
                 flags |= 1
@@ -1240,17 +1246,10 @@ class WgpuRenderBackend:
             pass_enc.dispatch_workgroups(gx, gy, 1)
 
         if need_tone and has_sharp:
-            base_s = float(edits.sharpening) / 100.0
-            sharp_s = min(1.0, base_s * (1.0 + 0.48 * mod_w) + 0.22 * mod_w)
-            sig_ans = float(noise_sigma)
-            if not math.isfinite(sig_ans) or sig_ans < 0.0:
-                sig_ans = 0.002
-            damp_f = max(0.008, sig_ans * 1.6)
-            noise_mult = 1.40 + 0.42 * mod_w
-            thr = max(0.0055 + 0.0018 * mod_w, sig_ans * noise_mult)
-            iso_clean = 1.0 / (1.0 + (sig_ans / 0.008) ** 2)
-            acuity_scale = sharp_s * (0.55 + 0.16 * mod_w) * (0.35 + 0.65 * iso_clean)
-            out_blend = min(1.5, sharp_s * 1.32)
+            thr = fb_params["thr"]
+            damp_f = fb_params["damp_f"]
+            acuity_scale = fb_params["acuity_scale"]
+            out_blend = fb_params["out_blend"]
             sp = _SHARP_STRUCT.pack(
                 thr, damp_f, acuity_scale, out_blend, sw, sh, tw, th, cx0, cy0, 0, 0
             )
@@ -1429,6 +1428,9 @@ class WgpuRenderBackend:
                     )
                     temp_bufs.append(clarity_buf)
                 clarity_amt = eff_clar / 100.0 * 0.55
+        is_phys = getattr(spec, "engine", "legacy") == "physics"
+        lut3d_size = 33 if is_phys else 17
+        direct_rec_flag = 1.0 if is_phys else 0.0
         q.write_buffer(
             tile_slot.uniforms["film"],
             0,
@@ -1436,10 +1438,11 @@ class WgpuRenderBackend:
                 float(mr[0]), float(mr[1]), float(mr[2]), 0.0,
                 float(mg[0]), float(mg[1]), float(mg[2]), 0.0,
                 float(mb[0]), float(mb[1]), float(mb[2]), 0.0,
-                tw, th, has_mix, 0,
-                float(clarity_amt), float(mod_w), 1.0 if edits.clarity >= 0.0 else 0.0, 0.0,
+                tw, th, has_mix, lut3d_size,
+                float(clarity_amt), float(mod_w), 1.0 if edits.clarity >= 0.0 else 0.0, direct_rec_flag,
                 int(x0), int(y0), int(full_w), int(full_h),
                 int(clarity_cw), int(clarity_ch), 0, 0,
+                float(fb_params["clarity_shadow_edge0"]), float(fb_params["clarity_shadow_edge1"]), 0.0, 0.0,
             ),
         )
         film_in_buf = post_opt_buf if has_bh else lin_core_buf
@@ -1736,7 +1739,9 @@ class WgpuRenderBackend:
                                 it["cached_bh_delta"] = np.ascontiguousarray(bh_raw, dtype=np.float32)
                             it["bh_computed"] = True
                         if need_lut_cpu:
-                            it["cached_luts"] = get_float_luts(it["spec"], it["edits"], it["mod_w"])
+                            it["cached_luts"] = get_float_luts(
+                                it["spec"], it["edits"], it["mod_w"], wgpu_backend=self
+                            )
                         if need_clarity_cpu and callable(it["clarity_grid_fn"]):
                             c_grid = it["clarity_grid_fn"]()
                             c_arr = c_grid[0] if isinstance(c_grid, tuple) else c_grid
@@ -1885,7 +1890,7 @@ class WgpuRenderBackend:
         has_bh = bloom_halation_active(edits)
         has_sharp = (float(edits.sharpening) / 100.0) > 1e-3
         has_dehaze = abs(edits.dehaze) > 1e-3
-        eff_clar = effective_clarity(edits)
+        eff_clar = effective_clarity(edits, spec)
         sw, sh = sx1 - sx0, sy1 - sy0
         lut_key = _make_lut_cache_key(spec, edits, mod_w)
         orient_key = (photo_id, src_fp_token, bool(flip_h), int(norm_rot90), "veil")
@@ -2066,14 +2071,17 @@ class WgpuRenderBackend:
                         out_rgba_buf = slot.get_scratch(dev, wgpu, "out_rgba", out_rgba_bytes)
                         staging_buf = slot.get_staging_read(dev, wgpu, out_rgba_bytes)
 
+                        fb_params = compute_film_base_gpu_params(
+                            spec, edits, film_base_w=mod_w, noise_sigma=noise_sigma
+                        )
                         if need_tone and cached_in_src is not None:
                             in_rgb_buf = slot.get_scratch(dev, wgpu, "in_rgb", int(cached_in_src.nbytes))
                             q.write_buffer(in_rgb_buf, 0, cached_in_src)
 
-                            eff_hi = float(edits.highlights)
-                            eff_sh = float(edits.shadows) + 32.0 * mod_w
-                            eff_wh = float(edits.whites) - 14.0 * mod_w
-                            sh_upper = (0.28 - 0.14 * mod_w) if abs(edits.shadows) < 1e-3 else 0.28
+                            eff_hi = fb_params["eff_hi"]
+                            eff_sh = fb_params["eff_sh"]
+                            eff_wh = fb_params["eff_wh"]
+                            sh_upper = fb_params["sh_upper"]
                             flags = 0
                             if abs(eff_hi) > 1e-3:
                                 flags |= 1
@@ -2115,17 +2123,10 @@ class WgpuRenderBackend:
                                 tone_out_buf = lin_core_buf
 
                         if need_tone and has_sharp:
-                            base_s = float(edits.sharpening) / 100.0
-                            sharp_s = min(1.0, base_s * (1.0 + 0.48 * mod_w) + 0.22 * mod_w)
-                            sig_ans = float(noise_sigma)
-                            if not math.isfinite(sig_ans) or sig_ans < 0.0:
-                                sig_ans = 0.002
-                            damp_f = max(0.008, sig_ans * 1.6)
-                            noise_mult = 1.40 + 0.42 * mod_w
-                            thr = max(0.0055 + 0.0018 * mod_w, sig_ans * noise_mult)
-                            iso_clean = 1.0 / (1.0 + (sig_ans / 0.008) ** 2)
-                            acuity_scale = sharp_s * (0.55 + 0.16 * mod_w) * (0.35 + 0.65 * iso_clean)
-                            out_blend = min(1.5, sharp_s * 1.32)
+                            thr = fb_params["thr"]
+                            damp_f = fb_params["damp_f"]
+                            acuity_scale = fb_params["acuity_scale"]
+                            out_blend = fb_params["out_blend"]
                             sp = _SHARP_STRUCT.pack(thr, damp_f, acuity_scale, out_blend, sw, sh, tw, th, cx0, cy0, 0, 0)
                             for nm in ("sharp_i", "sharp_m", "sharp_r", "sharp_u", "sharp_s", "sharp_f"):
                                 q.write_buffer(slot.uniforms[nm], 0, sp)
@@ -2198,6 +2199,9 @@ class WgpuRenderBackend:
                                     )
                                     temp_bufs.append(clarity_buf)
                                 clarity_amt = eff_clar / 100.0 * 0.55
+                        is_phys = getattr(spec, "engine", "legacy") == "physics"
+                        lut3d_size = 33 if is_phys else 17
+                        direct_rec_flag = 1.0 if is_phys else 0.0
                         q.write_buffer(
                             slot.uniforms["film"],
                             0,
@@ -2205,10 +2209,11 @@ class WgpuRenderBackend:
                                 float(mr[0]), float(mr[1]), float(mr[2]), 0.0,
                                 float(mg[0]), float(mg[1]), float(mg[2]), 0.0,
                                 float(mb[0]), float(mb[1]), float(mb[2]), 0.0,
-                                tw, th, has_mix, 0,
-                                float(clarity_amt), float(mod_w), 1.0 if edits.clarity >= 0.0 else 0.0, 0.0,
+                                tw, th, has_mix, lut3d_size,
+                                float(clarity_amt), float(mod_w), 1.0 if edits.clarity >= 0.0 else 0.0, direct_rec_flag,
                                 int(x0), int(y0), int(full_w), int(full_h),
                                 int(clarity_cw), int(clarity_ch), 0, 0,
+                                float(fb_params["clarity_shadow_edge0"]), float(fb_params["clarity_shadow_edge1"]), 0.0, 0.0,
                             ),
                         )
 
@@ -2363,7 +2368,7 @@ class WgpuRenderBackend:
                         cached_bh_delta = np.ascontiguousarray(bh_raw, dtype=np.float32)
                     bh_computed = True
                 if need_lut_cpu:
-                    cached_luts = get_float_luts(spec, edits, mod_w)
+                    cached_luts = get_float_luts(spec, edits, mod_w, wgpu_backend=self)
                 if need_clarity_cpu and callable(clarity_grid_fn):
                     c_grid = clarity_grid_fn()
                     c_arr = c_grid[0] if isinstance(c_grid, tuple) else c_grid
@@ -2515,6 +2520,30 @@ class WgpuRenderBackend:
                 removed += trim_gpu_bloom_pool(self)
             except Exception:
                 pass
+            try:
+                from bromidelab.adapters.gpu_stage8 import trim_gpu_stage8_pool
+
+                removed += trim_gpu_stage8_pool(self)
+            except Exception:
+                pass
+            try:
+                from bromidelab.adapters.gpu_downsample import trim_gpu_downsample_pool
+
+                removed += trim_gpu_downsample_pool(self)
+            except Exception:
+                pass
+            try:
+                from bromidelab.adapters.gpu_raster import trim_gpu_raster_pool
+
+                removed += trim_gpu_raster_pool(self)
+            except Exception:
+                pass
+            try:
+                from bromidelab.adapters.gpu_clarity import trim_gpu_clarity_pool
+
+                removed += trim_gpu_clarity_pool(self)
+            except Exception:
+                pass
         return removed
 
     def _release_locked(self) -> None:
@@ -2540,6 +2569,30 @@ class WgpuRenderBackend:
             from bromidelab.adapters.gpu_bloom import release_gpu_bloom
 
             release_gpu_bloom(self, _locked=True)
+        except Exception:
+            pass
+        try:
+            from bromidelab.adapters.gpu_stage8 import release_gpu_stage8
+
+            release_gpu_stage8(self, _locked=True)
+        except Exception:
+            pass
+        try:
+            from bromidelab.adapters.gpu_downsample import release_gpu_downsample
+
+            release_gpu_downsample(self, _locked=True)
+        except Exception:
+            pass
+        try:
+            from bromidelab.adapters.gpu_raster import release_gpu_raster
+
+            release_gpu_raster(self, _locked=True)
+        except Exception:
+            pass
+        try:
+            from bromidelab.adapters.gpu_clarity import release_gpu_clarity
+
+            release_gpu_clarity(self, _locked=True)
         except Exception:
             pass
         self._drain_deferred_destroy_locked()

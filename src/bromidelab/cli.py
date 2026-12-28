@@ -15,8 +15,9 @@ from typing import Literal
 import typer
 import uvicorn
 
+from bromidelab import models
+from bromidelab.models import get_stocks_content_hash, reload_stock_specs
 from bromidelab.contracts import (
-    STOCK_SPECS,
     ComputeDeviceMode,
     ComputeProfile,
     EditParams,
@@ -56,13 +57,22 @@ def main(
         is_eager=True,
     ),
 ) -> None:
-    """BromideLab · Photochemical darkroom RAW photo editor with calibrated film simulations."""
+    """BromideLab · Photochemical darkroom RAW photo editor with Film Emulsion Core."""
 
 
 @app.command()
-def stocks() -> None:
-    """List available grain-free film simulations."""
-    for s in STOCK_SPECS.values():
+def stocks(
+    stocks_dir: Path | None = typer.Option(
+        None,
+        "--stocks-dir",
+        help="Optional directory of JSON film stock presets to load.",
+    ),
+) -> None:
+    """List available grain-free film emulsions."""
+    if stocks_dir is not None:
+        reload_stock_specs(stocks_dir)
+    for sid in models.STOCK_ORDER:
+        s = models.STOCK_SPECS[sid]
         typer.echo(f"{s.stock_id:22s} | {s.category:13s} | {s.display_name} — {s.tagline}")
 
 
@@ -82,13 +92,13 @@ def _resolve_render_backend(gpu: bool, cpu: bool) -> Literal["auto", "cpu", "wgp
 @app.command()
 def render(
     source: Path = typer.Argument(..., help="Input RAW or image file, or folder of images."),
-    stock: str = typer.Option("kodak_gold_200", "--stock", "-s", help="Film simulation ID."),
+    stock: str = typer.Option("gold_negative", "--stock", "-s", help="Emulsion ID."),
     out: Path = typer.Option(Path("out"), "--out", "-o", help="Output directory."),
     fmt: Literal["jpeg", "png", "tiff", "webp"] = typer.Option("jpeg", "--format", "-f", help="Export format."),
     quality: int = typer.Option(96, "--quality", "-q", min=1, max=100, help="JPEG/WebP quality (1-100)."),
     max_edge: int | None = typer.Option(None, "--max-edge", min=64, max=16384, help="Optional maximum output edge in pixels."),
     ev: float = typer.Option(0.0, "--ev", help="Exposure shift (-3.0..+3.0 EV)."),
-    film_base: bool = typer.Option(False, "--film-base/--film-sim", help="Film-Base clean filmic starting point (no halation/bloom) vs. Film-Sim full analog emulation."),
+    film_base: bool = typer.Option(False, "--film-base/--film-sim", help="Legacy wide-DR base flag (prefer --scanner flat)."),
     chroma_nr: float | None = typer.Option(None, "--chroma-nr", help="Chroma noise reduction (0-100)."),
     luma_nr: float | None = typer.Option(None, "--luma-nr", help="Luminance noise reduction (0-100)."),
     auto_nr: bool | None = typer.Option(None, "--auto-nr/--no-auto-nr", help="Auto-enable noise-calibrated OIDN + wavelet NR."),
@@ -96,12 +106,16 @@ def render(
     gpu: bool = typer.Option(False, "--gpu", help="Force WebGPU (wgpu) render backend when supported."),
     cpu: bool = typer.Option(False, "--cpu", help="Force CPU render backend."),
     max_threads: int = typer.Option(0, "--max-threads", min=0, max=64, help="Thread cap (0 = default)."),
+    stocks_dir: Path | None = typer.Option(None, "--stocks-dir", help="Optional directory of JSON film stock presets to load."),
+    scanner: str | None = typer.Option(None, "--scanner", help="Optional finish ID (neutral, flat, matte, gloss, lustre, warm_matte, cinema)."),
 ) -> None:
     """Render a file or folder through the BromideLab aligned 9-stage pipeline."""
+    if stocks_dir is not None:
+        reload_stock_specs(stocks_dir)
     if not source.exists():
         typer.echo(f"Error: {source} not found.", err=True)
         raise typer.Exit(code=1)
-    if stock not in STOCK_SPECS:
+    if stock not in models.STOCK_SPECS:
         typer.echo(f"Unknown stock '{stock}'. Run `bromidelab stocks` to see options.", err=True)
         raise typer.Exit(code=1)
 
@@ -143,6 +157,7 @@ def render(
         edits = EditParams.sanitize(
             {
                 "stock_id": stock,
+                "scanner_id": scanner,
                 "exposure_ev": ev,
                 "film_mode": film_mode,
                 "chroma_nr": c_nr,
@@ -159,6 +174,7 @@ def render(
             source_fp=source_fp,
             edits=edits,
             quality_edge=max_edge or 0,
+            plugin_ver=f"stocks-{get_stocks_content_hash()}",
             fmt=fmt,
             fmt_quality=quality,
         )
@@ -178,6 +194,7 @@ def render(
             photo_rev=0,
             edits=edits,
             quality_edge=max_edge or 0,
+            plugin_ver=f"stocks-{get_stocks_content_hash()}",
             fmt=fmt,
             fmt_quality=quality,
             max_edge=max_edge,

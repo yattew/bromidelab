@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "stock_id": "fujifilm_superia_400",
+  "display_name": "Fujifilm Superia 400",
+  "family": "c41",
+  "category": "Street C-41",
+  "tagline": "Emerald greens, snappy street contrast, cool cyan-green shadows",
+  "swatches": [
+    "#41a874",
+    "#c95f97",
+    "#2b5e57"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": -80.0,
+  "native_tint_shift": -3.0,
+  "gamma_rgb": [
+    0.65,
+    0.68,
+    0.72
+  ],
+  "shoulder_onset_ev": 4.2,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.015
+    ],
+    [
+      0.1,
+      0.065
+    ],
+    [
+      0.25,
+      0.205
+    ],
+    [
+      0.5,
+      0.498
+    ],
+    [
+      0.75,
+      0.795
+    ],
+    [
+      0.9,
+      0.92
+    ],
+    [
+      1.0,
+      0.97
+    ]
+  ],
+  "shadows_hue_deg": 145.0,
+  "shadows_strength": 0.026,
+  "midtones_hue_deg": 315.0,
+  "midtones_strength": 0.007,
+  "highlights_hue_deg": 45.0,
+  "highlights_strength": 0.006,
+  "saturation_boost": 1.0,
+  "hue_rot_red_rad": -0.03,
+  "hue_rot_green_rad": 0.05,
+  "hue_rot_blue_rad": -0.04,
+  "chroma_band_scale": {
+    "green": 1.15,
+    "magenta": 1.12,
+    "blue": 1.05
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 10.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

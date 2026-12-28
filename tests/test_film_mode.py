@@ -29,9 +29,9 @@ class TestFilmModeContract(unittest.TestCase):
         sanitized_default = EditParams.sanitize({})
         self.assertEqual(sanitized_default.film_mode, "film_sim")
 
-        legacy_sanitized = EditParams.sanitize({"stock_id": "kodak_gold_200", "modern_film": True})
+        legacy_sanitized = EditParams.sanitize({"stock_id": "gold_negative", "modern_film": True})
         self.assertEqual(legacy_sanitized.film_mode, "film_sim")
-        self.assertEqual(legacy_sanitized.stock_id, "kodak_gold_200")
+        self.assertEqual(legacy_sanitized.stock_id, "gold_negative")
 
         legacy_validated = EditParams.model_validate({"modern_film": True})
         self.assertEqual(legacy_validated.film_mode, "film_sim")

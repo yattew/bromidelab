@@ -107,7 +107,15 @@ def _compute_coarse_bh_delta_for_patch(
             if (patch.flags.c_contiguous and patch.dtype == np.float32)
             else np.ascontiguousarray(patch, dtype=np.float32)
         )
-        coarse = cv2.resize(src, (cw, ch), interpolation=cv2.INTER_AREA)
+        coarse: np.ndarray | None = None
+        if wgpu_backend is not None:
+            from bromidelab.adapters.gpu_downsample import try_area_downsample_gpu
+
+            coarse = try_area_downsample_gpu(
+                src, cw, ch, wgpu_backend=wgpu_backend, cancel=cancel
+            )
+        if coarse is None:
+            coarse = cv2.resize(src, (cw, ch), interpolation=cv2.INTER_AREA)
         if coarse.dtype != np.float32 or not coarse.flags.c_contiguous:
             coarse = np.ascontiguousarray(coarse, dtype=np.float32)
     ch, cw = int(coarse.shape[0]), int(coarse.shape[1])
@@ -118,6 +126,7 @@ def _compute_coarse_bh_delta_for_patch(
     coarse_toned = apply_linear_tone_recovery_and_dehaze(
         coarse_wb,
         edits,
+        spec=spec,
         veil_patch=veil_c,
         t_patch=t_c,
         veil_scale=veil_scale,
@@ -151,13 +160,15 @@ def _compute_clarity_coarse_for_patch(
     ref_width: int,
     sample_coarse_fn: Callable[..., np.ndarray | None],
     bh_delta: np.ndarray | None = None,
+    wgpu_backend: Any | None = None,
+    cancel: CancelToken | None = None,
 ) -> np.ndarray | None:
     """Compute seam-free coarse low-pass luminance grid for midtone Clarity without 24MP copies."""
-    if abs(effective_clarity(edits)) <= 1e-3:
+    if abs(effective_clarity(edits, spec)) <= 1e-3:
         return None
     _, pw = int(patch.shape[0]), int(patch.shape[1])
     ref_w = int(ref_width) if ref_width else pw
-    fb_w = film_base_weight(edits)
+    fb_w = film_base_weight(edits, spec)
     sigma_clar = max(3.5, 0.016 * ref_w)
     step = max(1, int(sigma_clar // 2.5))
     sub = np.ascontiguousarray(patch[::step, ::step], dtype=np.float32)
@@ -169,6 +180,7 @@ def _compute_clarity_coarse_for_patch(
     sub_toned = apply_linear_tone_recovery_and_dehaze(
         sub_wb,
         edits,
+        spec=spec,
         veil_patch=veil_c,
         t_patch=t_c,
         veil_scale=veil_scale,
@@ -185,16 +197,27 @@ def _compute_clarity_coarse_for_patch(
         edits,
         clarity_coarse=None,
         skip_clarity=True,
+        spec=spec,
     )
     luma_c = (
         np.float32(0.2126) * coarse_toned[..., 0]
         + np.float32(0.7152) * coarse_toned[..., 1]
         + np.float32(0.0722) * coarse_toned[..., 2]
     )
-    return np.ascontiguousarray(
-        gaussian_filter(luma_c, sigma=sigma_clar / float(step), mode="reflect"),
-        dtype=np.float32,
-    )
+    sigma_eff = sigma_clar / float(step)
+    blurred = None
+    if wgpu_backend is not None:
+        from bromidelab.adapters.gpu_clarity import try_clarity_gaussian_gpu
+
+        blurred = try_clarity_gaussian_gpu(
+            luma_c,
+            sigma_eff,
+            wgpu_backend=wgpu_backend,
+            cancel=cancel,
+        )
+    if blurred is None:
+        blurred = gaussian_filter(luma_c, sigma=sigma_eff, mode="reflect")
+    return np.ascontiguousarray(blurred, dtype=np.float32)
 
 
 def render_export_gpu(
@@ -244,7 +267,7 @@ def render_export_gpu(
     active_codec = codec or _DEFAULT_CODEC
     effective_apply_crop = job.roi.apply_crop if job.roi is not None else job.apply_crop
     spec = get_stock_spec(edits.stock_id)
-    fb_w = film_base_weight(edits)
+    fb_w = film_base_weight(edits, spec)
     stage_ms: dict[str, float] = {}
 
     orig_w = int(analysis.orig_w or decoded.width)
@@ -337,7 +360,7 @@ def render_export_gpu(
             or edits.sharpening > 1e-3
             or bloom_halation_active(edits)
             or abs(edits.dehaze) > 1e-3
-            or abs(effective_clarity(edits)) > 1e-3
+            or abs(effective_clarity(edits, spec)) > 1e-3
         )
         if has_spatial_ops:
             halo_scaled = min(192, max(24, int(round(0.03 * max(1, wo, ho) * quality_scale))))
@@ -356,11 +379,21 @@ def render_export_gpu(
     patch_w_s = max(1, int(round(patch_src_w * quality_scale)))
     patch_h_s = max(1, int(round(patch_src_h * quality_scale)))
     if patch_w_s != patch_src_w or patch_h_s != patch_src_h:
-        interp = cv2.INTER_AREA if quality_scale < 1.0 else cv2.INTER_LINEAR
-        patch = np.ascontiguousarray(
-            cv2.resize(patch, (patch_w_s, patch_h_s), interpolation=interp),
-            dtype=np.float32,
-        )
+        down_patch: np.ndarray | None = None
+        if quality_scale < 1.0 and wgpu_backend is not None:
+            from bromidelab.adapters.gpu_downsample import try_area_downsample_gpu
+
+            down_patch = try_area_downsample_gpu(
+                patch, patch_w_s, patch_h_s, wgpu_backend=wgpu_backend, cancel=cancel
+            )
+        if down_patch is not None:
+            patch = down_patch
+        else:
+            interp = cv2.INTER_AREA if quality_scale < 1.0 else cv2.INTER_LINEAR
+            patch = np.ascontiguousarray(
+                cv2.resize(patch, (patch_w_s, patch_h_s), interpolation=interp),
+                dtype=np.float32,
+            )
     ph, pw = int(patch.shape[0]), int(patch.shape[1])
     sx = float(pw) / float(patch_src_w)
     sy = float(ph) / float(patch_src_h)
@@ -471,7 +504,7 @@ def render_export_gpu(
             wgpu_backend=wgpu_backend,
             cancel=cancel,
         )
-    has_clarity = abs(effective_clarity(edits)) > 1e-3
+    has_clarity = abs(effective_clarity(edits, spec)) > 1e-3
     clarity_grid: np.ndarray | None = None
     if has_clarity:
         clarity_grid = _compute_clarity_coarse_for_patch(
@@ -485,6 +518,8 @@ def render_export_gpu(
             ref_width=ref_width,
             sample_coarse_fn=_sample_coarse_extent,
             bh_delta=bh_delta,
+            wgpu_backend=wgpu_backend,
+            cancel=cancel,
         )
     stage_ms["optics"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
@@ -711,13 +746,11 @@ def render_export_gpu(
         and out_w == out_u8.shape[1]
         and out_h == out_u8.shape[0]
     )
-    if is_exact_slice:
-        sx0_c = cx0_px + fx0 - px0
-        sy0_c = cy0_px + fy0 - py0
-        cropped_u8 = np.ascontiguousarray(out_u8[sy0_c : sy0_c + inner_h, sx0_c : sx0_c + inner_w])
-    elif is_identity_warp:
-        cropped_u8 = np.ascontiguousarray(out_u8)
-    else:
+    needs_warp = not is_exact_slice and not is_identity_warp
+    has_vignette = abs(edits.vignette) >= 1e-3
+    uv_box = actual_roi_box if actual_roi_box is not None else (0.0, 0.0, 1.0, 1.0)
+    m_inv: np.ndarray | None = None
+    if needs_warp:
         m_inv = _build_inverse_affine_out_to_patch(
             out_w=out_w,
             out_h=out_h,
@@ -737,26 +770,85 @@ def render_export_gpu(
             sy=sy,
             rotate_deg=edits.rotate_deg,
         )
-        cropped_u8 = np.ascontiguousarray(
-            cv2.warpAffine(
-                out_u8,
-                m_inv,
-                (out_w, out_h),
-                flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
-                borderMode=cv2.BORDER_REPLICATE,
-            ),
-            dtype=np.uint8,
-        )
-    del out_u8
 
-    if abs(edits.vignette) >= 1e-3:
-        uv_box = actual_roi_box if actual_roi_box is not None else (0.0, 0.0, 1.0, 1.0)
-        vig_f = apply_vignette(
-            cropped_u8.astype(np.float32) / np.float32(255.0), edits, uv_box=uv_box
-        )
-        cropped_u8 = np.clip(vig_f * np.float32(255.0) + np.float32(0.5), 0.0, 255.0).astype(
-            np.uint8
-        )
+    cropped_u8: np.ndarray | None = None
+    if wgpu_backend is not None and (needs_warp or has_vignette):
+        try:
+            from bromidelab.adapters.gpu_stage8 import trim_gpu_stage8_pool, try_apply_stage8_gpu
+
+            if is_exact_slice:
+                sx0_c = float(cx0_px + fx0 - px0)
+                sy0_c = float(cy0_px + fy0 - py0)
+                cropped_u8 = try_apply_stage8_gpu(
+                    out_u8,
+                    out_w=inner_w,
+                    out_h=inner_h,
+                    edits=edits,
+                    wgpu_backend=wgpu_backend,
+                    is_exact_slice=True,
+                    crop_x0=sx0_c,
+                    crop_y0=sy0_c,
+                    uv_box=uv_box,
+                )
+            elif is_identity_warp:
+                cropped_u8 = try_apply_stage8_gpu(
+                    out_u8,
+                    out_w=out_w,
+                    out_h=out_h,
+                    edits=edits,
+                    wgpu_backend=wgpu_backend,
+                    is_exact_slice=True,
+                    crop_x0=0.0,
+                    crop_y0=0.0,
+                    uv_box=uv_box,
+                )
+            else:
+                cropped_u8 = try_apply_stage8_gpu(
+                    out_u8,
+                    out_w=out_w,
+                    out_h=out_h,
+                    edits=edits,
+                    wgpu_backend=wgpu_backend,
+                    m_inv=m_inv,
+                    is_exact_slice=False,
+                    uv_box=uv_box,
+                )
+            trim_gpu_stage8_pool(wgpu_backend)
+        except Exception:
+            cropped_u8 = None
+
+    if cropped_u8 is not None:
+        del out_u8
+    else:
+        if is_exact_slice:
+            sx0_c_i = cx0_px + fx0 - px0
+            sy0_c_i = cy0_px + fy0 - py0
+            cropped_u8 = np.ascontiguousarray(
+                out_u8[sy0_c_i : sy0_c_i + inner_h, sx0_c_i : sx0_c_i + inner_w]
+            )
+        elif is_identity_warp:
+            cropped_u8 = np.ascontiguousarray(out_u8)
+        else:
+            assert m_inv is not None
+            cropped_u8 = np.ascontiguousarray(
+                cv2.warpAffine(
+                    out_u8,
+                    m_inv,
+                    (out_w, out_h),
+                    flags=cv2.INTER_CUBIC | cv2.WARP_INVERSE_MAP,
+                    borderMode=cv2.BORDER_REPLICATE,
+                ),
+                dtype=np.uint8,
+            )
+        del out_u8
+
+        if has_vignette:
+            vig_f = apply_vignette(
+                cropped_u8.astype(np.float32) / np.float32(255.0), edits, uv_box=uv_box
+            )
+            cropped_u8 = np.clip(vig_f * np.float32(255.0) + np.float32(0.5), 0.0, 255.0).astype(
+                np.uint8
+            )
     stage_ms["final_crop"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ---- Stage 9: encode (resets EXIF Orientation tag 0x0112 -> 1) ----

@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "stock_id": "cinestill_50d",
+  "display_name": "CineStill 50D",
+  "family": "cinema",
+  "category": "Cinema 50D",
+  "tagline": "Ultra-clean Vision3 50D daylight clarity, creamy highs & soft halo",
+  "swatches": [
+    "#e8aa87",
+    "#709e8f",
+    "#5384b0"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": 0.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.59,
+    0.6,
+    0.61
+  ],
+  "shoulder_onset_ev": 5.6,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.016
+    ],
+    [
+      0.1,
+      0.082
+    ],
+    [
+      0.25,
+      0.232
+    ],
+    [
+      0.5,
+      0.508
+    ],
+    [
+      0.75,
+      0.78
+    ],
+    [
+      0.9,
+      0.91
+    ],
+    [
+      1.0,
+      0.972
+    ]
+  ],
+  "shadows_hue_deg": 208.0,
+  "shadows_strength": 0.01,
+  "midtones_hue_deg": 44.0,
+  "midtones_strength": 0.006,
+  "highlights_hue_deg": 48.0,
+  "highlights_strength": 0.008,
+  "saturation_boost": 0.98,
+  "hue_rot_red_rad": 0.01,
+  "hue_rot_green_rad": -0.01,
+  "hue_rot_blue_rad": -0.01,
+  "chroma_band_scale": {
+    "green": 0.9,
+    "red": 1.08,
+    "blue": 1.02
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 28.0,
+  "default_halation_thresh": 60.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

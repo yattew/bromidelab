@@ -80,6 +80,8 @@ def _shrink_chroma_plane(
     cancel: CancelToken | None = None,
 ) -> np.ndarray:
     """Apply 4-scale shadow-aware Garrote wavelet shrinkage on an opponent chroma plane."""
+    # Ramp shrinkage smoothly past legacy 1.0 ceiling while keeping 0-100 slider (0->0, 62->1.0, 100->2.0).
+    chroma_eff = float(chroma_s * (1.0 + chroma_s))
     cur = plane
     out_p = np.zeros_like(plane)
     for sigma_px, mult in zip(sigmas, mults):
@@ -94,10 +96,14 @@ def _shrink_chroma_plane(
         else:
             nxt = cv2.GaussianBlur(cur, (0, 0), sigma_px, borderType=cv2.BORDER_REFLECT)
         band = cur - nxt
-        thr = np.float32(sig_noise * mult * (0.35 + 1.55 * chroma_s)) * shadow_boost
+        thr = np.float32(sig_noise * mult * (0.35 + 1.55 * chroma_eff)) * shadow_boost
         mag = np.abs(band)
         shrink_ratio = np.clip(1.0 - (thr * thr) / (mag * mag + np.float32(1e-8)), 0.0, 1.0)
-        keep = np.float32(1.0) - np.float32(chroma_s) * edge_protect * (np.float32(1.0) - shrink_ratio)
+        keep = np.clip(
+            np.float32(1.0) - np.float32(chroma_eff) * edge_protect * (np.float32(1.0) - shrink_ratio),
+            np.float32(0.0),
+            np.float32(1.0),
+        )
         out_p += band * keep
         cur = nxt
     out_p += cur
@@ -122,7 +128,8 @@ def _apply_opponent_chroma_wavelets(
         raw_f = np.nan_to_num(raw_f, nan=0.0, posinf=64.0, neginf=0.0)
     if not np.isfinite(oidn_f).all():
         oidn_f = np.nan_to_num(oidn_f, nan=0.0, posinf=64.0, neginf=0.0)
-    luma_w = np.float32(0.90 * (luma_s ** 1.05))
+    # Stronger per-step luma curve across 0-100, clamped at 1.0 to avoid extrapolating past OIDN.
+    luma_w = np.float32(min(1.0, luma_s ** 0.72)) if luma_s > 0.0 else np.float32(0.0)
     y_raw = _luma(raw_f)
     np.maximum(y_raw, np.float32(1e-6), out=y_raw)
     y_cln = _luma(oidn_f)

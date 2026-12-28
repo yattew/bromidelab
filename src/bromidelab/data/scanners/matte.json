@@ -1,0 +1,32 @@
+{
+  "schema_version": 2,
+  "scanner_id": "matte",
+  "display_name": "Matte",
+  "tagline": "Soft finish with restrained contrast, open blacks, and gentle warmth",
+  "mode": "optical_print",
+  "compatible_processes": [
+    "neutral",
+    "c41_negative",
+    "cinema_negative",
+    "e6_reversal",
+    "bw_panchromatic"
+  ],
+  "default_paper_blend": 0.6,
+  "gamma_mult": 0.93,
+  "shadow_floor_add": 0.004,
+  "toe_depth": -0.02,
+  "shoulder_soft": 0.12,
+  "shadow_tint_ab": [
+    0.0,
+    0.0
+  ],
+  "highlight_tint_ab": [
+    0.0,
+    0.002
+  ],
+  "tone_shift_for_non_neg": {
+    "contrast": -0.08,
+    "black_lift": 0.014,
+    "warmth_b": 0.01
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "stock_id": "kodak_ektachrome_e100",
+  "display_name": "Kodak Ektachrome E100",
+  "family": "slide",
+  "category": "Slide E-6",
+  "tagline": "Clean cool-neutral whites, crisp skies, rich slide micro-contrast",
+  "swatches": [
+    "#4b88d8",
+    "#d95b66",
+    "#d8e3ef"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": -260.0,
+  "native_tint_shift": 3.0,
+  "gamma_rgb": [
+    0.69,
+    0.69,
+    0.7
+  ],
+  "shoulder_onset_ev": 3.3,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.011
+    ],
+    [
+      0.12,
+      0.0701
+    ],
+    [
+      0.25,
+      0.2014
+    ],
+    [
+      0.5,
+      0.5146
+    ],
+    [
+      0.75,
+      0.8181
+    ],
+    [
+      0.9,
+      0.9384
+    ],
+    [
+      1.0,
+      0.9783
+    ]
+  ],
+  "shadows_hue_deg": 220.0,
+  "shadows_strength": 0.015,
+  "midtones_hue_deg": 225.0,
+  "midtones_strength": 0.0338,
+  "highlights_hue_deg": 225.0,
+  "highlights_strength": 0.0189,
+  "saturation_boost": 1.0,
+  "hue_rot_red_rad": -0.0559,
+  "hue_rot_green_rad": 0.0132,
+  "hue_rot_blue_rad": 0.0203,
+  "chroma_band_scale": {
+    "blue": 1.1,
+    "magenta": 1.15,
+    "red": 1.0
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 4.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

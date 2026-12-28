@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "stock_id": "fujifilm_astia_100f",
+  "display_name": "Fujifilm Astia 100F",
+  "family": "slide",
+  "category": "Portrait E-6",
+  "tagline": "Soft studio slide rolloff, luminous skin tones & gentle pastel fidelity",
+  "swatches": [
+    "#e8b0a2",
+    "#7ab59c",
+    "#6c87c4"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": 0.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.61,
+    0.62,
+    0.63
+  ],
+  "shoulder_onset_ev": 3.9,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.008
+    ],
+    [
+      0.12,
+      0.068
+    ],
+    [
+      0.25,
+      0.205
+    ],
+    [
+      0.5,
+      0.505
+    ],
+    [
+      0.75,
+      0.79
+    ],
+    [
+      0.9,
+      0.925
+    ],
+    [
+      1.0,
+      0.988
+    ]
+  ],
+  "shadows_hue_deg": 220.0,
+  "shadows_strength": 0.005,
+  "midtones_hue_deg": 42.0,
+  "midtones_strength": 0.005,
+  "highlights_hue_deg": 48.0,
+  "highlights_strength": 0.005,
+  "saturation_boost": 1.04,
+  "hue_rot_red_rad": 0.01,
+  "hue_rot_green_rad": 0.01,
+  "hue_rot_blue_rad": -0.01,
+  "chroma_band_scale": {
+    "red": 1.04,
+    "orange": 1.02,
+    "purple": 1.08
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 4.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

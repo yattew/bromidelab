@@ -18,6 +18,10 @@ from bromidelab.models import (
     EditParams,
     FilmStockSpec,
     SceneTelemetry,
+    get_curve_domain,
+    get_film_base_profile,
+    get_stocks_content_hash,
+    register_reload_hook,
 )
 
 # Matches RawPyDecoder scaling so 0.18 = midgray and sensor saturation sits ~+3.32 EV above.
@@ -94,13 +98,22 @@ _HSL_CENTER_RAD: dict[str, tuple[float, float]] = {
 _LUT_LOCK = threading.Lock()
 _STOCK_CURVE_MAX = 64
 _USER_CURVE_MAX = 128
-_STOCK_CURVE_CACHE: OrderedDict[str, np.ndarray] = OrderedDict()
+_STOCK_CURVE_CACHE: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
 _USER_CURVE_CACHE: OrderedDict[tuple[tuple[float, float], ...], np.ndarray] = OrderedDict()
+
+
+def clear_stock_curve_cache() -> None:
+    """Clear cached stock H&D tone curve LUTs (called on stock reload)."""
+    with _LUT_LOCK:
+        _STOCK_CURVE_CACHE.clear()
+
+
+register_reload_hook(clear_stock_curve_cache)
 
 
 def _get_stock_curve_lut(spec: FilmStockSpec) -> np.ndarray:
     """Build and cache a read-only 4096-entry monotonic PCHIP tone curve LUT for a film stock."""
-    key = spec.stock_id
+    key = (get_stocks_content_hash(), spec.stock_id)
     with _LUT_LOCK:
         cached = _STOCK_CURVE_CACHE.get(key)
         if cached is not None:
@@ -318,11 +331,12 @@ def compute_scene_telemetry(
     )
 
 
-def film_base_weight(edits: EditParams) -> float:
-    """Normalized Film-Base strength (0.0 in film_sim mode; 0.35..1.0 in film_base mode)."""
+def film_base_weight(edits: EditParams, spec: FilmStockSpec | None = None) -> float:
+    """Normalized Film-Base strength (0.0 in film_sim mode; floor..1.0 in film_base mode)."""
     if edits.film_mode != "film_base":
         return 0.0
-    return 0.35 + 0.65 * min(1.0, max(0.0, float(edits.stock_strength)))
+    fb = get_film_base_profile(spec)
+    return fb.weight_floor + fb.weight_span * min(1.0, max(0.0, float(edits.stock_strength)))
 
 
 def bloom_halation_active(edits: EditParams) -> bool:
@@ -332,12 +346,60 @@ def bloom_halation_active(edits: EditParams) -> bool:
     return edits.bloom > 1e-3 or edits.halation > 1e-3
 
 
+def compute_film_base_gpu_params(
+    spec: FilmStockSpec | None,
+    edits: EditParams,
+    *,
+    film_base_w: float | None = None,
+    noise_sigma: float = 0.002,
+) -> dict[str, float]:
+    """Compute shared Film-Base tone-recovery and sharpening parameters for CPU and GPU."""
+    fb = get_film_base_profile(spec)
+    fb_w = float(film_base_weight(edits, spec) if film_base_w is None else film_base_w)
+
+    eff_hi = float(edits.highlights)
+    eff_sh = float(edits.shadows) + fb.shadow_lift_pts * fb_w
+    eff_wh = float(edits.whites) - fb.white_pull_pts * fb_w
+    sh_upper = (
+        (0.28 - fb.shadow_upper_delta * fb_w) if abs(edits.shadows) < 1e-3 else 0.28
+    )
+
+    base_s = float(edits.sharpening) / 100.0
+    sharp_s = min(1.0, base_s * (1.0 + fb.sharp_gain_mult * fb_w) + fb.sharp_gain_add * fb_w)
+    sig_ans = float(noise_sigma)
+    if not math.isfinite(sig_ans) or sig_ans < 0.0:
+        sig_ans = 0.002
+    damp_f = max(0.008, sig_ans * 1.6)
+    noise_mult = 1.40 + fb.sharp_noise_mult_add * fb_w
+    thr = max(0.0055 + fb.sharp_thr_add * fb_w, sig_ans * noise_mult)
+    iso_clean = 1.0 / (1.0 + (sig_ans / 0.008) ** 2)
+    acuity_scale = sharp_s * (0.55 + fb.sharp_acuity_add * fb_w) * (0.35 + 0.65 * iso_clean)
+    out_blend = min(1.5, sharp_s * 1.32)
+
+    return {
+        "eff_hi": eff_hi,
+        "eff_sh": eff_sh,
+        "eff_wh": eff_wh,
+        "sh_upper": sh_upper,
+        "sharp_s": sharp_s,
+        "thr": thr,
+        "damp_f": damp_f,
+        "acuity_scale": acuity_scale,
+        "out_blend": out_blend,
+        "clarity_shadow_edge0": fb.clarity_shadow_edge0,
+        "clarity_shadow_edge1": fb.clarity_shadow_edge1,
+    }
+
+
 def compute_wb_exposure_gains(spec: FilmStockSpec, edits: EditParams) -> np.ndarray:
     """Compute multiplicative RGB gains for EV exposure and luminance-preserving WB/tint."""
+    fb = get_film_base_profile(spec)
     strength = edits.stock_strength
-    fb_w = film_base_weight(edits)
-    wb_damp = 1.0 - fb_w * (0.28 if abs(spec.native_wb_shift_k) > 200.0 else 0.15)
-    tint_damp = 1.0 - fb_w * 0.35
+    fb_w = film_base_weight(edits, spec)
+    wb_damp = 1.0 - fb_w * (
+        fb.wb_damp_strong if abs(spec.native_wb_shift_k) > fb.wb_strong_threshold_k else fb.wb_damp_mild
+    )
+    tint_damp = 1.0 - fb_w * fb.tint_damp
     ev_gain = np.float32(2.0 ** edits.exposure_ev)
     t_norm = (spec.native_wb_shift_k * wb_damp * strength + edits.wb_temp_k) / 1000.0
     tint_norm = (spec.native_tint_shift * tint_damp * strength + edits.wb_tint) / 15.0
@@ -360,6 +422,7 @@ def apply_linear_tone_recovery_and_dehaze(
     img: np.ndarray,
     edits: EditParams,
     *,
+    spec: FilmStockSpec | None = None,
     veil_patch: np.ndarray | None = None,
     t_patch: np.ndarray | None = None,
     veil_scale: float = 1.0,
@@ -371,10 +434,11 @@ def apply_linear_tone_recovery_and_dehaze(
     When full-frame veil_patch/t_patch are provided (already oriented & sampled to img.shape[:2]),
     dehaze uses them directly so ROI tiles match full-frame renders seamlessly.
     """
-    fb_w = film_base_weight(edits) if apply_recovery else 0.0
+    fb = get_film_base_profile(spec)
+    fb_w = film_base_weight(edits, spec) if apply_recovery else 0.0
     eff_hi = edits.highlights if apply_recovery else 0.0
-    eff_sh = (edits.shadows + 32.0 * fb_w) if apply_recovery else 0.0
-    eff_wh = (edits.whites - 14.0 * fb_w) if apply_recovery else 0.0
+    eff_sh = (edits.shadows + fb.shadow_lift_pts * fb_w) if apply_recovery else 0.0
+    eff_wh = (edits.whites - fb.white_pull_pts * fb_w) if apply_recovery else 0.0
     has_recovery = apply_recovery and (
         abs(eff_hi) > 1e-3 or abs(eff_sh) > 1e-3 or abs(eff_wh) > 1e-3
     )
@@ -391,7 +455,7 @@ def apply_linear_tone_recovery_and_dehaze(
             w_hi = _smoothstep(0.14, 0.90, y_lin)
             scale_log += np.float32(eff_hi / 100.0 * 1.40) * w_hi
         if abs(eff_sh) > 1e-3:
-            sh_upper = 0.28 - 0.14 * fb_w if abs(edits.shadows) < 1e-3 else 0.28
+            sh_upper = 0.28 - fb.shadow_upper_delta * fb_w if abs(edits.shadows) < 1e-3 else 0.28
             w_sh = np.float32(1.0) - _smoothstep(0.008, sh_upper, y_lin)
             scale_log += np.float32(eff_sh / 100.0 * 1.25) * w_sh
         if abs(eff_wh) > 1e-3:
@@ -443,12 +507,14 @@ def apply_linear_capture_sharpen(
     film_base_w: float = 0.0,
     noise_sigma: float | None = None,
     fast_mode: bool = False,
+    spec: FilmStockSpec | None = None,
 ) -> np.ndarray:
     """Noise-masked damped Richardson-Lucy capture deconvolution + micro-acutance."""
     base_s = float(sharpen_pct) / 100.0
     if base_s <= 1e-3:
         return img
-    sharp_s = min(1.0, base_s * (1.0 + 0.48 * film_base_w) + 0.22 * film_base_w)
+    fb = get_film_base_profile(spec)
+    sharp_s = min(1.0, base_s * (1.0 + fb.sharp_gain_mult * film_base_w) + fb.sharp_gain_add * film_base_w)
 
     sig_ans = float(noise_sigma) if noise_sigma is not None else estimate_noise_sigma(img)
     if not math.isfinite(sig_ans) or sig_ans < 0.0:
@@ -477,8 +543,8 @@ def apply_linear_capture_sharpen(
         b1 = cv2.GaussianBlur(guide_s, (0, 0), 1.0 if is_proxy else 1.4, borderType=cv2.BORDER_REFLECT)
         b2 = cv2.GaussianBlur(guide_s, (0, 0), 2.5 if is_proxy else 3.6, borderType=cv2.BORDER_REFLECT)
         struct = np.abs(b1 - b2)
-        noise_mult = 1.40 + 0.42 * film_base_w
-        thr = max(0.0055 + 0.0018 * film_base_w, sig_ans * noise_mult)
+        noise_mult = 1.40 + fb.sharp_noise_mult_add * film_base_w
+        thr = max(0.0055 + fb.sharp_thr_add * film_base_w, sig_ans * noise_mult)
         mask = np.clip((struct - np.float32(thr)) / np.float32(thr * 1.5), 0.0, 1.0)
         mask = cv2.GaussianBlur(mask, (0, 0), 0.9, borderType=cv2.BORDER_REFLECT)
 
@@ -502,7 +568,7 @@ def apply_linear_capture_sharpen(
         est_g = np.sqrt(est + np.float32(0.0018))
         fine = est_g - cv2.GaussianBlur(est_g, (0, 0), 1.05 if is_proxy else 1.45, borderType=cv2.BORDER_REFLECT)
         acuity = np.clip(
-            fine * mask * np.float32(sharp_s * (0.55 + 0.16 * film_base_w) * (0.35 + 0.65 * iso_clean)),
+            fine * mask * np.float32(sharp_s * (0.55 + fb.sharp_acuity_add * film_base_w) * (0.35 + 0.65 * iso_clean)),
             np.float32(-0.07),
             np.float32(0.065),
         )
@@ -667,43 +733,94 @@ def apply_hd_tone_curve(
 ) -> np.ndarray:
     """Map scene-linear RGB through blended neutral-to-stock H&D tone curve."""
     neutral = STOCK_SPECS["neutral"]
+    cd = get_curve_domain()
+    fb = get_film_base_profile(spec)
     if not np.isfinite(srgb_lin).all():
         srgb_lin = np.nan_to_num(srgb_lin, nan=0.0, posinf=64.0, neginf=0.0)
-    ev = np.log2(np.maximum(srgb_lin, np.float32(1e-5)) / np.float32(0.18))
 
-    base_onset = neutral.shoulder_onset_ev + stock_strength * (spec.shoulder_onset_ev - neutral.shoulder_onset_ev)
-    if film_base_w > 1e-4:
-        base_onset = base_onset + 0.55 * max(0.0, 5.8 - base_onset) * film_base_w
-    onset = np.float32(base_onset)
-    max_ev = np.float32(4.5)
-    headroom = np.maximum(max_ev - onset, np.float32(0.5))
-    ev_compressed = np.where(
-        ev <= onset,
-        ev,
-        onset + headroom * np.tanh((ev - onset) / headroom),
-    )
-    u = np.clip((ev_compressed + np.float32(4.5)) / np.float32(9.0), 0.0, 1.0)
+    if cd.domain_mode == "srgb_oetf":
+        x = np.maximum(srgb_lin, np.float32(0.0))
+        s = np.where(
+            x <= np.float32(0.0031308),
+            np.float32(12.92) * x,
+            np.float32(1.055)
+            * np.power(np.maximum(x, np.float32(1e-12)), np.float32(1.0 / 2.4))
+            - np.float32(0.055),
+        )
+        if film_base_w > 1e-4:
+            knee = np.float32(1.0 - (1.0 - cd.fb_knee_srgb) * film_base_w)
+            h = np.float32(max(1e-4, 1.0 - float(knee)))
+            u = np.where(s <= knee, s, knee + h * np.tanh((s - knee) / h))
+            u = np.clip(u, 0.0, 1.0)
+        else:
+            u = np.clip(s, 0.0, 1.0)
+    elif cd.domain_mode == "ev_midgray_pw":
+        ev = np.log2(np.maximum(srgb_lin, np.float32(1e-5)) / np.float32(cd.midgray_lin))
+        base_onset = neutral.shoulder_onset_ev + stock_strength * (
+            spec.shoulder_onset_ev - neutral.shoulder_onset_ev
+        )
+        if film_base_w > 1e-4:
+            base_onset = (
+                base_onset
+                + fb.shoulder_blend * max(0.0, fb.shoulder_target_ev - base_onset) * film_base_w
+            )
+        onset = np.float32(base_onset)
+        max_ev = np.float32(cd.max_ev + (0.85 * film_base_w if film_base_w > 1e-4 else 0.0))
+        headroom = np.maximum(max_ev - onset, np.float32(cd.shoulder_headroom_min_ev))
+        ev_compressed = np.where(
+            ev <= onset,
+            ev,
+            onset + headroom * np.tanh((ev - onset) / headroom),
+        )
+        min_ev = np.float32(cd.min_ev)
+        u = np.where(
+            ev_compressed <= np.float32(0.0),
+            np.float32(0.5) * (ev_compressed - min_ev) / np.float32(max(-float(min_ev), 1e-5)),
+            np.float32(0.5)
+            + np.float32(0.5) * ev_compressed / np.float32(max(float(max_ev), 1e-5)),
+        )
+        u = np.clip(u, 0.0, 1.0)
+    else:
+        ev = np.log2(np.maximum(srgb_lin, np.float32(1e-5)) / np.float32(cd.midgray_lin))
+        base_onset = neutral.shoulder_onset_ev + stock_strength * (
+            spec.shoulder_onset_ev - neutral.shoulder_onset_ev
+        )
+        if film_base_w > 1e-4:
+            base_onset = (
+                base_onset
+                + fb.shoulder_blend * max(0.0, fb.shoulder_target_ev - base_onset) * film_base_w
+            )
+        onset = np.float32(base_onset)
+        max_ev = np.float32(cd.max_ev + (0.85 * film_base_w if film_base_w > 1e-4 else 0.0))
+        headroom = np.maximum(max_ev - onset, np.float32(cd.shoulder_headroom_min_ev))
+        ev_compressed = np.where(
+            ev <= onset,
+            ev,
+            onset + headroom * np.tanh((ev - onset) / headroom),
+        )
+        ev_span = np.float32(max(float(max_ev) - cd.min_ev, 1e-5))
+        u = np.clip((ev_compressed - np.float32(cd.min_ev)) / ev_span, 0.0, 1.0)
 
     mean_g = sum(spec.gamma_rgb) / 3.0
     rel_stock = np.array([g / mean_g for g in spec.gamma_rgb], dtype=np.float32)
-    rel_stock = np.float32(1.0) + np.float32(1.0 - 0.32 * film_base_w) * (rel_stock - np.float32(1.0))
+    rel_stock = np.float32(1.0) + np.float32(1.0 - fb.gamma_rel_damp * film_base_w) * (rel_stock - np.float32(1.0))
     rel_g = np.float32(1.0) + np.float32(stock_strength) * (rel_stock - np.float32(1.0))
     u = np.clip(np.float32(0.5) + rel_g * (u - np.float32(0.5)), 0.0, 1.0)
 
     n_lut = _get_stock_curve_lut(neutral)
     s_lut = _get_stock_curve_lut(spec)
     if film_base_w > 1e-4:
-        toe_w = np.float32(0.58 * film_base_w) * (
-            np.linspace(1.0, 0.0, len(n_lut), dtype=np.float32) ** np.float32(1.8)
+        toe_w = np.float32(fb.toe_lift_gain * film_base_w) * (
+            np.linspace(1.0, 0.0, len(n_lut), dtype=np.float32) ** np.float32(fb.toe_lift_power)
         )
         s_lut = np.where(s_lut < n_lut, s_lut + toe_w * (n_lut - s_lut), s_lut)
     blended_lut = np.clip(n_lut + np.float32(stock_strength) * (s_lut - n_lut), 0.0, 1.0)
     if film_base_w > 1e-4:
         blended_lut = np.clip(
             blended_lut
-            + np.float32(0.032 * film_base_w)
+            + np.float32(fb.mid_lift_gain * film_base_w)
             * blended_lut
-            * ((np.float32(1.0) - blended_lut) ** np.float32(2.6)),
+            * ((np.float32(1.0) - blended_lut) ** np.float32(fb.mid_lift_power)),
             0.0,
             1.0,
         )
@@ -715,8 +832,9 @@ def apply_hd_tone_curve(
     return blended_lut[idx0] * (np.float32(1.0) - frac) + blended_lut[idx1] * frac
 
 
-def effective_clarity(edits: EditParams) -> float:
-    return max(-100.0, min(100.0, float(edits.clarity) + 14.0 * film_base_weight(edits)))
+def effective_clarity(edits: EditParams, spec: FilmStockSpec | None = None) -> float:
+    fb = get_film_base_profile(spec)
+    return max(-100.0, min(100.0, float(edits.clarity) + fb.clarity_boost_pts * film_base_weight(edits, spec)))
 
 
 def precompute_clarity_coarse(
@@ -727,11 +845,11 @@ def precompute_clarity_coarse(
     ref_width: int | None = None,
 ) -> tuple[np.ndarray, int, int] | None:
     """Compute seam-free low-pass luminance grid for midtone Clarity across the image."""
-    if abs(effective_clarity(edits)) <= 1e-3:
+    if abs(effective_clarity(edits, spec)) <= 1e-3:
         return None
     h, w, _ = img.shape
     ref_w = int(ref_width) if ref_width else w
-    fb_w = film_base_weight(edits)
+    fb_w = film_base_weight(edits, spec)
     sigma_clar = max(3.5, 0.016 * ref_w)
     step = max(1, int(sigma_clar // 2.5))
     coarse_lin = apply_stock_channel_mix(
@@ -743,6 +861,7 @@ def precompute_clarity_coarse(
         edits,
         clarity_coarse=None,
         skip_clarity=True,
+        spec=spec,
     )
     luma_c = (
         np.float32(0.2126) * coarse_toned[..., 0]
@@ -760,6 +879,7 @@ def apply_display_tone_presence(
     clarity_coarse: tuple[np.ndarray, int, int] | None = None,
     strip_y0: int = 0,
     skip_clarity: bool = False,
+    spec: FilmStockSpec | None = None,
 ) -> np.ndarray:
     """Apply Contrast, Blacks, interactive Point Curve, and seam-free midtone Clarity."""
     img = np.clip(srgb_curve, 1e-5, 1.0 - 1e-5)
@@ -802,7 +922,7 @@ def apply_display_tone_presence(
     if skip_clarity:
         return img
 
-    eff_clar = effective_clarity(edits)
+    eff_clar = effective_clarity(edits, spec)
     if clarity_coarse is not None and abs(eff_clar) > 1e-3:
         sh, sw, _ = img.shape
         luma = (
@@ -827,9 +947,13 @@ def apply_display_tone_presence(
         finally:
             c_im.close()
         w_mid = np.float32(4.0) * luma * (np.float32(1.0) - luma)
-        fb_w = film_base_weight(edits)
+        fb = get_film_base_profile(spec)
+        fb_w = film_base_weight(edits, spec)
         if fb_w > 1e-4 and edits.clarity >= 0.0:
-            w_mid = w_mid * (np.float32(1.0 - fb_w) + np.float32(fb_w) * _smoothstep(0.06, 0.22, luma))
+            w_mid = w_mid * (
+                np.float32(1.0 - fb_w)
+                + np.float32(fb_w) * _smoothstep(fb.clarity_shadow_edge0, fb.clarity_shadow_edge1, luma)
+            )
         amt = np.float32(eff_clar / 100.0 * 0.55)
         luma_out = np.clip(luma + amt * w_mid * (luma - luma_blur_strip), 0.0, 1.0)
         ratio = luma_out / np.maximum(luma, np.float32(1e-4))
@@ -879,8 +1003,9 @@ def apply_color_and_grading(
     srgb_in: np.ndarray, spec: FilmStockSpec, edits: EditParams
 ) -> np.ndarray:
     """Apply film stock hue geometry, 8-band HSL mixer, vibrance/sat, mono, and 3-way grading."""
+    fb = get_film_base_profile(spec)
     strength = edits.stock_strength
-    fb_w = film_base_weight(edits)
+    fb_w = film_base_weight(edits, spec)
     oklab = _srgb_display_to_oklab(srgb_in)
     L = oklab[..., 0]
     a = oklab[..., 1]
@@ -889,7 +1014,7 @@ def apply_color_and_grading(
     C = np.sqrt(a * a + b * b + np.float32(1e-10))
     hue = np.arctan2(b, a)
 
-    rot_scale = strength * (1.0 - 0.22 * fb_w)
+    rot_scale = strength * (1.0 - fb.hue_rot_damp * fb_w)
     rot = np.float32(rot_scale) * (
         np.float32(spec.hue_rot_red_rad) * _hue_weight(hue, 0.48, 0.70)
         + np.float32(spec.hue_rot_green_rad) * _hue_weight(hue, 2.45, 0.75)
@@ -903,7 +1028,7 @@ def apply_color_and_grading(
         adj = edits.hsl[band]
         band_scale = spec.chroma_band_scale.get(band, 1.0)
         if fb_w > 1e-4 and band_scale < 1.0:
-            band_scale = band_scale + 0.48 * fb_w * (1.0 - band_scale)
+            band_scale = band_scale + fb.desat_band_recover * fb_w * (1.0 - band_scale)
         stock_chroma_delta = (band_scale - 1.0) * strength
         if (
             abs(adj.hue) < 1e-3
@@ -947,20 +1072,20 @@ def apply_color_and_grading(
         effective_sat = effective_sat * vib_mult
 
     if fb_w > 1e-4 and not spec.is_monochrome:
-        fb_vib = 0.25 * fb_w * min(1.0, max(0.25, spec.saturation_boost))
-        clean_low_c = np.exp(-C / np.float32(0.115))
-        fb_skin_damp = np.float32(1.0) - np.float32(0.76) * skin_mask
+        fb_vib = fb.vib_gain * fb_w * min(1.0, max(0.25, spec.saturation_boost))
+        clean_low_c = np.exp(-C / np.float32(fb.vib_chroma_decay))
+        fb_skin_damp = np.float32(1.0) - np.float32(fb.vib_skin_damp) * skin_mask
         effective_sat = effective_sat * (
-            np.float32(1.0 + 0.03 * fb_w * min(1.0, spec.saturation_boost))
+            np.float32(1.0 + fb.sat_micro_gain * fb_w * min(1.0, spec.saturation_boost))
             + np.float32(fb_vib) * clean_low_c * fb_skin_damp
         )
 
     C_new = C * effective_sat * hsl_sat_mult
     if fb_w > 1e-4 and not spec.is_monochrome:
-        knee = np.float32(0.22)
+        knee = np.float32(fb.chroma_knee)
         C_new = np.where(
             C_new > knee,
-            knee + (C_new - knee) * np.float32(1.0 - 0.35 * fb_w),
+            knee + (C_new - knee) * np.float32(1.0 - fb.chroma_knee_damp * fb_w),
             C_new,
         )
     a = C_new * np.cos(hue_new)
@@ -991,9 +1116,9 @@ def apply_color_and_grading(
     w_mid = np.float32(4.0) * L_bal * (np.float32(1.0) - L_bal)
     w_high = L_bal ** np.float32(2.2)
 
-    sh_tint_scale = strength * (1.0 - 0.65 * fb_w)
-    mid_tint_scale = strength * (1.0 - 0.50 * fb_w)
-    hi_tint_scale = strength * (1.0 - 0.45 * fb_w)
+    sh_tint_scale = strength * (1.0 - fb.tint_damp_shadows * fb_w)
+    mid_tint_scale = strength * (1.0 - fb.tint_damp_midtones * fb_w)
+    hi_tint_scale = strength * (1.0 - fb.tint_damp_highlights * fb_w)
 
     sa, sb = _hue_deg_to_ab(spec.shadows_hue_deg, spec.shadows_strength * sh_tint_scale)
     ma, mb = _hue_deg_to_ab(spec.midtones_hue_deg, spec.midtones_strength * mid_tint_scale)

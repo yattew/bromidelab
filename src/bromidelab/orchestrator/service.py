@@ -21,10 +21,11 @@ from bromidelab.caches.preview_cache import PreviewCache
 from bromidelab.caches.state_store import ProjectStateStore
 from bromidelab.hardware import get_hardware_profile
 from bromidelab.version import APP_VERSION
+from bromidelab import models
+from bromidelab.models import get_preset_version, get_stocks_content_hash
 from bromidelab.contracts import (
     HSL_BANDS,
     PREVIEW_QUALITY_EDGES,
-    STOCK_SPECS,
     STAGE_PIPELINE_VERSION,
     AppSettings,
     ComputeDeviceMode,
@@ -733,7 +734,19 @@ class OrchestratorService:
             "export_dir": str(self.export_dir),
             "hsl_bands": list(HSL_BANDS),
             "default_edits": _DEFAULT_EDITS.model_dump(),
-            "stocks": [s.model_dump() for s in STOCK_SPECS.values()],
+            "stocks": [
+                models.STOCK_SPECS[sid].model_dump()
+                for sid in models.STOCK_ORDER
+                if sid in models.STOCK_SPECS
+            ],
+            "scanners": [
+                models.SCANNER_SPECS[sc_id].model_dump()
+                for sc_id in models.SCANNER_ORDER
+                if sc_id in models.SCANNER_SPECS
+            ],
+            "preset_version": get_preset_version(),
+            "stocks_hash": get_stocks_content_hash(),
+            "stocks_override": bool(models.STOCKS_IS_OVERRIDE),
             "settings": self.settings.get_settings().model_dump(),
             "themes": self.settings.list_themes(),
             "custom_themes_dir": str(self.settings.custom_themes_dir),

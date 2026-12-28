@@ -278,17 +278,17 @@ class TestLiveClarityWgpu(unittest.TestCase):
             cpu_cache.clear()
 
     def test_parity_film_base_clarity_zero_L0_and_L1(self) -> None:
-        edits = EditParams(stock_id="portra400", film_mode="film_base", clarity=0.0)
+        edits = EditParams(stock_id="kodak_portra_400", film_mode="film_base", clarity=0.0)
         self._run_parity_case(name="film_base_c0", edits=edits, level=0, tx=1, ty=1)
         self._run_parity_case(name="film_base_c0", edits=edits, level=1, tx=0, ty=0)
 
     def test_parity_film_sim_clarity_pos35_L0_and_L1(self) -> None:
-        edits = EditParams(stock_id="portra400", film_mode="film_sim", clarity=35.0)
+        edits = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=35.0)
         self._run_parity_case(name="film_sim_c+35", edits=edits, level=0, tx=1, ty=0)
         self._run_parity_case(name="film_sim_c+35", edits=edits, level=1, tx=0, ty=0)
 
     def test_parity_film_sim_clarity_neg35_L0_and_L1(self) -> None:
-        edits = EditParams(stock_id="portra400", film_mode="film_sim", clarity=-35.0)
+        edits = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=-35.0)
         self._run_parity_case(name="film_sim_c-35", edits=edits, level=0, tx=0, ty=1)
         self._run_parity_case(name="film_sim_c-35", edits=edits, level=1, tx=0, ty=0)
 
@@ -299,10 +299,10 @@ class TestLiveClarityWgpu(unittest.TestCase):
         cache = TileIntermediateCache()
         photo_id = "switch-photo"
         try:
-            e_sim = EditParams(stock_id="portra400", film_mode="film_sim", clarity=0.0)
-            e_base = EditParams(stock_id="portra400", film_mode="film_base", clarity=0.0)
-            e_pos = EditParams(stock_id="portra400", film_mode="film_sim", clarity=35.0)
-            e_neg = EditParams(stock_id="portra400", film_mode="film_sim", clarity=-35.0)
+            e_sim = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=0.0)
+            e_base = EditParams(stock_id="kodak_portra_400", film_mode="film_base", clarity=0.0)
+            e_pos = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=35.0)
+            e_neg = EditParams(stock_id="kodak_portra_400", film_mode="film_sim", clarity=-35.0)
 
             outs = []
             for edits in (e_sim, e_base, e_pos, e_neg):
@@ -350,7 +350,7 @@ class TestLiveClarityWgpu(unittest.TestCase):
         )
         analysis = _make_analysis(w, h)
         codec = PillowCodec()
-        edits = EditParams(stock_id="portra400", film_mode="film_base", clarity=0.0)
+        edits = EditParams(stock_id="kodak_portra_400", film_mode="film_base", clarity=0.0)
         photo_id = "bench-24"
         gpu_cache = TileIntermediateCache()
         cpu_cache = TileIntermediateCache()

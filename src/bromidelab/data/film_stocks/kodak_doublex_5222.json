@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "stock_id": "kodak_doublex_5222",
+  "display_name": "Kodak Double-X 5222",
+  "family": "bw",
+  "category": "B&W Cinema",
+  "tagline": "Classic cinema monochrome: punchy midtone snap, deep tonal contrast",
+  "swatches": [
+    "#dedbd4",
+    "#706d67",
+    "#141311"
+  ],
+  "is_monochrome": true,
+  "mono_weights": [
+    0.24,
+    0.34,
+    0.42
+  ],
+  "native_wb_shift_k": 0.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.73,
+    0.73,
+    0.73
+  ],
+  "shoulder_onset_ev": 3.9,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.004
+    ],
+    [
+      0.12,
+      0.038
+    ],
+    [
+      0.28,
+      0.182
+    ],
+    [
+      0.5,
+      0.495
+    ],
+    [
+      0.75,
+      0.825
+    ],
+    [
+      0.9,
+      0.942
+    ],
+    [
+      1.0,
+      0.992
+    ]
+  ],
+  "shadows_hue_deg": 210.0,
+  "shadows_strength": 0.0,
+  "midtones_hue_deg": 60.0,
+  "midtones_strength": 0.0,
+  "highlights_hue_deg": 50.0,
+  "highlights_strength": 0.0,
+  "saturation_boost": 1.0,
+  "hue_rot_red_rad": 0.0,
+  "hue_rot_green_rad": 0.0,
+  "hue_rot_blue_rad": 0.0,
+  "chroma_band_scale": {},
+  "channel_mix_matrix": null,
+  "default_halation": 0.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

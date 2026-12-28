@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "emulsion_id": "neutral_panchromatic",
+  "display_name": "Neutral Panchromatic",
+  "family": "bw",
+  "process": "bw_panchromatic",
+  "tagline": "Open wide-latitude midtones, forgiving shadows and smooth tonal rolloff",
+  "category": "B&W Wide DR",
+  "swatches": [
+    "#d9d5ce",
+    "#8a8680",
+    "#2f2c28"
+  ],
+  "is_monochrome": true,
+  "default_scanner": "neutral",
+  "remjet": false,
+  "tungsten_balanced": false,
+  "calibrated": true,
+  "bw_config": {
+    "mono_weights": [
+      0.22,
+      0.29,
+      0.49
+    ],
+    "gamma": 0.92,
+    "toe_softness": 0.28,
+    "shoulder_knee": 0.75,
+    "dmax": 2.25,
+    "dmin": 0.08,
+    "tint_rgb": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "physics_params": {
+    "ev_offset": 0.16,
+    "wb_shift_r_log": 0.0,
+    "wb_shift_b_log": 0.0,
+    "dir_strength": 0.0,
+    "dir_green_to_red": 0.0,
+    "paper_blend": 0.0,
+    "paper_gamma": 1.0,
+    "neg_gamma_scale": 1.02,
+    "dmin_shadow_floor": 0.004,
+    "tone_contrast": 0.09,
+    "black_lift": 0.003,
+    "warmth_b": 0.0
+  },
+  "halation": {
+    "amount": 0.0,
+    "threshold": 55.0,
+    "spread": 50.0,
+    "tint_rgb": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "film_base": {
+    "enabled": false,
+    "dmin_rgb": [
+      0.018,
+      0.018,
+      0.018
+    ]
+  }
+}

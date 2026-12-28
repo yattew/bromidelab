@@ -346,8 +346,8 @@ class TestRunnerAutoPromotion(unittest.TestCase):
         try:
             decoded, analysis = _make_decoded_and_analysis(384, 256)
             cases = [
-                ("preview_default", "preview", EditParams(stock_id="portra400", contrast=15.0, sharpening=25.0), None),
-                ("preview_clarity", "preview", EditParams(stock_id="portra400", clarity=40.0, film_mode="film_base", bloom=20.0), None),
+                ("preview_default", "preview", EditParams(stock_id="kodak_portra_400", contrast=15.0, sharpening=25.0), None),
+                ("preview_clarity", "preview", EditParams(stock_id="kodak_portra_400", clarity=40.0, film_mode="film_base", bloom=20.0), None),
                 ("preview_uncropped", "preview_uncropped", EditParams(crop_x=0.1, crop_y=0.1, crop_w=0.7, crop_h=0.7), None),
                 ("original_preview", "original_preview", EditParams(exposure_ev=1.5, saturation=40.0, crop_w=0.8, crop_h=0.8), None),
                 ("roi_clarity", "roi", EditParams(clarity=35.0, film_mode="film_base", rotate_deg=3.0), RoiSpec(x0=0.15, y0=0.15, x1=0.75, y1=0.75, max_edge=256)),

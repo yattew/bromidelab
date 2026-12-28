@@ -206,7 +206,10 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
       fgLabel = state.fgTasks.values().next().value;
     }
     if (!fgLabel && actionStartMs !== null && actionPending.size > 0) {
-      fgLabel = actionPending.has("tiles") || actionPending.has("roi") ? "Refining…" : "Rendering…";
+      const onlyPhotoLoad = actionPending.size === 1 && actionPending.has("photo-load");
+      if (!onlyPhotoLoad) {
+        fgLabel = actionPending.has("tiles") || actionPending.has("roi") ? "Refining…" : "Rendering…";
+      }
     }
     let bgLabel = null;
     if (state.bgTasks.size > 0) {

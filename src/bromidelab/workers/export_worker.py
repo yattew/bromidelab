@@ -199,6 +199,19 @@ class ExportWorkerApp:
                     from bromidelab.adapters.wgpu_backend import WgpuRenderBackend
 
                     self._wgpu_backend = WgpuRenderBackend()
+                    try:
+                        from bromidelab.adapters.compute import probe_gpu_profile
+
+                        gpu_profile = probe_gpu_profile(register=True)
+                        print(
+                            f"GPU profile: backend={gpu_profile.backend} "
+                            f"device={gpu_profile.device_name!r} "
+                            f"oidn={gpu_profile.oidn_devices}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                    except Exception as exc:
+                        print(f"GPU probe failed: {exc}", file=sys.stderr, flush=True)
                 except Exception as exc:
                     print(
                         f"WgpuRenderBackend init failed; falling back to CPU export: {exc}",
@@ -406,6 +419,9 @@ class ExportWorkerApp:
                 finally:
                     self._render_lock.release()
             cancel.raise_if_cancelled("decode")
+            from bromidelab.adapters.decoder import is_high_iso_raw
+
+            high_iso_fbdd = is_high_iso_raw(job.source_path)
             use_gpu_demosaic = (
                 job_profile.render_backend == "wgpu"
                 or (job_profile.render_backend == "auto" and wgpu_backend is not None)
@@ -416,6 +432,8 @@ class ExportWorkerApp:
                 fast_demosaic=False,
                 use_gpu_demosaic=use_gpu_demosaic,
             )
+            if use_gpu_demosaic and high_iso_fbdd:
+                demosaic_tag = "gpu_rcd_fbdd"
             source_tok = job.source_fp.token()
             decoded = self._base_cache.get_decoded(
                 source_tok,
@@ -439,6 +457,7 @@ class ExportWorkerApp:
                     demosaic_tag=(decoded.demosaic_used or demosaic_tag),
                     source_path=job.source_path,
                     cancel=cancel,
+                    async_write=True,
                 )
 
             cancel.raise_if_cancelled("analyze")
@@ -452,6 +471,7 @@ class ExportWorkerApp:
                 cancel=cancel,
                 orig_w=decoded.width,
                 orig_h=decoded.height,
+                wgpu_backend=wgpu_backend,
             )
             cancel.raise_if_cancelled("pre_render_submit")
             try:
@@ -706,6 +726,10 @@ class ExportWorkerApp:
             sender_task.cancel()
             await asyncio.gather(sender_task, return_exceptions=True)
 
+        try:
+            self._base_cache.flush()
+        except Exception:
+            pass
         with self._wgpu_lock:
             backend = self._wgpu_backend
         if backend is not None:

@@ -24,10 +24,64 @@ except ImportError:
 
 _MIN_CPU_CORES = 4
 _MIN_RAM_GB = 16.0
+LOW_RAM_THRESHOLD_GB = 16.5
 _BYTES_PER_GIB = 1024 ** 3
 
 _profile_lock = threading.Lock()
 _cached_profile: HardwareProfile | None = None
+_gpu_profile_lock = threading.Lock()
+_cached_gpu_profile: GpuProfile | None = None
+
+
+@dataclass(frozen=True)
+class GpuProfile:
+    """Pure-stdlib GPU capability summary populated by worker process probes."""
+
+    available: bool = False
+    backend: str = "none"
+    device_name: str = ""
+    vendor: str = ""
+    device_type: str = "cpu"
+    max_storage_buffer_binding_size: int = 0
+    max_buffer_size: int = 0
+    oidn_devices: tuple[str, ...] = ()
+
+    def to_runtime_dict(self) -> dict[str, Any]:
+        return {
+            "available": self.available,
+            "backend": self.backend,
+            "device_name": self.device_name,
+            "vendor": self.vendor,
+            "device_type": self.device_type,
+            "max_storage_buffer_binding_size": self.max_storage_buffer_binding_size,
+            "max_buffer_size": self.max_buffer_size,
+            "oidn_devices": list(self.oidn_devices),
+        }
+
+
+def set_gpu_profile(profile: GpuProfile) -> None:
+    """Register the process-wide GpuProfile (thread-safe)."""
+    global _cached_gpu_profile
+    with _gpu_profile_lock:
+        _cached_gpu_profile = profile
+
+
+def get_gpu_profile() -> GpuProfile:
+    """Return the registered GpuProfile, or an unavailable default until probed."""
+    with _gpu_profile_lock:
+        if _cached_gpu_profile is None:
+            return GpuProfile()
+        return _cached_gpu_profile
+
+
+def is_low_ram_host(total_ram_gb: float | None = None) -> bool:
+    """Return True when total physical RAM is at or below LOW_RAM_THRESHOLD_GB."""
+    ram_gb = (
+        float(total_ram_gb)
+        if total_ram_gb is not None
+        else get_hardware_profile().total_ram_gb
+    )
+    return ram_gb <= LOW_RAM_THRESHOLD_GB
 
 
 @dataclass(frozen=True)
@@ -181,7 +235,7 @@ def compute_hardware_profile(
     )
     tile_workers = min(8, max(2, cores))
     cv2_threads = max(1, cores // tile_workers)
-    if ram_gb <= 16.5:
+    if ram_gb <= LOW_RAM_THRESHOLD_GB:
         # Keep total 16 GB CPU cache budget around ~5.8 GB (~7-8 GB combined with OS/UI/GPU pools).
         max_full_frames = 4
         max_half_frames = 8

@@ -78,7 +78,7 @@ class TestGpuBloomUnitAndFallback(unittest.TestCase):
         gb.release_gpu_bloom()
 
     def test_inactive_and_film_base_return_zeros(self) -> None:
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         img = _make_midtone_frame(32, 48)
 
         edits_off = EditParams(bloom=0.0, halation=0.0)
@@ -93,7 +93,7 @@ class TestGpuBloomUnitAndFallback(unittest.TestCase):
 
     def test_tiny_dimensions_return_none_for_cpu_fallback(self) -> None:
         runner = gb.WgpuBloomHalation()
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         edits = EditParams(bloom=50.0, halation=50.0)
         tiny = np.ones((4, 6, 3), dtype=np.float32)
         self.assertIsNone(runner.compute_delta(tiny, spec, edits, ref_width=6))
@@ -120,7 +120,7 @@ class TestGpuBloomUnitAndFallback(unittest.TestCase):
 
     def test_cancel_token_raises_cancelled_error(self) -> None:
         runner = gb.WgpuBloomHalation()
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         edits = EditParams(bloom=50.0, halation=40.0)
         img = _make_midtone_frame(32, 32)
         token = CancelToken()
@@ -129,7 +129,7 @@ class TestGpuBloomUnitAndFallback(unittest.TestCase):
             runner.compute_delta(img, spec, edits, ref_width=32, cancel=token)
 
     def test_tile_engine_none_backend_uses_cpu(self) -> None:
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         edits = EditParams(bloom=60.0, halation=50.0)
         img = _make_hdr_specular_frame(64, 80)
         wb_gains = np.ones(3, dtype=np.float32)
@@ -155,7 +155,7 @@ class TestGpuBloomUnitAndFallback(unittest.TestCase):
         np.testing.assert_allclose(delta, expected, atol=1e-5)
 
     def test_export_gpu_none_backend_uses_cpu(self) -> None:
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         edits = EditParams(bloom=55.0, halation=45.0)
         img = _make_hdr_specular_frame(64, 80)
         wb_gains = np.ones(3, dtype=np.float32)
@@ -179,7 +179,7 @@ class TestGpuBloomUnitAndFallback(unittest.TestCase):
         np.testing.assert_allclose(delta, expected, atol=1e-5)
 
     def test_tile_engine_falls_back_when_gpu_returns_none(self) -> None:
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         edits = EditParams(bloom=60.0, halation=50.0)
         img = _make_hdr_specular_frame(64, 80)
         wb_gains = np.ones(3, dtype=np.float32)
@@ -233,7 +233,7 @@ class TestGpuBloomParity(unittest.TestCase):
         min_psnr: float = 48.0,
         max_mae: float = 1e-2,
     ) -> None:
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         rw = ref_width if ref_width is not None else int(img.shape[1])
         cpu_delta = np.ascontiguousarray(
             apply_bloom_and_halation(img, spec, edits, ref_width=rw) - img,
@@ -314,7 +314,7 @@ class TestGpuBloomParity(unittest.TestCase):
         img[10, 10, 0] = float("nan")
         img[20, 20, 1] = float("inf")
         img[30, 30, 2] = float("-inf")
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         edits = EditParams(bloom=50.0, halation=50.0)
         res = gb.try_compute_bloom_halation_delta_gpu(img, spec, edits, wgpu_backend=self.backend)
         self.assertIsNotNone(res)
@@ -322,7 +322,7 @@ class TestGpuBloomParity(unittest.TestCase):
         self.assertTrue(np.isfinite(res).all())
 
     def test_pool_trim_and_recreate(self) -> None:
-        spec = get_stock_spec("portra400")
+        spec = get_stock_spec("kodak_portra_400")
         edits = EditParams(bloom=50.0, halation=50.0)
         img = _make_hdr_specular_frame(96, 128)
         res = gb.try_compute_bloom_halation_delta_gpu(img, spec, edits, wgpu_backend=self.backend)

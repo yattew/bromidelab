@@ -105,7 +105,9 @@ Defined in [`src/bromidelab/adapters/wgpu_backend.py`](../src/bromidelab/adapter
 | Constant | Value | File | Reasoning |
 | --- | --- | --- | --- |
 | `SCENE_LINEAR_SCALE` | `1.80` | `decoder.py`, `kernels.py` | Calibrates normalized sensor `[0..1]` so saturation sits `~3.32 stops` above `0.18` middle gray (`0.18 × 2^3.3219 ≈ 1.80`). Load-bearing for exposure/film curves. |
-| `STAGE_PIPELINE_VERSION` | `"v5.5.0"` | `contracts.py` | Cache-busts stale rendered previews whenever pipeline math changes. |
+| `STAGE_PIPELINE_VERSION` | `"v5.6.0"` | `contracts.py` | Cache-busts stale rendered previews whenever pipeline math changes. |
+| `CURVE_DOMAIN` | `domain_mode: "srgb_oetf"`, `fb_knee_srgb: 0.78`, `min_ev: -4.5`, `max_ev: 2.474`, `shoulder_headroom_min_ev: 0.5`, `midgray_lin: 0.18` | `data/film_stocks/_defaults.json`, `models.py` | Default `srgb_oetf` maps linear sRGB through the sRGB OETF into normalized tone-curve `u ∈ [0..1]`; `film_base` applies a `tanh` shoulder knee starting at `fb_knee_srgb` (`0.78`) to roll off HDR highlights without clipping. `ev_midgray_pw` and `ev_linear` remain available as fallback modes. |
+| `BROMIDELAB_STOCKS_DIR` | `src/bromidelab/data/film_stocks/` (default) | `models.py` | Directory holding `_defaults.json` and 29 per-stock JSON presets (`STOCKS_CONTENT_HASH` is 12-char SHA-256 of sorted `(filename, raw_bytes)` for all `*.json`). |
 | `EXPORT_TILE_SIZE` | `512` | `export_gpu.py` | Export GPU film/optics tile size. Subject to future tiling-vs-full-frame benchmark (`docs/todo.md`). |
 | `OIDN_TILE_HALO` | `24` | `tile_engine.py` | Context border around tile cores to avoid OIDN seam artifacts. |
 | `SHARP_HALO` / `EXPORT_SHARP_HALO` | `16` | `tile_engine.py`, `export_gpu.py` | Context border covering sharpening/deconvolution kernel radius with margin against edge seams. |

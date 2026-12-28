@@ -32,6 +32,35 @@ log = logging.getLogger("bromidelab.decoder")
 # Calibrates rawpy [0..1] linear (WhiteLevel = 1.0) so sensor saturation sits
 # ~3.32 stops above 0.18 middle gray (0.18 * 2^3.3219 ~= 1.80).
 SCENE_LINEAR_SCALE = 1.80
+HIGH_ISO_FBDD_THRESHOLD = 3200
+_ISO_SUMMARY_RE = re.compile(r"\bISO\s+(\d+)\b", re.IGNORECASE)
+
+
+def extract_iso_from_exif_summary(exif_summary: str | None) -> int | None:
+    """Parse numeric ISO from a cached EXIF summary string, if present."""
+    if not exif_summary:
+        return None
+    m = _ISO_SUMMARY_RE.search(exif_summary)
+    if m is None:
+        return None
+    try:
+        return int(m.group(1))
+    except ValueError:
+        return None
+
+
+def is_high_iso_raw(source_path: str | Path, metadata: MetadataPort | None = None) -> bool:
+    """Return True when a RAW file has EXIF ISO >= HIGH_ISO_FBDD_THRESHOLD."""
+    path = Path(source_path)
+    if path.suffix.lower() not in RAW_EXTENSIONS:
+        return False
+    meta = metadata or MetadataExtractor()
+    try:
+        _, summary = meta.extract(path)
+    except Exception:
+        return False
+    iso = extract_iso_from_exif_summary(summary)
+    return iso is not None and iso >= HIGH_ISO_FBDD_THRESHOLD
 
 # Exact BT.709/sRGB -> BT.2020 linear matrix (D65, matches colour-science).
 _SRGB_TO_BT2020 = np.array(
@@ -206,7 +235,12 @@ class RawPyDecoder:
                 rawpy.DemosaicAlgorithm.PPG,
                 rawpy.DemosaicAlgorithm.LINEAR,
             )
-            fbdd_mode = rawpy.FBDDNoiseReductionMode.Off
+            # Never disable FBDD at full resolution: high-ISO raw chroma spikes explode without it.
+            fbdd_mode = (
+                rawpy.FBDDNoiseReductionMode.Off
+                if half_size
+                else rawpy.FBDDNoiseReductionMode.Full
+            )
         else:
             algos = (
                 rawpy.DemosaicAlgorithm.DHT,
@@ -214,6 +248,8 @@ class RawPyDecoder:
                 rawpy.DemosaicAlgorithm.AHD,
             )
             fbdd_mode = rawpy.FBDDNoiseReductionMode.Full
+
+        iso = extract_iso_from_exif_summary(exif_summary)
 
         with rawpy.imread(str(path)) as raw:
             dec_w = int(raw.sizes.iwidth or raw.sizes.width or 0)
@@ -232,6 +268,7 @@ class RawPyDecoder:
                         wgpu_backend=wgpu_backend,
                         cancel=cancel,
                         source_path=path,
+                        iso=iso,
                     )
                 except CancelledError:
                     raise
@@ -373,7 +410,7 @@ class PillowImageDecoder:
         wgpu_backend: object | None = None,
         cancel: CancelToken | None = None,
     ) -> DecodedSource:
-        del fast_demosaic, use_gpu_demosaic, wgpu_backend
+        del fast_demosaic, use_gpu_demosaic
         path = Path(source_path)
         if cancel is not None:
             cancel.raise_if_cancelled("decode")
@@ -381,6 +418,7 @@ class PillowImageDecoder:
         if cancel is not None:
             cancel.raise_if_cancelled("decode")
 
+        linear: np.ndarray | None = None
         with Image.open(path) as raw_im:
             oriented = ImageOps.exif_transpose(raw_im)
             try:
@@ -395,19 +433,33 @@ class PillowImageDecoder:
                     resized = rgb_im.resize(new_size, Image.Resampling.BILINEAR)
                     rgb_im.close()
                     rgb_im = resized
-                srgb = np.asarray(rgb_im, dtype=np.float32) / np.float32(255.0)
+                if wgpu_backend is not None and rgb_im.mode == "RGB":
+                    rgb_u8 = np.asarray(rgb_im, dtype=np.uint8)
+                    if rgb_u8.ndim == 3 and rgb_u8.shape[2] == 3 and rgb_u8.dtype == np.uint8:
+                        from bromidelab.adapters.gpu_raster import (
+                            try_linearize_srgb_to_rec2020_gpu,
+                        )
+
+                        linear = try_linearize_srgb_to_rec2020_gpu(
+                            rgb_u8,
+                            wgpu_backend=wgpu_backend,
+                            cancel=cancel,
+                        )
+                if linear is None:
+                    srgb = np.asarray(rgb_im, dtype=np.float32) / np.float32(255.0)
             finally:
                 rgb_im.close()
 
-        lin_srgb = np.where(
-            srgb <= np.float32(0.04045),
-            srgb / np.float32(12.92),
-            ((srgb + np.float32(0.055)) / np.float32(1.055)) ** np.float32(2.4),
-        )
-        linear = np.ascontiguousarray(
-            np.clip(lin_srgb @ _SRGB_TO_BT2020.T, 0.0, None),
-            dtype=np.float32,
-        )
+        if linear is None:
+            lin_srgb = np.where(
+                srgb <= np.float32(0.04045),
+                srgb / np.float32(12.92),
+                ((srgb + np.float32(0.055)) / np.float32(1.055)) ** np.float32(2.4),
+            )
+            linear = np.ascontiguousarray(
+                np.clip(lin_srgb @ _SRGB_TO_BT2020.T, 0.0, None),
+                dtype=np.float32,
+            )
         return DecodedSource(
             linear_rec2020=linear,
             width=int(linear.shape[1]),

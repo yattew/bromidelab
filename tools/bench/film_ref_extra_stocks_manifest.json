@@ -1,0 +1,537 @@
+{
+  "schema_version": 1,
+  "description": "Reference-only manifest of 20 extra paired digital-vs-real-film references (non-BromideLab stocks plus hold_edited_digital/marginal audit pairs). Kept separate from film_ref_manifest.json so Suite 4 only scores active BromideLab stocks. Binaries are NEVER committed to git.",
+  "pairs": [
+    {
+      "pair_id": "pp2014_d800e_m7_adox_cms20",
+      "stock_id": "adox_cms_20",
+      "scene": "Black Nikon camera studio macro B&W (Nikon D800E mono vs Mamiya 7 Adox CMS 20)",
+      "source_page": "https://petapixel.com/2014/12/18/comparing-image-quality-film-digital/",
+      "credit": "Tim Parkin / OnLandscape (via PetaPixel)",
+      "license_note": "PetaPixel editorial article, reference-only URL (never committed)",
+      "digital_url": "https://petapixel.com/assets/uploads/2014/12/D800E-vs-Mamiya7-including-colour-copy.jpg",
+      "digital_sha256": "40ceeeddf8fc8bc9287e983b231680afa493ac51eb5df2e745157c22c60d46f7",
+      "film_url": "https://petapixel.com/assets/uploads/2014/12/D800E-vs-Mamiya7-including-colour-copy.jpg",
+      "film_sha256": "40ceeeddf8fc8bc9287e983b231680afa493ac51eb5df2e745157c22c60d46f7",
+      "scene_bucket": [
+        "high_contrast"
+      ],
+      "alignment": "exact",
+      "digital_crop": [
+        0.0,
+        0.5,
+        1.0,
+        0.745
+      ],
+      "film_crop": [
+        0.0,
+        0.75,
+        1.0,
+        1.0
+      ],
+      "flags": [
+        "composite_4strip_vertical",
+        "medium_format_120",
+        "bw_new_stock",
+        "low_res_640px"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "Bottom two strips of 4-strip composite: D800E mono vs Mamiya 7 Adox CMS 20."
+    },
+    {
+      "pair_id": "dpr4871_fomapan400_forest_path",
+      "stock_id": "fomapan_400",
+      "scene": "Foggy forest trail B&W (Canon 5D III digital vs 6x9 Fomapan 400 darkroom print rephotographed)",
+      "source_page": "https://www.dpreview.com/forums/threads/took-similar-photos-one-ff-digital-and-one-medium-format-6x9-film.4871897/",
+      "credit": "Goobz (DPReview Forums)",
+      "license_note": "DPReview forum attachment, reference-only URL (never committed)",
+      "digital_url": "https://dpreview-data.community.forum/attachments/6160/2x/6160960-4a2069ff160921914dd72552b9c1f38a.jpg?hash=O0lVaNVb9P",
+      "digital_sha256": "bbbda6225e269145fc3fe5f39bc1747f3fb4f179d45cd808f9ebbe62371c72f5",
+      "film_url": "https://dpreview-data.community.forum/attachments/6160/2x/6160961-a53060398b837ba747a18e0d85fef483.jpg?hash=GeUbvsg8Ob",
+      "film_sha256": "ccb2cf57943fbddbe4621ec053ef168009c05feb74f63b8ddc77d91dc69aac6e",
+      "scene_bucket": [
+        "overcast_flat"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "new_stock",
+        "bw",
+        "darkroom_print_rephoto",
+        "dodge_and_burn_c1",
+        "minor_framing_diff"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "Both edited with standard dodging/burning in Capture One. Commenter notes film shot is a macro photo of a darkroom positive print from the 6x9 Fomapan 400 negative."
+    },
+    {
+      "pair_id": "fl_tll_160s_shed",
+      "stock_id": "fujifilm_pro_160s",
+      "scene": "Woman leaning by green shed (Nikon FE2 Fuji 160S vs Nikon D300)",
+      "source_page": "https://www.flickr.com/photos/bwrightphoto/3490097151/",
+      "credit": "The Brothers Wright (TwinLensLife.com / bwrightphoto)",
+      "license_note": "Flickr public page, reference-only URL (never committed)",
+      "digital_url": "https://live.staticflickr.com/3313/3490097151_9573eb3e8b_b.jpg",
+      "digital_sha256": "d29656e8c2e027f25038c5cb0b5d81476de3c176e27a2deb92a7969997e7704c",
+      "film_url": "https://live.staticflickr.com/3313/3490097151_9573eb3e8b_b.jpg",
+      "film_sha256": "d29656e8c2e027f25038c5cb0b5d81476de3c176e27a2deb92a7969997e7704c",
+      "scene_bucket": [
+        "portrait_skin"
+      ],
+      "alignment": "minor_shift",
+      "digital_crop": [
+        0.502,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        0.498,
+        1.0
+      ],
+      "flags": [
+        "composite_side_by_side",
+        "film_left_digital_right",
+        "minor_framing_diff",
+        "new_stock"
+      ],
+      "qa_status": "approved",
+      "hunter_batch": "reddit_browser",
+      "notes": "Description states: 'Left-Film / Right-Digital. Nikon FE2 Fuji 135 160s Film V.S. Nikon D300.'"
+    },
+    {
+      "pair_id": "fl_tll_160s_treestand",
+      "stock_id": "fujifilm_pro_160s",
+      "scene": "Woman standing under trees beside wooden stand (Nikon FE2 Fuji 160S vs Nikon D300)",
+      "source_page": "https://www.flickr.com/photos/bwrightphoto/3490910500/",
+      "credit": "The Brothers Wright (TwinLensLife.com / bwrightphoto)",
+      "license_note": "Flickr public page, reference-only URL (never committed)",
+      "digital_url": "https://live.staticflickr.com/3356/3490910500_e251253170_b.jpg",
+      "digital_sha256": "a2030d4cc03ef4cdcd78028dddc29a6fae7fb5486ff9587c4570012a7dace80c",
+      "film_url": "https://live.staticflickr.com/3356/3490910500_e251253170_b.jpg",
+      "film_sha256": "a2030d4cc03ef4cdcd78028dddc29a6fae7fb5486ff9587c4570012a7dace80c",
+      "scene_bucket": [
+        "portrait_skin"
+      ],
+      "alignment": "minor_shift",
+      "digital_crop": [
+        0.502,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "film_crop": [
+        0.0,
+        0.0,
+        0.498,
+        1.0
+      ],
+      "flags": [
+        "composite_side_by_side",
+        "film_left_digital_right",
+        "minor_framing_diff",
+        "new_stock"
+      ],
+      "qa_status": "approved",
+      "hunter_batch": "reddit_browser",
+      "notes": "Description states: 'Left-Film / Right-Digital. Nikon FE2 Fuji 135 160s Film V.S. Nikon D300.'"
+    },
+    {
+      "pair_id": "r_1ehg6i4_phoenix_pier",
+      "stock_id": "harman_phoenix_200",
+      "scene": "Wooden pier and dramatic storm clouds over water (iPhone 12 Pro unedited vs Cardia Cute Date / Harman Phoenix 200)",
+      "source_page": "https://www.reddit.com/r/analog/comments/1ehg6i4/a_comparison_cardia_cute_date_harman_phoenix_200/",
+      "credit": "[deleted] (r/analog)",
+      "license_note": "Reddit user post, reference-only URL (never committed)",
+      "digital_url": "https://i.redd.it/x1uiba9vw1gd1.jpg",
+      "digital_sha256": "9e0d9d260e0255376441f68977067195394c9c2cdc43024e36024d3f09f24023",
+      "film_url": "https://i.redd.it/x6bj539vw1gd1.jpg",
+      "film_sha256": "b718cc5e1eeed842bfba2d209d33d3c1d2db1dcec693d59831bffacb241605ab",
+      "scene_bucket": [
+        "bright_highlight"
+      ],
+      "alignment": "exact",
+      "flags": [
+        "high_res",
+        "unedited_both",
+        "smartphone_digital",
+        "new_stock"
+      ],
+      "qa_status": "approved",
+      "hunter_batch": "reddit_browser",
+      "notes": "Full-res unedited pair. Both cameras point-and-shoot / iPhone 12 Pro. Shows signature Harman Phoenix contrast, warm pier, and shadow crush. Tiny eyelash scan artifact noted by OP."
+    },
+    {
+      "pair_id": "dpr4872_fp4_lobster_pots",
+      "stock_id": "ilford_fp4_plus_125",
+      "scene": "Stacked lobster pots B&W (Fuji GFX RF SOOC homebrew film sim vs Bronica ETRS FP4)",
+      "source_page": "https://www.dpreview.com/forums/threads/getting-back-in-touch-with-film-scanning-and-a-little-film-vs-digital-thing.4872394/",
+      "credit": "AndyGordon (DPReview Forums)",
+      "license_note": "DPReview forum attachment, reference-only URL (never committed)",
+      "digital_url": "https://dpreview-data.community.forum/attachments/6164/2x/6164209-da48538ea01a33e6acfdf1765a30d577.jpg?hash=V3Myw1juGI",
+      "digital_sha256": "bda08a9548758826ed77ea39216325ffd61e875e2bf8b8134349554fb6099ecb",
+      "film_url": "https://dpreview-data.community.forum/attachments/6164/2x/6164208-2d2c72bbcf2c044827c4c93589d91eef.jpg?hash=1bpdRaCzjE",
+      "film_sha256": "ac390ce186a3ade287ef99e523e8b1abd7f52e82bf6976dbbd8f58fbc5cc7232",
+      "scene_bucket": [
+        "overcast_flat"
+      ],
+      "alignment": "exact",
+      "flags": [
+        "digital_edited_for_film_look",
+        "homebrew_film_sim",
+        "bw",
+        "high_res",
+        "medium_format_120"
+      ],
+      "qa_status": "hold_edited_digital",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP specifies alt Etrs1.jpg = ETRS FP4 scanned on A7R5 + 90mm macro, GFRF2391.jpg = RF SOOC JPEG with homebrew film sim. Held out from clean baseline scoring."
+    },
+    {
+      "pair_id": "dpr4872_hp5_tiverton_street",
+      "stock_id": "ilford_hp5_plus_400",
+      "scene": "Tiverton Leat street buildings B&W (Fuji GFX RF SOOC homebrew film sim vs Bronica ETRS HP5)",
+      "source_page": "https://www.dpreview.com/forums/threads/getting-back-in-touch-with-film-scanning-and-a-little-film-vs-digital-thing.4872394/",
+      "credit": "AndyGordon (DPReview Forums)",
+      "license_note": "DPReview forum attachment, reference-only URL (never committed)",
+      "digital_url": "https://dpreview-data.community.forum/attachments/6164/6164212-acdfafc691ced4b56d70218dae4af942.jpg?hash=JunuS3bECv",
+      "digital_sha256": "d69fa4fb310966ec633816cd5a744ab5ed168aed234ef4cb7b38e597c41f886e",
+      "film_url": "https://dpreview-data.community.forum/attachments/6164/2x/6164211-68d685629f479071a2491f6acd58f29f.jpg?hash=7vrb3mJ7Ql",
+      "film_sha256": "d85dcce83ec8cee5289ec69db8807622b51e317e2af7c80ab6c55bfb53f3d113",
+      "scene_bucket": [
+        "overcast_flat"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "digital_edited_for_film_look",
+        "homebrew_film_sim",
+        "bw",
+        "medium_format_120",
+        "minor_framing_diff"
+      ],
+      "qa_status": "hold_edited_digital",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP specifies alt Etrs2.jpg = ETRS HP5 scanned on A7R5 + 90mm macro, GFRF2365.jpg = RF SOOC JPEG with homebrew film sim. Held out from clean baseline scoring."
+    },
+    {
+      "pair_id": "dpr4629_kentmere100_gct",
+      "stock_id": "kentmere_100",
+      "scene": "Grand Central Terminal motion-blur hall B&W (digital vs Ricoh KR-10 Kentmere 100 @ box speed)",
+      "source_page": "https://www.dpreview.com/forums/threads/digital-vs-film-b-w-pt-ii.4629374/",
+      "credit": "Autonerd (Aaron, DPReview Forums)",
+      "license_note": "DPReview forum attachment, reference-only URL (never committed)",
+      "digital_url": "https://dpreview-data.community.forum/attachments/2519/2519026-deff710290a387ece74d6448dd3dca2a.jpg?hash=2eAoxdcBNW",
+      "digital_sha256": "a077f1b26d417521a5d06dfe310487ffd7dff81796a9c1a55e845e182447f291",
+      "film_url": "https://dpreview-data.community.forum/attachments/2519/2519031-2131965a5b38352c1df8e475d5adad92.jpg?hash=YRhY9prjKd",
+      "film_sha256": "0cc88c84fec7cbfef4e18273fd75517a590dbd84f135b8edd8c5a488aafce959",
+      "scene_bucket": [
+        "dark_low_light"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "new_stock",
+        "bw",
+        "minor_framing_diff",
+        "different_camera_position"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP notes film shot taken from nearby spot inside GCT on a later visit in Av mode; same architecture & lighting type."
+    },
+    {
+      "pair_id": "r_1ehg6i4_max400exp_pier",
+      "stock_id": "kodak_max_400_expired",
+      "scene": "Wooden pier and dramatic storm clouds over water (iPhone 12 Pro unedited vs Olympus Stylus / expired 2003 Kodak Max 400)",
+      "source_page": "https://www.reddit.com/r/analog/comments/1ehg6i4/a_comparison_cardia_cute_date_harman_phoenix_200/",
+      "credit": "[deleted] (r/analog)",
+      "license_note": "Reddit user post, reference-only URL (never committed)",
+      "digital_url": "https://i.redd.it/x1uiba9vw1gd1.jpg",
+      "digital_sha256": "9e0d9d260e0255376441f68977067195394c9c2cdc43024e36024d3f09f24023",
+      "film_url": "https://i.redd.it/jiz2t39vw1gd1.jpg",
+      "film_sha256": "f6034a7ff73d1a0716933f505ba98322de0a9ba92a657397c5994950c8e20b61",
+      "scene_bucket": [
+        "bright_highlight"
+      ],
+      "alignment": "exact",
+      "flags": [
+        "expired_2003",
+        "dx_uncompensated",
+        "yellow_green_cast",
+        "smartphone_digital",
+        "new_stock"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "Shot/developed at DX box speed without expiry compensation; faint date imprint. Interesting expired-stock reference only."
+    },
+    {
+      "pair_id": "gap8_portra_800_goforlaunch_01",
+      "stock_id": "kodak_portra_800",
+      "scene": "Small deciduous tree on frosty lawn surrounded by fallen leaves in early morning light",
+      "source_page": "https://www.flickr.com/photos/goforlaunch/27736099689/",
+      "credit": "Michael Khan (goforlaunch on Flickr)",
+      "license_note": "Flickr license code 0 (All Rights Reserved); reference staging only.",
+      "digital_url": "https://live.staticflickr.com/5520/30611594374_873467495d_b.jpg",
+      "digital_sha256": "7c412de9426ec61a3b36169780fc642f9b6d4b24d6ffba1b179d60acbfd35ccc",
+      "film_url": "https://live.staticflickr.com/4679/27736099689_8111517d77_b.jpg",
+      "film_sha256": "f45aa1134f9187e001dbd9466661d7015f8173e7f339441538bbae4e4e2f3089",
+      "scene_bucket": [
+        "outdoor_nature_morning"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "minor_framing_diff",
+        "different_date_1yr",
+        "different_lighting_temp",
+        "marginal_seasonal_leaf_change",
+        "meinfilmlab_scan"
+      ],
+      "qa_status": "marginal",
+      "hunter_batch": "gap8_hunter",
+      "notes": "Same exact tree and viewpoint, taken 1 year apart (author links digital original flic.kr/p/ND3qvU = 30611594374). Digital = Leica Digilux 1 ('cold, blue early winter morning light', bare branches). Film = Kiev 4a + Gelios 103 53mm f/1.8, Kodak Portra 800, dev/scan by meinfilmlab.de ('cold early morning light ... in late autumn', some yellow leaves remaining). Flagged MARGINAL because season/color temperature and leaf state differ significantly across the 1-year gap — use with caution or exclude if strict lighting parity is required."
+    },
+    {
+      "pair_id": "r_1jty5eh_portra800_boat",
+      "stock_id": "kodak_portra_800",
+      "scene": "Rowboat on river behind iron fence at golden hour (Sony A7S + FD 55/1.2 vs Leica M3 + Portra 800)",
+      "source_page": "https://www.reddit.com/r/analog/comments/1jty5eh/three_analogdigital_comparisons/",
+      "credit": "u/LostInMorocco (r/analog)",
+      "license_note": "Reddit user post, reference-only URL (never committed)",
+      "digital_url": "https://i.redd.it/x3puebtunhte1.jpg",
+      "digital_sha256": "8e61b4bbe03db04a6cfd23506a8268063648b4d5de5f93eb1461687c78d6c43e",
+      "film_url": "https://i.redd.it/icciyatunhte1.jpg",
+      "film_sha256": "507d1ca91b669bd6f80d4450165dd39bd9fc846f67ac3cebf50de2a460d6d54a",
+      "scene_bucket": [
+        "bright_highlight"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "digital_edited_for_film_look",
+        "minor_framing_diff",
+        "trim_border",
+        "zero_pair_existing_stock"
+      ],
+      "qa_status": "hold_edited_digital",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP explicitly edited digital files from Sony A7S + vintage FD 55mm f/1.2 to achieve a 'film look'. Held out from clean baseline scoring."
+    },
+    {
+      "pair_id": "r_1jty5eh_portra800_pond",
+      "stock_id": "kodak_portra_800",
+      "scene": "Bare trees reflected in pond at dusk (Sony A7S + FD 55/1.2 vs Leica M3 + Portra 800)",
+      "source_page": "https://www.reddit.com/r/analog/comments/1jty5eh/three_analogdigital_comparisons/",
+      "credit": "u/LostInMorocco (r/analog)",
+      "license_note": "Reddit user post, reference-only URL (never committed)",
+      "digital_url": "https://i.redd.it/f5olmatunhte1.jpg",
+      "digital_sha256": "6d8f75a4edde592b5a6672b4782442a2567cfa5f0d40c9d06459c20a881245d9",
+      "film_url": "https://i.redd.it/ac2m4btunhte1.jpg",
+      "film_sha256": "279dbd2b0adbe30fa4787a4ee354ccf5bfa26d08a82c1951317c6817839245b8",
+      "scene_bucket": [
+        "overcast_flat"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "digital_edited_for_film_look",
+        "minor_framing_diff",
+        "trim_border",
+        "zero_pair_existing_stock"
+      ],
+      "qa_status": "hold_edited_digital",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP explicitly edited digital files to get a 'film look'. Held out from clean baseline scoring."
+    },
+    {
+      "pair_id": "r_1jty5eh_portra800_ruins",
+      "stock_id": "kodak_portra_800",
+      "scene": "Ivy-covered stone ruin wall backlit by low sun (Sony A7S + FD 55/1.2 vs Leica M3 + Portra 800)",
+      "source_page": "https://www.reddit.com/r/analog/comments/1jty5eh/three_analogdigital_comparisons/",
+      "credit": "u/LostInMorocco (r/analog)",
+      "license_note": "Reddit user post, reference-only URL (never committed)",
+      "digital_url": "https://i.redd.it/jhuniatunhte1.jpg",
+      "digital_sha256": "ab685e57cb9601da3d0cf0bf4bc5c4c95d0ae1b1c02ced00ac332160432ff59f",
+      "film_url": "https://i.redd.it/9r0gabtunhte1.jpg",
+      "film_sha256": "c3fca7df6172eaf786771d775a82d5fbb307ad645be0bf750ebd55b68ecdc9fa",
+      "scene_bucket": [
+        "high_contrast"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "digital_edited_for_film_look",
+        "minor_framing_diff",
+        "trim_border",
+        "zero_pair_existing_stock"
+      ],
+      "qa_status": "hold_edited_digital",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP explicitly edited digital files to get a 'film look'. Held out from clean baseline scoring."
+    },
+    {
+      "pair_id": "dpr4801_portra_porthole",
+      "stock_id": "kodak_portra_unspecified",
+      "scene": "Child sitting in backlit ship porthole (cellphone SOOC vs Leica M5 / Fuji GSW690III Kodak Portra)",
+      "source_page": "https://www.dpreview.com/forums/threads/another-digital-cellphone-vs-film-sample.4801453/",
+      "credit": "doni (DPReview Forums)",
+      "license_note": "DPReview forum attachment, reference-only URL (never committed)",
+      "digital_url": "https://dpreview-data.community.forum/attachments/3226/3226917-ffac38344930e8c143fadf66fce5c9e5.jpg?hash=Ku33A0fxEu",
+      "digital_sha256": "32f109f6321881323e9f177c9e446dddd4e9ba5a59a40f8e3c53f2b8f36f6d89",
+      "film_url": "https://dpreview-data.community.forum/attachments/3226/3226899-a4743b6b7a98a2fc6e8e436b4ce39e0f.jpg?hash=-80tRwkDdt",
+      "film_sha256": "e73052b86523f3c765dba6c790b13934e2b887fab5caacfb6647f1c63a1733da",
+      "scene_bucket": [
+        "high_contrast"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "unspecified_portra_iso",
+        "smartphone_digital",
+        "minor_framing_diff",
+        "low_res_560px"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP says 'Some samples using Kodak Portra' shot on Leica M5 and Fuji GSW690III vs cellphone SOOC (no preset). Film/digital order confirmed visually by aspect ratio & .png screenshot extensions on phone images."
+    },
+    {
+      "pair_id": "dpr4801_portra_ship",
+      "stock_id": "kodak_portra_unspecified",
+      "scene": "Disney cruise ship at dock (cellphone SOOC vs Leica M5 / Fuji GSW690III Kodak Portra)",
+      "source_page": "https://www.dpreview.com/forums/threads/another-digital-cellphone-vs-film-sample.4801453/",
+      "credit": "doni (DPReview Forums)",
+      "license_note": "DPReview forum attachment, reference-only URL (never committed)",
+      "digital_url": "https://dpreview-data.community.forum/attachments/3227/3227032-09f2a7eb093b94e2451d55dfc1923517.jpg?hash=6wT9NNvNME",
+      "digital_sha256": "11a43aeda324f24e9b5d92957e97d93335a9f5a1a3643d31a1502ab216c820f2",
+      "film_url": "https://dpreview-data.community.forum/attachments/3226/3226955-36982c0f26ffc27aa6a7cbcc57f363fa.jpg?hash=ps4VTyYVmM",
+      "film_sha256": "96bb42269914156afe08d019702913053360b9fece65f251e7c7a49fcef6d538",
+      "scene_bucket": [
+        "daylight_balanced"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "unspecified_portra_iso",
+        "smartphone_digital",
+        "minor_framing_diff",
+        "low_res_560px"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "Fixed pairing after contact-sheet check: dpr4801_7.jpg (full film ship) vs dpr4801_9.jpg (full cellphone ship). Tight vertical crops also exist on disk as dpr4801_8.jpg (film) and dpr4801_10.jpg (cellphone)."
+    },
+    {
+      "pair_id": "dpr4801_portra_shop",
+      "stock_id": "kodak_portra_unspecified",
+      "scene": "Child outside souvenir shop (cellphone SOOC vs Leica M5 / Fuji GSW690III Kodak Portra)",
+      "source_page": "https://www.dpreview.com/forums/threads/another-digital-cellphone-vs-film-sample.4801453/",
+      "credit": "doni (DPReview Forums)",
+      "license_note": "DPReview forum attachment, reference-only URL (never committed)",
+      "digital_url": "https://dpreview-data.community.forum/attachments/3226/3226887-93ab6ed08a4d7308319b49e80db1c85a.jpg?hash=fRcYP7UYPs",
+      "digital_sha256": "c34de62c3b039aee558a0ed6dd599b40ece1eb1b2ce05e5033c9fa6d4abe83f5",
+      "film_url": "https://dpreview-data.community.forum/attachments/3226/3226859-6e37e20f414a11fa0c0c43bde11e3e6f.jpg?hash=PKbN_QZILQ",
+      "film_sha256": "9a96886c1abd5629284cd10a7233f2f68fde898d70eb5b56554c71e44f7a5d1f",
+      "scene_bucket": [
+        "portrait_skin"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "unspecified_portra_iso",
+        "smartphone_digital",
+        "minor_framing_diff",
+        "low_res_560px"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP says 'Some samples using Kodak Portra' shot on Leica M5 and Fuji GSW690III vs cellphone SOOC (no preset). Film/digital order confirmed visually by aspect ratio & .png screenshot extensions on phone images."
+    },
+    {
+      "pair_id": "dpr4801_portra_stairs",
+      "stock_id": "kodak_portra_unspecified",
+      "scene": "Woman and child on tiled staircase (cellphone SOOC vs Leica M5 / Fuji GSW690III Kodak Portra)",
+      "source_page": "https://www.dpreview.com/forums/threads/another-digital-cellphone-vs-film-sample.4801453/",
+      "credit": "doni (DPReview Forums)",
+      "license_note": "DPReview forum attachment, reference-only URL (never committed)",
+      "digital_url": "https://dpreview-data.community.forum/attachments/3226/3226848-a34b632d40586702d8d68051d92b1b84.jpg?hash=HY-ao8PLFL",
+      "digital_sha256": "361272b9f4069be29e7fe10ce6c5e185ae135b92a394da596fbe64a9a5060f02",
+      "film_url": "https://dpreview-data.community.forum/attachments/3226/3226833-af18ae2880f83b3bcca369329755c2f0.jpg?hash=W14rtG-g38",
+      "film_sha256": "5af3a02b779c9ba35b3c1c91aff7c894d90fef3ee6683976a443fed4cf994e3b",
+      "scene_bucket": [
+        "portrait_skin"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "unspecified_portra_iso",
+        "smartphone_digital",
+        "minor_framing_diff",
+        "low_res_560px"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "OP says 'Some samples using Kodak Portra' shot on Leica M5 and Fuji GSW690III vs cellphone SOOC (no preset). Film/digital order confirmed visually by aspect ratio & .png screenshot extensions on phone images."
+    },
+    {
+      "pair_id": "valvula13_5207_flare",
+      "stock_id": "kodak_vision3_250d",
+      "scene": "Backlit ocean window portrait with lens flare and ColorChecker Classic + SG (ARRI Alexa ProRes 12-bit 5600K vs 35mm Kodak Vision3 250D 5207)",
+      "source_page": "https://www.cinematography.net/Valvula/valvula.html",
+      "credit": "Daniel Henríquez Ilic / Valvula Films (via CML / cinematography.net)",
+      "license_note": "Public CML camera evaluation test; non-commercial benchmarking only",
+      "digital_url": "https://www.cinematography.net/Valvula/alexa-flare00090134.png",
+      "digital_sha256": "124f62022074902e6bb2f34c068bc451c6271ca3629b775254c0e62daa0a98c1",
+      "film_url": "https://www.cinematography.net/Valvula/5207-flare00089607.png",
+      "film_sha256": "ef461d049a257f60db5c5391b23e597b4c471b1ef8831c72b86f8484852fedb9",
+      "scene_bucket": [
+        "portrait_skin",
+        "daylight",
+        "high_contrast",
+        "colorchecker"
+      ],
+      "alignment": "minor_shift",
+      "qa_status": "base_manifest",
+      "hunter_batch": "databases_hunter",
+      "notes": "5207 scanned on DFT Scanity at 4K 16-bit TIFF, single-node DaVinci Resolve 9 baseline render (960x540 PNG). Full-res HD DPX (7.9 MB each) also hosted at same base URL. Alt digital camera: RED Epic-X RAW 3:1 (epic-flare00090658.png, shows magenta flare artifact)."
+    },
+    {
+      "pair_id": "valvula13_5207_sea",
+      "stock_id": "kodak_vision3_250d",
+      "scene": "Woman standing at bright ocean window with ColorChecker Classic + SG (ARRI Alexa ProRes 12-bit 5600K vs 35mm Kodak Vision3 250D 5207)",
+      "source_page": "https://www.cinematography.net/Valvula/valvula.html",
+      "credit": "Daniel Henríquez Ilic / Valvula Films (via CML / cinematography.net)",
+      "license_note": "Public CML camera evaluation test; non-commercial benchmarking only",
+      "digital_url": "https://www.cinematography.net/Valvula/alexa-prores-sea00090032.png",
+      "digital_sha256": "ce9f1cec8d7699ca0cacaa62f3290ad49af05ccf2245a7fea273691785b1a5ac",
+      "film_url": "https://www.cinematography.net/Valvula/5207-scanity00089524.png",
+      "film_sha256": "ce0fc84ec518d4d891b3a44a2f6afcf3e57ba0d4a3edc2cd43fc5954569ddbf1",
+      "scene_bucket": [
+        "portrait_skin",
+        "daylight",
+        "high_contrast",
+        "colorchecker"
+      ],
+      "alignment": "minor_shift",
+      "qa_status": "base_manifest",
+      "hunter_batch": "databases_hunter",
+      "notes": "5207 scanned on DFT Scanity at 4K 16-bit TIFF, single-node DaVinci Resolve 9 baseline render (960x540 PNG). Full-res HD DPX (7.9 MB each) also hosted. Alt digital camera: RED Epic-X (epeic-3-1-sea00090542.png, typo in original filename)."
+    },
+    {
+      "pair_id": "valvula13_5207_sea2",
+      "stock_id": "kodak_vision3_250d",
+      "scene": "Woman seated reading magazine by sunlit ocean window with ColorChecker Classic + SG (ARRI Alexa ProRes 12-bit 5600K vs 35mm Kodak Vision3 250D 5207)",
+      "source_page": "https://www.cinematography.net/Valvula/valvula.html",
+      "credit": "Daniel Henríquez Ilic / Valvula Films (via CML / cinematography.net)",
+      "license_note": "Public CML camera evaluation test; non-commercial benchmarking only",
+      "digital_url": "https://www.cinematography.net/Valvula/alexa-prores-sea-200090269.png",
+      "digital_sha256": "383cb53ac5882762b083c738fcd649393109d71689412f61f2f66a28d0db69e6",
+      "film_url": "https://www.cinematography.net/Valvula/5207-scanity-200089715.png",
+      "film_sha256": "65890ef0fcbf9598666f5bc1439c3b6a8418dd91928363c742e64bfbdc887745",
+      "scene_bucket": [
+        "portrait_skin",
+        "daylight",
+        "colorchecker"
+      ],
+      "alignment": "minor_shift",
+      "qa_status": "base_manifest",
+      "hunter_batch": "databases_hunter",
+      "notes": "5207 scanned on DFT Scanity at 4K 16-bit TIFF, single-node DaVinci Resolve 9 baseline render (960x540 PNG). Full-res HD DPX (7.9 MB each) also hosted. Alt digital camera: RED Epic-X (epeic-3-1-sea-200090772.png)."
+    }
+  ]
+}

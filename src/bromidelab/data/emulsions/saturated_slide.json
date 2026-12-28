@@ -1,0 +1,51 @@
+{
+  "schema_version": 2,
+  "emulsion_id": "saturated_slide",
+  "display_name": "Saturated Slide",
+  "family": "slide",
+  "process": "e6_reversal",
+  "tagline": "Deep obsidian blacks, electric landscapes, vivid indigo skies",
+  "category": "Slide E-6",
+  "swatches": [
+    "#8e3564",
+    "#279964",
+    "#2d4c9c"
+  ],
+  "is_monochrome": false,
+  "default_scanner": "neutral",
+  "remjet": false,
+  "tungsten_balanced": false,
+  "calibrated": true,
+  "physics_params": {
+    "ev_offset": -0.08,
+    "wb_shift_r_log": 0.012,
+    "wb_shift_b_log": -0.016,
+    "dir_strength": 0.26,
+    "dir_green_to_red": 0.12,
+    "paper_blend": 0.0,
+    "paper_gamma": 1.0,
+    "neg_gamma_scale": 1.04,
+    "dmin_shadow_floor": 0.002,
+    "tone_contrast": 0.085,
+    "black_lift": 0.0,
+    "warmth_b": 0.005
+  },
+  "halation": {
+    "amount": 4.0,
+    "threshold": 55.0,
+    "spread": 50.0,
+    "tint_rgb": [
+      1.0,
+      0.26,
+      0.14
+    ]
+  },
+  "film_base": {
+    "enabled": false,
+    "dmin_rgb": [
+      0.003,
+      0.003,
+      0.003
+    ]
+  }
+}

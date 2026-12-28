@@ -269,6 +269,7 @@ class ToneRecoveryEngine:
         out = apply_linear_tone_recovery_and_dehaze(
             frame.data,
             edits,
+            spec=ctx.spec,
             apply_recovery=True,
             apply_dehaze=False,
         )
@@ -310,6 +311,7 @@ class DehazeEngine:
         out = apply_linear_tone_recovery_and_dehaze(
             frame.data,
             edits,
+            spec=ctx.spec,
             veil_patch=veil_patch,
             t_patch=t_patch,
             veil_scale=ctx.veil_scale,
@@ -349,6 +351,7 @@ class SharpenEngine:
                 film_base_w=ctx.mod_w,
                 noise_sigma=ctx.noise_sigma,
                 fast_mode=True,
+                spec=ctx.spec,
             )
 
         lin_core = np.ascontiguousarray(
@@ -437,7 +440,7 @@ class FilmSimEngine:
         _emit_progress(ctx, 0.78, "film_sim")
 
         lin_core = frame.data
-        if abs(effective_clarity(edits)) < 1e-3:
+        if abs(effective_clarity(edits, ctx.spec)) < 1e-3:
             tile_u8 = fast_film_sim(lin_core, ctx.spec, edits, film_base_w=ctx.mod_w)
         else:
             from bromidelab.pipeline.tile_engine import _sample_clarity_coarse_tile
@@ -473,6 +476,7 @@ class FilmSimEngine:
                 edits,
                 clarity_coarse=clarity_coarse,
                 strip_y0=0,
+                spec=ctx.spec,
             )
             srgb_graded = apply_color_and_grading(srgb_toned, ctx.spec, edits)
             tile_u8 = np.clip(

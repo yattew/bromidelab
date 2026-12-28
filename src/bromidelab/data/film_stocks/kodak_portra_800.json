@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "stock_id": "kodak_portra_800",
+  "display_name": "Kodak Portra 800",
+  "family": "c41",
+  "category": "Low-Light C-41",
+  "tagline": "Richer golden skin, bolder reds & cobalt blues, punchy low-light curve",
+  "swatches": [
+    "#e59c6b",
+    "#d95b4e",
+    "#38689c"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": 65.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.62,
+    0.63,
+    0.65
+  ],
+  "shoulder_onset_ev": 4.9,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.014
+    ],
+    [
+      0.1,
+      0.07
+    ],
+    [
+      0.25,
+      0.215
+    ],
+    [
+      0.5,
+      0.505
+    ],
+    [
+      0.75,
+      0.795
+    ],
+    [
+      0.9,
+      0.915
+    ],
+    [
+      1.0,
+      0.97
+    ]
+  ],
+  "shadows_hue_deg": 190.0,
+  "shadows_strength": 0.01,
+  "midtones_hue_deg": 45.0,
+  "midtones_strength": 0.015,
+  "highlights_hue_deg": 48.0,
+  "highlights_strength": 0.014,
+  "saturation_boost": 1.07,
+  "hue_rot_red_rad": 0.015,
+  "hue_rot_green_rad": -0.025,
+  "hue_rot_blue_rad": 0.015,
+  "chroma_band_scale": {
+    "red": 1.14,
+    "yellow": 1.12,
+    "orange": 1.08,
+    "blue": 1.1
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 10.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

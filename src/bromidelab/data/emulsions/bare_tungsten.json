@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "emulsion_id": "bare_tungsten",
+  "display_name": "Bare Tungsten",
+  "family": "cinema",
+  "process": "cinema_negative",
+  "tagline": "Tungsten night balance, deep cyan-teal shadows, signature halation",
+  "category": "Cinema 800T",
+  "swatches": [
+    "#e05136",
+    "#3da3a8",
+    "#1d3d52"
+  ],
+  "is_monochrome": false,
+  "default_scanner": "cinema",
+  "remjet": false,
+  "tungsten_balanced": true,
+  "calibrated": true,
+  "physics_params": {
+    "ev_offset": 0.56,
+    "wb_shift_r_log": -0.068,
+    "wb_shift_b_log": 0.046,
+    "dir_strength": 0.4,
+    "dir_green_to_red": 0.2,
+    "paper_blend": 0.64,
+    "paper_gamma": 1.01,
+    "neg_gamma_scale": 1.05,
+    "dmin_shadow_floor": 0.008
+  },
+  "halation": {
+    "amount": 68.0,
+    "threshold": 48.0,
+    "spread": 62.0,
+    "tint_rgb": [
+      1.0,
+      0.2,
+      0.08
+    ]
+  },
+  "film_base": {
+    "enabled": false,
+    "dmin_rgb": [
+      0.008,
+      0.008,
+      0.008
+    ]
+  }
+}

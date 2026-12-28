@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "stock_id": "neutral",
+  "display_name": "Camera Neutral",
+  "family": "base",
+  "category": "Digital RAW",
+  "tagline": "Clean scene-referred RAW profile with gentle highlight rolloff",
+  "swatches": [
+    "#9c958d",
+    "#6f6961",
+    "#3a352f"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": 0.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.56,
+    0.56,
+    0.56
+  ],
+  "shoulder_onset_ev": 4.0,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      0.12,
+      0.09
+    ],
+    [
+      0.25,
+      0.225
+    ],
+    [
+      0.5,
+      0.5
+    ],
+    [
+      0.75,
+      0.775
+    ],
+    [
+      0.9,
+      0.915
+    ],
+    [
+      1.0,
+      1.0
+    ]
+  ],
+  "shadows_hue_deg": 175.0,
+  "shadows_strength": 0.0,
+  "midtones_hue_deg": 60.0,
+  "midtones_strength": 0.0,
+  "highlights_hue_deg": 55.0,
+  "highlights_strength": 0.0,
+  "saturation_boost": 1.0,
+  "hue_rot_red_rad": 0.0,
+  "hue_rot_green_rad": 0.0,
+  "hue_rot_blue_rad": 0.0,
+  "chroma_band_scale": {},
+  "channel_mix_matrix": null,
+  "default_halation": 0.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

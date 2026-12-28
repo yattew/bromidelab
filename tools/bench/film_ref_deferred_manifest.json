@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "min_pairs_threshold": 5,
+  "description": "Deferred BromideLab stocks with < 5 non-hold/non-marginal pairs (9 pairs across 4 stocks). Retained for future promotion into film_ref_manifest.json once each stock reaches >= 5 pairs. Full local copies remain untouched in gitignored .bench/corpus/paired_library/.",
+  "deferred_stocks": {
+    "kodachrome_64": 1,
+    "kodak_portra_800": 4,
+    "lomochrome_metropolis": 3,
+    "lomography_cn_800": 1
+  },
+  "pairs": [
+    {
+      "pair_id": "gap8_kodachrome_64_sneebly_01",
+      "stock_id": "kodachrome_64",
+      "scene": "ICE Employee Special passenger train on twin railroad tracks bordered by green forest, viewed from overpass (overcast Labor Day 2004)",
+      "source_page": "https://www.flickr.com/photos/sneebly/517112993/",
+      "credit": "sneebly (Flickr user)",
+      "license_note": "Flickr license code 0 (All Rights Reserved); reference staging only.",
+      "digital_url": "https://live.staticflickr.com/253/517087686_7b3f847ac3_b.jpg",
+      "digital_sha256": "53f3e57c14fed4fd295309ac628e013bc986763290e98ad985c833db9aa0f1a3",
+      "film_url": "https://live.staticflickr.com/252/517112993_07ff585c0f_b.jpg",
+      "film_sha256": "573d28ea560b29ccf67a887b511083a193e2760b8ed3164d4a71e09c13f2f5b4",
+      "scene_bucket": [
+        "daylight_overcast_outdoor_transport"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "minor_framing_diff",
+        "slide_mount_corners_visible",
+        "nikon_coolscan_v_scan",
+        "opposite_train_end_same_day",
+        "digital_camera_model_unspecified"
+      ],
+      "qa_status": "verified",
+      "hunter_batch": "gap8_hunter",
+      "notes": "Labor Day 2004, ICE employee special Liberty MO to Chillicothe MO. Both photos tagged 'film, ice, digital, train, special, passenger, nikonf3, kodachrome64, nikoncoolscanv' and ask 'Which is digital and which is film can ya tell?'. Confirmed exact order via aspect ratio, slide-mount geometry, and chroma noise: 517112993 (695x1024, 3:2 vertical, black rounded physical slide-mount corners visible in BR/TR, RGB high-freq diff=0.49) = REAL Kodachrome 64 slide shot on Nikon F3 & scanned on Nikon Coolscan V. 517087686 (1023x777, 4:3, no slide border, RGB high-freq diff=1.25 = 2.5x higher chroma noise) = pre-Nikon D70 digital camera (https://www.flickr.com/photos/sneebly/517087686/). Same location/overcast lighting/tracks/train, outbound vs return framing."
+    },
+    {
+      "pair_id": "gap8_portra_800_badmoon1_01",
+      "stock_id": "kodak_portra_800",
+      "scene": "Car interior showing Toyota steering wheel with sunlit foliage outside driver window",
+      "source_page": "https://www.flickr.com/photos/badmoon1/50391999768/",
+      "credit": "bad.moon (badmoon1 on Flickr)",
+      "license_note": "Flickr license code 0 (All Rights Reserved); reference staging only.",
+      "digital_url": "https://live.staticflickr.com/65535/50392688641_6e36685af9_b.jpg",
+      "digital_sha256": "63a974bff184189ca1a415b446135583508e88a82e76e70f937e3e1b4265d8f8",
+      "film_url": "https://live.staticflickr.com/65535/50391999768_5533d05144_b.jpg",
+      "film_sha256": "16755479ce8d6633cbc5cebd61412304af7939a2b6d967010bb4e6c1c07e2647",
+      "scene_bucket": [
+        "interior_daylight_car"
+      ],
+      "alignment": "minor_shift",
+      "flags": [
+        "minor_framing_diff",
+        "different_formats_645_vs_apsc",
+        "lr_edited_to_taste",
+        "same_exposure_settings"
+      ],
+      "qa_status": "verified",
+      "hunter_batch": "gap8_hunter",
+      "notes": "Same car interior scene and same exposure settings (ISO 640, f/4.5, 1/125s). Digital (50392688641): https://www.flickr.com/photos/badmoon1/50392688641/ — Fujifilm X-E3 + XF 35mm f/2 (APS-C). Film (50391999768): Semi Leotax folding camera + Tokyo Optical Co. 7.5cm f/3.5 (6x4.5), Kodak Portra 800. Both images edited separately in Lightroom to taste; wider/further angle on 6x4.5 film."
+    },
+    {
+      "pair_id": "r_ohqtw0_portra800_propane",
+      "stock_id": "kodak_portra_800",
+      "scene": "Gas station propane cage at night under fluorescent/neon (Sony A6600 30mm f/1.4 vs Kodak Portra 800 50mm f/1.8)",
+      "source_page": "https://www.reddit.com/r/filmphotography/comments/ohqtw0/film_vs_digital/",
+      "credit": "u/interner_dude18 (r/filmphotography)",
+      "license_note": "Reddit user post, reference-only URL (never committed)",
+      "digital_url": "https://i.redd.it/s6jx82h19ga71.jpg",
+      "digital_sha256": "9b5652aaea79b1ab29f880e3e1b9dfba040537f882e149b42ff601a39a3253bc",
+      "film_url": "https://i.redd.it/4kaqql719ga71.jpg",
+      "film_sha256": "ab1aa57dfefaef6633241246875aeeb3071f9012c212392f7cd0fe42adde906b",
+      "scene_bucket": [
+        "dark_low_light"
+      ],
+      "alignment": "exact",
+      "flags": [
+        "film_underexposed_vs_digital",
+        "mixed_weird_color",
+        "high_res",
+        "zero_pair_existing_stock"
+      ],
+      "qa_status": "approved_flagged",
+      "hunter_batch": "reddit_browser",
+      "notes": "Full-res i.redd.it pair. Alt labels on Reddit confirm s6jx82h19ga71=30mm f/1.4 Sony A6600, 4kaqql719ga71=50mm f/1.8 Portra 800. Comments note film is noticeably underexposed vs digital."
+    },
+    {
+      "pair_id": "phillipreeve_2023_portra800_river",
+      "stock_id": "kodak_portra_800",
+      "scene": "Golden-hour river bend winding through vineyard slopes and forested valley under pale sky",
+      "source_page": "https://phillipreeve.net/blog/review-cobalt-elite-kodak-portra-film-emulations/",
+      "credit": "BastianK (phillipreeve.net)",
+      "license_note": "Editorial comparison published on phillipreeve.net; verify rights before public redistribution",
+      "digital_url": "https://phillipreeve.net/blog/wp-content/uploads/2023/08/Sample1_Portra800_Digital_RAW.jpg",
+      "digital_sha256": "d729100ef2af8c45d07831a9fd6746eecb828f74bec4314e4bb9de0e9b228245",
+      "film_url": "https://phillipreeve.net/blog/wp-content/uploads/2023/08/Sample1_Portra800_Analog.jpg",
+      "film_sha256": "4802dbb00dfb0612685547f54464f247e1075047a073f3fd48ccc49d5597114b",
+      "scene_bucket": [
+        "bright_highlight"
+      ],
+      "alignment": "minor_shift",
+      "digital_camera": "Sony A7 III or Leica M10 (Adobe Standard RAW export, no emulation profile)",
+      "film_scanner": "Lab scan (Leica M6; exact lab/ECN-2 vs C-41 roll unstated in tab)",
+      "flags": [
+        "minor_framing_diff",
+        "digital_adobe_standard_raw",
+        "possible_ecn2_or_push1"
+      ],
+      "qa_status": "pass_with_caveat",
+      "hunter_batch": "thin_color_hunter",
+      "notes": "Clean 'Portra 800 Film' vs 'Digital Adobe Standard' pair from Cobalt Elite review (other simulated Cobalt NB/B tabs strictly ignored). Slight horizontal framing shift; verify whether roll was ECN-2/push+1 vs standard C-41 (article mentions both Portra 800 and Portra 800 +1 ECN-2)."
+    },
+    {
+      "pair_id": "substack_joshbrown_portra800_iceland",
+      "stock_id": "kodak_portra_800",
+      "scene": "Turf-roofed timber cottages with yellow shutters beneath snow-dusted volcanic mountain peak in Iceland under overcast sky",
+      "source_page": "https://substack.com/@iamjoshbrown/note/c-399577619",
+      "credit": "Josh Brown (@iamjoshbrown, Substack)",
+      "license_note": "Public Substack note comparison; verify rights before public redistribution",
+      "digital_url": "https://substack-post-media.s3.amazonaws.com/public/images/1a13133c-5328-46fb-8910-02b09190e6bd_2500x1875.jpeg",
+      "digital_sha256": "043b75fccf4ec83c497767e9b0d63ff42e21aafde0d75395e711855d88e5fbab",
+      "film_url": "https://substack-post-media.s3.amazonaws.com/public/images/8f8cad11-12c0-45c1-947b-2a1c59f2ec74_2896x1920.jpeg",
+      "film_sha256": "c57d0cff90783693df6a4af40c0d38891dadf55185ffc97be79081fe32dcfa24",
+      "scene_bucket": [
+        "overcast_flat"
+      ],
+      "alignment": "minor_shift",
+      "digital_camera": "Sony A7 IV + FE 24mm f/1.4 GM (quick edit + light masking)",
+      "film_scanner": "Pentax K1000 + 50mm + Kodak Portra 800 (scanner unstated)",
+      "flags": [
+        "focal_length_diff",
+        "minor_framing_diff",
+        "digital_light_edited",
+        "high_res_s3_original"
+      ],
+      "qa_status": "pass_with_caveat",
+      "hunter_batch": "thin_color_hunter",
+      "notes": "High-res 2896x1920 Portra 800 (Pentax K1000 50mm) vs 2500x1875 Sony A7 IV (24mm GM) Iceland cabin and mountain scene! Author explicitly identifies first image as Portra 800 and second as Sony A7 IV (quick edit + light masking)."
+    },
+    {
+      "pair_id": "hb_lcm_cathedral",
+      "stock_id": "lomochrome_metropolis",
+      "scene": "Cathedral (digital vs LomoChrome Metropolis)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/0d/197ad192cc3a381afc57c05b72f085fe2a0ff8/809x1216x2.jpg",
+      "digital_sha256": "34296240bb0734bd957aeb2391351218a9d13c60c24b774bb9a1c5f12df5a0d1",
+      "film_url": "https://cdn.assets.lomography.com/1b/01e1eacc9463990e3bbb0bfb2fcefd74cd89b5/821x1216x1.jpg",
+      "film_sha256": "d31da5f15920bdc669e5536fb9f5cf8c60595066845ffd9d574a0fd5a63d3926",
+      "alignment": "exact",
+      "qa_status": "base_manifest",
+      "hunter_batch": "v0_base_manifest"
+    },
+    {
+      "pair_id": "hb_lcm_plaza",
+      "stock_id": "lomochrome_metropolis",
+      "scene": "Plaza (digital vs LomoChrome Metropolis)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/68/c070bd1962ba82d816d778a6f8179d891c062f/1216x805x2.jpg",
+      "digital_sha256": "806e2606c46bbb81f4e7d710bd32b6a4900034a1e84cf13e79b04940b1403ebd",
+      "film_url": "https://cdn.assets.lomography.com/72/4c3becee86d6305e2d88554312e9757a2da22d/1216x821x1.jpg",
+      "film_sha256": "eb1f31dc2591f9175ab32421de9c848f33cb4c929aa343ccf8d9dfa7f3547ae6",
+      "alignment": "exact",
+      "qa_status": "base_manifest",
+      "hunter_batch": "v0_base_manifest"
+    },
+    {
+      "pair_id": "hb_lcm_temple",
+      "stock_id": "lomochrome_metropolis",
+      "scene": "Temple (digital vs LomoChrome Metropolis)",
+      "source_page": "https://www.lomography.com/magazine/352726-are-you-ready-to-pop-a-comparison-between-the-colorshifting-films-of-the-lomochrome-family",
+      "credit": "Lomography Magazine (#352726)",
+      "license_note": "reference-only URL (never committed)",
+      "digital_url": "https://cdn.assets.lomography.com/ad/fb97503f6f9aa04277b648b35b2fe5bb25c3ce/879x576x2.jpg",
+      "digital_sha256": "62e5312e5ffb3c0bd0d55ea0eb1440eda0b56448bea4138cd86fa7ff9fc9c839",
+      "film_url": "https://cdn.assets.lomography.com/78/ea43c1b1c8f8f0b4cb82d5ec27d306f98d6375/1216x821x1.jpg",
+      "film_sha256": "39f98f77c2448c4a4bc6c61855619b1ddefb0b428ea83819cc12594c182a0574",
+      "alignment": "exact",
+      "qa_status": "base_manifest",
+      "hunter_batch": "v0_base_manifest"
+    },
+    {
+      "pair_id": "reddit_wrzd3c_lomo800_church_stars",
+      "stock_id": "lomography_cn_800",
+      "scene": "Red timber chapel under starry night sky framed by pine forest on mountain hillside",
+      "source_page": "https://www.reddit.com/r/analog/comments/wrzd3c/church_and_stars_film_vs_digital_nikon_f100_20mm/",
+      "credit": "u/frobo512 (r/analog / r/AnalogCommunity)",
+      "license_note": "Public Reddit comparison post; verify rights before public redistribution",
+      "digital_url": "https://i.redd.it/4hhnmp80dki91.jpg",
+      "digital_sha256": "93dc4ec5db627c8b15d1e6eb69b9c4394fd4d8490bd8448be61301e1bfe96288",
+      "film_url": "https://i.redd.it/re4zqo80dki91.jpg",
+      "film_sha256": "2de070a5172929c94cb4d57d8312326ae5e84e5f7083a77781f3cc12d945aa44",
+      "scene_bucket": [
+        "dark_low_light"
+      ],
+      "alignment": "exact",
+      "digital_camera": "Nikon Z6 + Nikon 20mm f/1.8G ISO 800 (same lens, tripod)",
+      "film_scanner": "Nikon F100 + Nikon 20mm f/1.8G + Lomography CN 800 (10-15s, sky lifted +1 stop in LR)",
+      "flags": [
+        "same_lens",
+        "tripod_aligned",
+        "film_reciprocity_underexposed",
+        "film_sky_lifted_1stop",
+        "opportunistic_existing_stock"
+      ],
+      "qa_status": "pass_with_caveat",
+      "hunter_batch": "thin_color_hunter",
+      "notes": "Exact tripod-aligned night astrophotography pair using the exact same Nikon 20mm f/1.8G lens! Film frame slightly underexposed (no reciprocity compensation) and sky lifted +1 stop in Lightroom. Note red vs blue streetlight glow difference."
+    }
+  ]
+}

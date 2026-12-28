@@ -1,6 +1,26 @@
 # BromideLab TODO & Deferred Optimizations
 
-Updated during **`v0.2-beta`** (macOS Apple Silicon verified). Items below are intentionally deferred or queued next.
+Updated during **`v0.2-beta`** / **`v5.6.0`** (macOS Apple Silicon verified). Items below are intentionally deferred or queued next.
+
+## Active Film Engine Plan — 10-Stock Physics-Grounded Roster (2026-12-28)
+
+UI and live backend wiring are paused until the standalone GPU-native photochemical engine (`src/bromidelab/pipeline/physics_emulsion.py` + `shaders/physics_emulsion.wgsl`, `33³` baked HDR LUT, ~4 ms on M4 Metal, 132–137 dB CPU≡WGPU parity) is calibrated and approved across the **initial 10 Tier 1 stocks** (zero-number, trademark-safe names; physics-grounded curated looks per Fujifilm playbook, NOT blind ΔE lab-scan cloning):
+
+- **Hero Trio:**
+  1. **Solstice** (`kodak_gold_200`, 24 pairs, E-7022) — **V2 R2 APPROVED (`7.9/10`, `crystal_archive_type_ca`, `LOOCV gap +0.11 ΔE`)**.
+  2. **Vellum** (`kodak_portra_400`, 46 pairs, full E-4050) — next up.
+  3. **Nocturne** (`cinestill_800t`, 21 pairs, `Vision3_500T` minus remjet + red halation) — next up.
+- **Remaining 7 Tier 1 Launch Stocks:**
+  4. **Cobalt** (`kodak_ektar_100`, 10 pairs, full E-4046)
+  5. **Verdigris** (`fujifilm_pro_400h`, 15 pairs, AF3-176E)
+  6. **Lucid** (`fujifilm_provia_100f`, 13 pairs, AF3-036E reversal)
+  7. **Chroma** (`fujifilm_velvia_50`, 8 pairs, AF3-0221E2 reversal)
+  8. **Celluloid** (`kodak_vision3_500t`, 13 pairs + 1 quarantined, full H-1-5219 remjet-on)
+  9. **Press** (`kodak_trix_400`, 22 pairs, B&W H&D + clumped grain — no corpus datasheet)
+  10. **Silver** (`ilford_hp5_plus_400`, 7 usable pairs, B&W H&D + clumped grain — no corpus datasheet)
+- **Finishing paper layer (later toggle):** `Warm Rag` (`PortraEndura`), `Lustre` (`EnduraPremier`), `Gloss` (`CrystalArchiveDPII`), `Matte` (`CrystalArchiveTypeCA`), `Projection` (`Kodak2393`).
+- **Corpus rules:** All `328` pairs / `31` stocks kept intact in gitignored `.bench/corpus/paired_library/`; active manifest cut to `>=5` usable pairs (`299` / `18` in `tools/bench/film_ref_manifest.json`); **0** Fuji film-sim/recipe comparisons (`81` deleted). Deferred/Tier 2/3 stocks stay in corpus/manifests until post-Tier-1.
+- **Next steps after compaction:** (1) Calibrate **Vellum** (`Portra 400`) + **Nocturne** (`CineStill 800T`, remjet-off halation) with VLM Judge loop; (2) Calibrate remaining 7 Tier 1 stocks (reversal path for `Lucid`/`Chroma`, B&W H&D path for `Press`/`Silver`); (3) Optional red-orange shoulder micro-tweak on `Solstice` (`#23 red_cliffs`); (4) Wire `33³` baked physics LUTs + `Film-Base` wide-DR LUTs + new names into `models.py` / `fast_lut.py` / `wgpu_backend.py` / `tile_film_island.wgsl` + UI.
 
 ## Deferred Performance / GPU Optimizations
 

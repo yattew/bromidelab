@@ -16,7 +16,9 @@ Safety guarantees:
 
 from __future__ import annotations
 
+import atexit
 import base64
+from collections import deque
 import hashlib
 import io
 import json
@@ -38,13 +40,14 @@ from bromidelab.pipeline.context import CancelToken, DecodedSource
 
 log = logging.getLogger("bromidelab.base_cache")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 DEFAULT_MAX_MB = 4096
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _CRC_CHUNK_BYTES = 1024 * 1024
 _KEY_LOCK_STRIPES = 64
 _ORPHAN_NPY_MAX_AGE_S = 60.0
 _STALE_TMP_MAX_AGE_S = 300.0
+_ASYNC_QUEUE_MAX = 2
 
 
 def default_base_cache_dir() -> Path:
@@ -203,6 +206,75 @@ class BaseFrameDiskCache:
         self._misses = 0
         self._puts = 0
         self._evictions = 0
+        self._async_cond = threading.Condition(self._lock)
+        self._async_queue: deque[str] = deque()
+        self._inflight_decoded: dict[str, tuple[DecodedSource, str, bool, str, str | Path | None, CancelToken | None]] = {}
+        self._async_active = 0
+        self._async_closed = False
+        self._writer_thread: threading.Thread | None = None
+        atexit.register(self.close)
+
+    def _ensure_writer_thread(self) -> None:
+        if self._writer_thread is None or not self._writer_thread.is_alive():
+            t = threading.Thread(target=self._writer_loop, name="base-cache-writer", daemon=True)
+            t.start()
+            self._writer_thread = t
+
+    def _writer_loop(self) -> None:
+        while True:
+            with self._async_cond:
+                while not self._async_queue and not self._async_closed:
+                    self._async_cond.wait()
+                if not self._async_queue and self._async_closed:
+                    return
+                key = self._async_queue.popleft()
+                item = self._inflight_decoded.get(key)
+                if item is None:
+                    continue
+                self._async_active += 1
+            decoded, source_fp_token, half_size, demosaic_tag, source_path, cancel = item
+            try:
+                self._put_decoded_sync(
+                    source_fp_token,
+                    decoded,
+                    half_size=half_size,
+                    demosaic_tag=demosaic_tag,
+                    source_path=source_path,
+                    cancel=cancel,
+                )
+            except Exception as exc:
+                log.debug("Async base cache write failed for %s: %s", key, exc)
+            finally:
+                with self._async_cond:
+                    self._async_active -= 1
+                    # Only remove if no newer write replaced this key while flushing.
+                    if self._inflight_decoded.get(key) is item:
+                        self._inflight_decoded.pop(key, None)
+                    self._async_cond.notify_all()
+
+    def flush(self, timeout: float | None = 10.0) -> None:
+        """Wait for queued async decoded writes to finish."""
+        deadline = None if timeout is None else (time.monotonic() + max(0.0, float(timeout)))
+        with self._async_cond:
+            while self._async_queue or self._async_active > 0:
+                if deadline is not None:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0.0:
+                        return
+                    self._async_cond.wait(timeout=rem)
+                else:
+                    self._async_cond.wait()
+
+    def close(self) -> None:
+        """Drain and stop the optional background writer thread."""
+        with self._async_cond:
+            if self._async_closed:
+                return
+            self._async_closed = True
+            self._async_cond.notify_all()
+            thread = self._writer_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=5.0)
 
     def _key_lock(self, digest: str) -> threading.Lock:
         return self._key_locks[int(digest[:4], 16) % _KEY_LOCK_STRIPES]
@@ -542,7 +614,20 @@ class BaseFrameDiskCache:
         demosaic_tag: str,
         source_path: str | Path | None = None,
     ) -> DecodedSource | None:
-        """Load a cached DecodedSource or return None on miss/corruption."""
+        """Load a cached DecodedSource from in-flight async queue or disk."""
+        canonical_key = _make_canonical_key(
+            source_fp_token=source_fp_token,
+            kind="decode",
+            half_size=bool(half_size),
+            demosaic_tag=str(demosaic_tag),
+            source_path=source_path,
+        )
+        with self._lock:
+            inflight = self._inflight_decoded.get(canonical_key)
+            if inflight is not None:
+                self._hits += 1
+                return inflight[0]
+
         hit = self._read_entry(
             source_fp_token=source_fp_token,
             kind="decode",
@@ -574,7 +659,7 @@ class BaseFrameDiskCache:
             demosaic_used=str(demosaic_tag),
         )
 
-    def put_decoded(
+    def _put_decoded_sync(
         self,
         source_fp_token: str,
         decoded: DecodedSource,
@@ -608,6 +693,91 @@ class BaseFrameDiskCache:
             extra_meta=extra_meta,
             cancel=cancel,
         )
+
+    def put_decoded(
+        self,
+        source_fp_token: str,
+        decoded: DecodedSource,
+        *,
+        half_size: bool,
+        demosaic_tag: str,
+        source_path: str | Path | None = None,
+        cancel: CancelToken | None = None,
+        async_write: bool = False,
+    ) -> bool:
+        """Persist a decoded float32 frame and its metadata atomically.
+
+        When ``async_write=True``, enqueue on a single bounded daemon writer thread
+        (max queue depth ``_ASYNC_QUEUE_MAX``); falls back to synchronous write when
+        the queue is full or the cache is closed.
+        """
+        if not async_write:
+            return self._put_decoded_sync(
+                source_fp_token,
+                decoded,
+                half_size=half_size,
+                demosaic_tag=demosaic_tag,
+                source_path=source_path,
+                cancel=cancel,
+            )
+        if not self.enabled or not source_fp_token:
+            return False
+        if cancel is not None and cancel.is_cancelled():
+            return False
+
+        max_entry_bytes = self.max_bytes // 4
+        if max_entry_bytes <= 0 or int(decoded.linear_rec2020.nbytes) > max_entry_bytes:
+            return False
+
+        canonical_key = _make_canonical_key(
+            source_fp_token=source_fp_token,
+            kind="decode",
+            half_size=bool(half_size),
+            demosaic_tag=str(demosaic_tag),
+            source_path=source_path,
+        )
+        with self._async_cond:
+            if self._async_closed:
+                return self._put_decoded_sync(
+                    source_fp_token,
+                    decoded,
+                    half_size=half_size,
+                    demosaic_tag=demosaic_tag,
+                    source_path=source_path,
+                    cancel=cancel,
+                )
+            if canonical_key in self._inflight_decoded:
+                # Deduplicate by key; update pending payload in place.
+                self._inflight_decoded[canonical_key] = (
+                    decoded,
+                    source_fp_token,
+                    bool(half_size),
+                    str(demosaic_tag),
+                    source_path,
+                    cancel,
+                )
+                return True
+            if len(self._async_queue) >= _ASYNC_QUEUE_MAX:
+                return self._put_decoded_sync(
+                    source_fp_token,
+                    decoded,
+                    half_size=half_size,
+                    demosaic_tag=demosaic_tag,
+                    source_path=source_path,
+                    cancel=cancel,
+                )
+            self._inflight_decoded[canonical_key] = (
+                decoded,
+                source_fp_token,
+                bool(half_size),
+                str(demosaic_tag),
+                source_path,
+                cancel,
+            )
+            self._async_queue.append(canonical_key)
+            self._ensure_writer_thread()
+            self._async_cond.notify()
+        return True
 
     def get_oidn(
         self,

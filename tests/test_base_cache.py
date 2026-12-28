@@ -315,6 +315,28 @@ class TestBaseFrameDiskCache(unittest.TestCase):
             self.assertEqual(list(Path(td).glob("*.json")), [])
             self.assertEqual(list(Path(td).glob("*.tmp.*")), [])
 
+    def test_async_put_decoded_inflight_hit_and_flush(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cache = BaseFrameDiskCache(cache_dir=td, max_bytes=16 * 1024 * 1024)
+            src = _make_hdr_decoded(seed=7)
+            ok = cache.put_decoded(
+                "tok-async", src, half_size=False, demosaic_tag="raster", async_write=True
+            )
+            self.assertTrue(ok)
+            # Immediate read must hit either in-flight memory or flushed disk entry.
+            got_fast = cache.get_decoded("tok-async", half_size=False, demosaic_tag="raster")
+            self.assertIsNotNone(got_fast)
+            assert got_fast is not None
+            np.testing.assert_array_equal(got_fast.linear_rec2020, src.linear_rec2020)
+
+            cache.flush(timeout=5.0)
+            cache.close()
+            self.assertEqual(len(list(Path(td).glob("*.npy"))), 1)
+            got_disk = cache.get_decoded("tok-async", half_size=False, demosaic_tag="raster")
+            self.assertIsNotNone(got_disk)
+            assert got_disk is not None
+            np.testing.assert_array_equal(got_disk.linear_rec2020, src.linear_rec2020)
+
 
 class TestWorkerBaseCacheIntegration(unittest.TestCase):
     def test_live_worker_decode_and_warm_base_hit_disk_cache(self) -> None:
@@ -419,6 +441,7 @@ class TestWorkerBaseCacheIntegration(unittest.TestCase):
             submitted_decoded = ew._render_pool.submit.call_args.args[5]
             np.testing.assert_array_equal(submitted_decoded.linear_rec2020, hq_decoded.linear_rec2020)
             ew._decode_pool.shutdown(wait=False)
+            cache.flush()
             ew._encode_pool.shutdown(wait=False)
 
     def test_gpu_fallback_demosaic_used_does_not_poison_gpu_rcd_tag(self) -> None:
@@ -467,6 +490,7 @@ class TestWorkerBaseCacheIntegration(unittest.TestCase):
                 )
             )
             ew._decode_pool.shutdown(wait=False)
+            cache.flush()
             ew._encode_pool.shutdown(wait=False)
 
     def test_warm_base_l0_hit_evicted_l1_repersists_and_force_reanalyze_bypasses(self) -> None:

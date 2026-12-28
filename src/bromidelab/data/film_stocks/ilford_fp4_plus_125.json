@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "stock_id": "ilford_fp4_plus_125",
+  "display_name": "Ilford FP4 Plus 125",
+  "family": "bw",
+  "category": "B&W Studio",
+  "tagline": "Fine-art continuous gradation, natural eye response, gentle shoulder",
+  "swatches": [
+    "#e0dcd5",
+    "#8f8b83",
+    "#262320"
+  ],
+  "is_monochrome": true,
+  "mono_weights": [
+    0.25,
+    0.62,
+    0.13
+  ],
+  "native_wb_shift_k": 0.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.61,
+    0.61,
+    0.61
+  ],
+  "shoulder_onset_ev": 4.6,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.0212
+    ],
+    [
+      0.12,
+      0.1039
+    ],
+    [
+      0.25,
+      0.2604
+    ],
+    [
+      0.5,
+      0.5542
+    ],
+    [
+      0.75,
+      0.7997
+    ],
+    [
+      0.9,
+      0.921
+    ],
+    [
+      1.0,
+      0.985
+    ]
+  ],
+  "shadows_hue_deg": 50.0,
+  "shadows_strength": 0.0,
+  "midtones_hue_deg": 60.0,
+  "midtones_strength": 0.0,
+  "highlights_hue_deg": 50.0,
+  "highlights_strength": 0.0,
+  "saturation_boost": 1.0,
+  "hue_rot_red_rad": 0.0,
+  "hue_rot_green_rad": 0.0,
+  "hue_rot_blue_rad": 0.0,
+  "chroma_band_scale": {},
+  "channel_mix_matrix": null,
+  "default_halation": 0.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

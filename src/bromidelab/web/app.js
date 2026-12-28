@@ -212,12 +212,10 @@ const els = {
   histCanvas: $("histCanvas"),
   clipShadowLed: $("clipShadowLed"),
   clipHighLed: $("clipHighLed"),
-  filmModeBar: $("filmModeBar"),
-  modeFilmBaseBtn: $("modeFilmBaseBtn"),
-  modeFilmSimBtn: $("modeFilmSimBtn"),
-  stockFamilyBar: $("stockFamilyBar"),
-  setStockFamilyBar: $("setStockFamilyBar"),
   stockGrid: $("stockGrid"),
+  scannerWrap: $("scannerWrap"),
+  scannerLabel: $("scannerLabel"),
+  scannerBar: $("scannerBar"),
   stockStrengthWrap: $("stockStrengthWrap"),
   slidersLight: $("slidersLight"),
   slidersColor: $("slidersColor"),
@@ -298,6 +296,7 @@ const els = {
   rtPlatform: $("rtPlatform"),
   rtIpc: $("rtIpc"),
   rtTileWorkers: $("rtTileWorkers"),
+  rtFilmPresets: $("rtFilmPresets"),
   sessionConflictBanner: $("sessionConflictBanner"),
   sessionConflictMsg: $("sessionConflictMsg"),
   sessionTakeoverBtn: $("sessionTakeoverBtn"),
@@ -412,7 +411,20 @@ const store = createStore({
         !beforeHeld &&
         Math.abs(p.state?.edits?.rotate_deg || 0) < 1e-4;
       if (!useTilesZoomed) {
-        refreshStageSources(p, cropMode);
+        const seq = Number.isFinite(actionSeq) ? actionSeq : store.getActionSeq();
+        const isEditUpdate = Boolean(fromPush || fromUndo || fromRedo);
+        if (isEditUpdate) store.beginActionWork("paint", seq);
+        refreshStageSources(p, cropMode, {
+          onEditReady: () => {
+            if (isEditUpdate) store.endActionWork("paint", seq);
+          },
+          onEditSettled: (didSwap, reason) => {
+            if (!isEditUpdate) return;
+            if (didSwap || reason === "error" || (reason === "pending" && store.state.activeRenderJobId)) {
+              store.endActionWork("paint", seq);
+            }
+          },
+        });
       }
       if ((fromPush || fromUndo || fromRedo) && zoomLevel >= 1.15 && !cropMode && viewMode !== "side" && !beforeHeld) {
         const useTiles = Math.abs(p.state?.edits?.rotate_deg || 0) < 1e-4;
@@ -731,7 +743,7 @@ function renderEnabledStocksSettings() {
       } else {
         if (cur.size <= 1) {
           cb.checked = true;
-          els.enabledStocksMsg.textContent = "At least one film simulation must stay enabled.";
+          els.enabledStocksMsg.textContent = "At least one film emulsion must stay enabled.";
           return;
         }
         cur.delete(s.stock_id);
@@ -749,32 +761,15 @@ function renderEnabledStocksSettings() {
     const nameEl = document.createElement("span");
     nameEl.className = "stock-toggle-name";
     nameEl.textContent = s.display_name;
-    const fam = document.createElement("span");
-    fam.className = "stock-toggle-family";
-    fam.textContent = s.family || "c41";
-    top.append(nameEl, fam);
+    top.appendChild(nameEl);
     meta.appendChild(top);
     lbl.append(cb, meta);
     els.setEnabledStocksGroup.appendChild(lbl);
   }
-  syncSettingsStockFamilyFilter();
   syncEnabledStocksCount();
 }
 
-function syncSettingsStockFamilyFilter() {
-  const present = new Set();
-  for (const card of els.setEnabledStocksGroup?.querySelectorAll(".stock-toggle-card") || []) {
-    present.add(card.dataset.family);
-    card.hidden = activeSettingsStockFamily !== "all" && card.dataset.family !== activeSettingsStockFamily;
-  }
-  for (const b of els.setStockFamilyBar?.querySelectorAll("[data-family]") || []) {
-    const fam = b.dataset.family;
-    const active = fam === activeSettingsStockFamily;
-    b.hidden = fam !== "all" && !present.has(fam);
-    b.classList.toggle("active", active);
-    b.setAttribute("aria-selected", active ? "true" : "false");
-  }
-}
+function syncSettingsStockFamilyFilter() {}
 
 function syncEnabledStocksCount() {
   if (!els.enabledStocksCount) return;
@@ -973,6 +968,23 @@ function renderRuntimeInfo(info = runtimeInfo) {
     if (Number.isFinite(workers) && workers > 0) workersText = String(workers);
   }
   if (els.rtTileWorkers) els.rtTileWorkers.textContent = workersText;
+
+  let presetsText = "—";
+  const presetVer = String(store.state.presetVersion || "").trim();
+  const stocksHash = String(store.state.stocksHash || "").trim();
+  const scannersHash = String(store.state.scannersHash || "").trim();
+  if (presetVer || stocksHash || scannersHash) {
+    const base = [
+      presetVer,
+      stocksHash ? `E#${stocksHash}` : "",
+      scannersHash ? `S#${scannersHash}` : "",
+    ].filter(Boolean).join(" · ");
+    presetsText = store.state.stocksOverride ? `${base} (override)` : base;
+  }
+  if (els.rtFilmPresets) {
+    els.rtFilmPresets.textContent = presetsText;
+    els.rtFilmPresets.title = presetsText;
+  }
 }
 
 async function refreshRuntimeInfo() {
@@ -1204,11 +1216,67 @@ function buildDevelopControls() {
 }
 
 function shortStockLabel(name) {
-  return String(name || "Neutral")
-    .replace(/^(Kodak |Fujifilm |Ilford |Agfa )/, "")
-    .replace("Lomography ", "Lomo ")
-    .replace("LomoChrome ", "Lomo ")
-    .replace("Ektachrome E100", "Ektachrome");
+  return String(name || "Neutral").trim() || "Neutral";
+}
+
+function scannerById(scannerId) {
+  if (!scannerId) return null;
+  const list = Array.isArray(store.state.scanners) ? store.state.scanners : [];
+  return list.find((sc) => sc.scanner_id === scannerId) || null;
+}
+
+function resolveScannerIdForStock(stock, currentScannerId = null) {
+  const list = Array.isArray(store.state.scanners) ? store.state.scanners : [];
+  const def = scannerById(stock?.default_scanner);
+  if (def) return def.scanner_id;
+  const neutral = scannerById("neutral");
+  if (neutral) return neutral.scanner_id;
+  const cur = scannerById(currentScannerId);
+  if (cur) return cur.scanner_id;
+  return list[0]?.scanner_id || "neutral";
+}
+
+function buildScannerBar() {
+  if (!els.scannerBar) return;
+  els.scannerBar.innerHTML = "";
+  const scanners = Array.isArray(store.state.scanners) ? store.state.scanners : [];
+  for (const sc of scanners) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "seg-btn scanner-btn";
+    btn.dataset.scannerId = sc.scanner_id;
+    btn.setAttribute("role", "radio");
+    btn.setAttribute("aria-checked", "false");
+    btn.textContent = sc.display_name;
+    btn.title = sc.tagline || sc.display_name;
+    btn.addEventListener("click", () => {
+      const p = store.activePhoto();
+      if (!p) return;
+      if (p.state.edits.scanner_id === sc.scanner_id) return;
+      p.state.edits.scanner_id = sc.scanner_id;
+      syncAllDevelopControls(p);
+      updateFilmstripCard(p);
+      store.queueEdit(p.photo_id, { delayMs: 0, gestureId: nextGestureId("scanner"), commitGesture: true });
+    });
+    els.scannerBar.appendChild(btn);
+  }
+}
+
+function syncScannerBar(stock, scannerId) {
+  const scanners = Array.isArray(store.state.scanners) ? store.state.scanners : [];
+  const show = scanners.length > 0;
+  if (els.scannerWrap) els.scannerWrap.hidden = !show;
+  if (!show || !els.scannerBar) return null;
+
+  const effectiveId = scannerById(scannerId)?.scanner_id || resolveScannerIdForStock(stock, scannerId);
+  for (const btn of els.scannerBar.querySelectorAll("[data-scanner-id]")) {
+    const sc = scannerById(btn.dataset.scannerId);
+    const active = sc?.scanner_id === effectiveId;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-checked", active ? "true" : "false");
+    btn.title = sc?.tagline || sc?.display_name || "";
+  }
+  return scannerById(effectiveId);
 }
 
 function buildStockGrid() {
@@ -1219,7 +1287,6 @@ function buildStockGrid() {
     card.type = "button";
     card.className = "stock-card";
     card.dataset.stockId = stock.stock_id;
-    card.dataset.family = stock.family || "c41";
     card.setAttribute("role", "radio");
     card.setAttribute("aria-checked", "false");
     card.title = `${stock.display_name} — ${stock.tagline}`;
@@ -1235,19 +1302,16 @@ function buildStockGrid() {
     const name = document.createElement("span");
     name.className = "stock-card-name";
     name.textContent = shortStockLabel(stock.display_name);
-    const cat = document.createElement("span");
-    cat.className = "stock-card-cat";
-    cat.textContent = stock.category;
-    card.append(dots, name, cat);
+    card.append(dots, name);
 
     card.addEventListener("click", () => {
       const p = store.activePhoto();
       if (!p || p.state.edits.stock_id === stock.stock_id) return;
       const prevStock = store.stockById(p.state.edits.stock_id);
       p.state.edits.stock_id = stock.stock_id;
-      if (p.state.edits.film_mode === "film_base") {
-        p.state.edits.halation = 0;
-      } else if (!prevStock || Math.abs(p.state.edits.halation - prevStock.default_halation) < 0.5) {
+      p.state.edits.film_mode = "film_sim";
+      p.state.edits.scanner_id = resolveScannerIdForStock(stock, null);
+      if (!prevStock || Math.abs(p.state.edits.halation - prevStock.default_halation) < 0.5) {
         p.state.edits.halation = stock.default_halation;
         p.state.edits.halation_threshold = stock.default_halation_thresh;
         p.state.edits.halation_spread = stock.default_halation_spread;
@@ -1262,36 +1326,23 @@ function buildStockGrid() {
 }
 
 function syncStockFamilyFilter() {
-  const present = new Set();
   for (const card of els.stockGrid?.querySelectorAll(".stock-card") || []) {
-    const enabled = isStockEnabled(card.dataset.stockId);
-    if (enabled) present.add(card.dataset.family);
-    const famOk = activeStockFamily === "all" || card.dataset.family === activeStockFamily;
-    card.hidden = !enabled || !famOk;
-  }
-  for (const b of els.stockFamilyBar?.querySelectorAll("[data-family]") || []) {
-    const fam = b.dataset.family;
-    b.hidden = fam !== "all" && !present.has(fam);
-    b.classList.toggle("active", fam === activeStockFamily);
+    card.hidden = !isStockEnabled(card.dataset.stockId);
   }
 }
 
-function syncStockCards(stockId, filmMode = "film_sim") {
-  const isBase = filmMode === "film_base";
+function syncStockCards(stockId, filmMode = "film_sim", scannerId = null) {
   const stock = store.stockById(stockId);
   const fullName = stock ? stock.display_name : "Camera Neutral";
-  if (els.activeStockPill) els.activeStockPill.textContent = isBase ? `${fullName} · Base` : fullName;
-  if (els.sideEditTag) els.sideEditTag.textContent = isBase ? `${fullName.toUpperCase()} · BASE` : fullName.toUpperCase();
-  const core = document.querySelector(".film-core");
-  if (core) core.classList.toggle("film-base-mode", isBase);
-  if (els.modeFilmBaseBtn) {
-    els.modeFilmBaseBtn.classList.toggle("active", isBase);
-    els.modeFilmBaseBtn.setAttribute("aria-checked", isBase ? "true" : "false");
+  const activeScanner = syncScannerBar(stock, scannerId);
+  const pillLabel = activeScanner
+    ? `${fullName} · ${activeScanner.display_name}`
+    : fullName;
+  if (els.activeStockPill) {
+    els.activeStockPill.textContent = pillLabel;
+    els.activeStockPill.title = pillLabel;
   }
-  if (els.modeFilmSimBtn) {
-    els.modeFilmSimBtn.classList.toggle("active", !isBase);
-    els.modeFilmSimBtn.setAttribute("aria-checked", !isBase ? "true" : "false");
-  }
+  if (els.sideEditTag) els.sideEditTag.textContent = pillLabel.toUpperCase();
   for (const card of els.stockGrid?.querySelectorAll(".stock-card") || []) {
     const active = card.dataset.stockId === stockId;
     card.classList.toggle("active", active);
@@ -1317,7 +1368,7 @@ function syncHslControls() {
 function syncAllDevelopControls(p) {
   if (!p) return;
   const ed = p.state.edits;
-  syncStockCards(ed.stock_id, ed.film_mode || "film_sim");
+  syncStockCards(ed.stock_id, ed.film_mode || "film_sim", ed.scanner_id ?? null);
   for (const def of [...ALL_TOP_SLIDERS, { key: "stock_strength" }]) {
     const ref = sliderRefs.get(def.key);
     if (!ref) continue;
@@ -2635,10 +2686,18 @@ function setViewMode(mode, { refresh = true } = {}) {
   const isSplit = mode === "split" && !cropMode && !beforeHeld;
   els.compareFrame.classList.toggle("split-mode", isSplit);
   els.wipeDivider.hidden = !isSplit;
-  els.beforeBadge.hidden = !isSplit && !beforeHeld;
-  els.afterBadge.hidden = !isSplit;
-  els.compareFrame.classList.toggle("is-before-held", beforeHeld && !cropMode);
   const p = store.activePhoto();
+  const origReady = Boolean(
+    p &&
+    els.stageOrigImg &&
+    els.stageOrigImg.dataset.photoId === p.photo_id &&
+    els.stageOrigImg.complete &&
+    els.stageOrigImg.naturalWidth > 0
+  );
+  const showBefore = beforeHeld && !cropMode && origReady;
+  els.beforeBadge.hidden = !isSplit && !showBefore;
+  els.afterBadge.hidden = !isSplit;
+  els.compareFrame.classList.toggle("is-before-held", showBefore);
   if (refresh && p) refreshStageSources(p, cropMode);
   if (zoomLevel >= 1.15 && !cropMode && !showSide && !beforeHeld) scheduleRoiFetch(140);
   else if (cropMode || showSide) clearRoiOverlay();
@@ -2744,6 +2803,19 @@ function initSplitAndZoom() {
     els.beforeHoldBtn?.classList.toggle("btn-primary", next);
     setViewMode(viewMode);
   };
+  const prewarmBefore = () => {
+    const p = store.activePhoto();
+    if (!p || !els.stageOrigImg) return;
+    const wantUncropped = Boolean(cropMode);
+    const origUrl = api.resolvePhotoUrl(p, "original", {
+      match: !wantUncropped,
+      uncropped: wantUncropped,
+      prefetch: false,
+    });
+    if (origUrl) preloadAndSwap(els.stageOrigImg, origUrl, { photoId: p.photo_id });
+  };
+  els.beforeHoldBtn?.addEventListener("pointerenter", prewarmBefore);
+  els.beforeHoldBtn?.addEventListener("focus", prewarmBefore);
   els.beforeHoldBtn?.addEventListener("pointerdown", (ev) => {
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
     try { els.beforeHoldBtn.setPointerCapture(ev.pointerId); } catch {}
@@ -3010,17 +3082,30 @@ function initCropOverlay() {
 
 /* ---- Stage Rendering (Zero-Flash Tier-2 Cache + Immutable URLs) ---- */
 
-function setImgImmediate(imgEl, src, photoId = null) {
-  if (!imgEl || !src) return;
+function cancelPendingSwap(imgEl) {
+  if (!imgEl) return;
   if (imgEl._swapAbort) {
     try { imgEl._swapAbort.abort(); } catch {}
     imgEl._swapAbort = null;
   }
+  imgEl._swapPendingUrl = null;
+  const prev = Array.isArray(imgEl._swapWaiters) && imgEl._swapWaiters.length > 0 ? imgEl._swapWaiters : null;
+  imgEl._swapWaiters = [];
+  imgEl._swapGen = (imgEl._swapGen || 0) + 1;
+  if (prev) {
+    for (const w of prev) {
+      if (w.onSettled) w.onSettled(false, "superseded");
+    }
+  }
+}
+
+function setImgImmediate(imgEl, src, photoId = null) {
+  if (!imgEl || !src) return;
+  cancelPendingSwap(imgEl);
   if (imgEl._swapObjUrl && imgEl._swapObjUrl !== src) {
     try { URL.revokeObjectURL(imgEl._swapObjUrl); } catch {}
     imgEl._swapObjUrl = null;
   }
-  imgEl._swapGen = (imgEl._swapGen || 0) + 1;
   imgEl.dataset.sourceUrl = src;
   if (photoId) imgEl.dataset.photoId = photoId;
   imgEl.src = src;
@@ -3028,43 +3113,78 @@ function setImgImmediate(imgEl, src, photoId = null) {
 
 function clearImg(imgEl) {
   if (!imgEl) return;
-  if (imgEl._swapAbort) {
-    try { imgEl._swapAbort.abort(); } catch {}
-    imgEl._swapAbort = null;
-  }
+  cancelPendingSwap(imgEl);
   if (imgEl._swapObjUrl) {
     try { URL.revokeObjectURL(imgEl._swapObjUrl); } catch {}
     imgEl._swapObjUrl = null;
   }
-  imgEl._swapGen = (imgEl._swapGen || 0) + 1;
   delete imgEl.dataset.sourceUrl;
   delete imgEl.dataset.photoId;
   imgEl.removeAttribute("src");
 }
 
 function preloadAndSwap(imgEl, url, { photoId, onDone, onSettled } = {}) {
-  let settled = false;
-  const finish = (didSwap) => {
-    if (settled) return;
-    settled = true;
-    if (didSwap && onDone) onDone();
-    if (onSettled) onSettled(didSwap);
+  const notify = (waiter, didSwap, reason) => {
+    if (didSwap && waiter.onDone) waiter.onDone();
+    if (waiter.onSettled) waiter.onSettled(didSwap, reason);
   };
+  const selfWaiter = { onDone, onSettled };
   if (!imgEl || !url) {
-    finish(false);
+    notify(selfWaiter, false, "error");
     return;
   }
   const curAttr = imgEl.getAttribute("src");
   if (curAttr && (imgEl.dataset.sourceUrl === url || curAttr === url)) {
     if (photoId) imgEl.dataset.photoId = photoId;
-    finish(true);
+    if (imgEl.complete && imgEl.naturalWidth > 0) {
+      notify(selfWaiter, true, "swapped");
+      return;
+    }
+  }
+  // Coalesce concurrent requests for the exact same in-flight URL instead of aborting.
+  if (imgEl._swapPendingUrl === url && Array.isArray(imgEl._swapWaiters)) {
+    imgEl._swapWaiters.push(selfWaiter);
     return;
   }
-  if (imgEl._swapAbort) {
-    try { imgEl._swapAbort.abort(); } catch {}
-    imgEl._swapAbort = null;
-  }
-  const elemGen = (imgEl._swapGen = (imgEl._swapGen || 0) + 1);
+  cancelPendingSwap(imgEl);
+  const elemGen = imgEl._swapGen;
+  imgEl._swapPendingUrl = url;
+  imgEl._swapWaiters = [selfWaiter];
+  let settled = false;
+  const finish = (didSwap, reason = didSwap ? "swapped" : "error") => {
+    if (settled) return;
+    settled = true;
+    const isCurrent = elemGen === imgEl._swapGen;
+    const waiters = isCurrent && Array.isArray(imgEl._swapWaiters) ? imgEl._swapWaiters : [selfWaiter];
+    if (isCurrent) {
+      imgEl._swapPendingUrl = null;
+      imgEl._swapWaiters = [];
+    }
+    for (const w of waiters) notify(w, didSwap, reason);
+  };
+  const commitAndWaitPaint = (srcToAssign, objUrlToKeep = null, prevObj = null) => {
+    imgEl.decoding = "sync";
+    if (objUrlToKeep) imgEl._swapObjUrl = objUrlToKeep;
+    imgEl.dataset.sourceUrl = url;
+    if (photoId) imgEl.dataset.photoId = photoId;
+    imgEl.src = srcToAssign;
+    const afterDecode = () => {
+      if (elemGen !== imgEl._swapGen) {
+        finish(false, "superseded");
+        return;
+      }
+      if (prevObj && prevObj !== objUrlToKeep) {
+        try { URL.revokeObjectURL(prevObj); } catch {}
+      }
+      // Two rAF ticks after the live DOM imgEl finishes decoding guarantees compositor paint.
+      requestAnimationFrame(() => requestAnimationFrame(() => finish(true, "swapped")));
+    };
+    if (imgEl.isConnected && typeof imgEl.decode === "function") {
+      imgEl.decode().then(afterDecode, afterDecode);
+    } else {
+      afterDecode();
+    }
+  };
   const clearPrevObj = () => {
     if (imgEl._swapObjUrl) {
       try { URL.revokeObjectURL(imgEl._swapObjUrl); } catch {}
@@ -3077,25 +3197,29 @@ function preloadAndSwap(imgEl, url, { photoId, onDone, onSettled } = {}) {
     void fetch(url, { cache: "default", signal: ctrl.signal })
       .then(async (resp) => {
         if (elemGen !== imgEl._swapGen || photoId !== store.state.activePhotoId) {
-          finish(false);
+          finish(false, "superseded");
           return;
         }
-        if (resp.status === 202 || !resp.ok) {
-          finish(false);
+        if (resp.status === 202) {
+          finish(false, "pending");
+          return;
+        }
+        if (!resp.ok) {
+          finish(false, "error");
           return;
         }
         const ct = resp.headers.get("content-type") || "";
         if (!ct.startsWith("image/")) {
-          finish(false);
+          finish(false, "pending");
           return;
         }
         const blob = await resp.blob();
         if (!blob || blob.size === 0) {
-          finish(false);
+          finish(false, "error");
           return;
         }
         if (elemGen !== imgEl._swapGen || photoId !== store.state.activePhotoId) {
-          finish(false);
+          finish(false, "superseded");
           return;
         }
         const objUrl = URL.createObjectURL(blob);
@@ -3105,26 +3229,19 @@ function preloadAndSwap(imgEl, url, { photoId, onDone, onSettled } = {}) {
           await probe.decode();
         } catch {
           URL.revokeObjectURL(objUrl);
-          finish(false);
+          finish(false, "error");
           return;
         }
         if (elemGen !== imgEl._swapGen || photoId !== store.state.activePhotoId) {
           URL.revokeObjectURL(objUrl);
-          finish(false);
+          finish(false, "superseded");
           return;
         }
         const prevObj = imgEl._swapObjUrl;
-        imgEl._swapObjUrl = objUrl;
-        imgEl.dataset.sourceUrl = url;
-        if (photoId) imgEl.dataset.photoId = photoId;
-        imgEl.src = objUrl;
-        if (prevObj && prevObj !== objUrl) {
-          try { URL.revokeObjectURL(prevObj); } catch {}
-        }
-        finish(true);
+        commitAndWaitPaint(objUrl, objUrl, prevObj);
       })
-      .catch(() => {
-        finish(false);
+      .catch((err) => {
+        finish(false, err?.name === "AbortError" ? "superseded" : "error");
       })
       .finally(() => {
         if (imgEl._swapAbort === ctrl) imgEl._swapAbort = null;
@@ -3136,18 +3253,14 @@ function preloadAndSwap(imgEl, url, { photoId, onDone, onSettled } = {}) {
   probe.decode().then(
     () => {
       if (elemGen !== imgEl._swapGen || photoId !== store.state.activePhotoId) {
-        finish(false);
+        finish(false, "superseded");
         return;
       }
       clearPrevObj();
-      imgEl.dataset.sourceUrl = url;
-      if (photoId) imgEl.dataset.photoId = photoId;
-      imgEl.src = url;
-      finish(true);
+      commitAndWaitPaint(url, null, null);
     },
     () => {
-      // Keep existing image visible on decode error or pending response.
-      finish(false);
+      finish(false, "error");
     }
   );
 }
@@ -3179,6 +3292,7 @@ function refreshStageSources(photo, forceUncropped = false, { onEditReady, onEdi
     onDone: () => {
       els.stage.classList.remove("is-photo-switching");
       store.clearFgBusy("photo-load");
+      store.endActionWork("photo-load");
       if (onEditReady) onEditReady(isFinalPreview);
       computeAndDrawHistogram(els.stageEditImg);
       if (zoomLevel >= 1.15 && !cropMode && viewMode !== "side" && !beforeHeld) {
@@ -3190,7 +3304,15 @@ function refreshStageSources(photo, forceUncropped = false, { onEditReady, onEdi
     onSettled: onEditSettled,
   });
   if (needOrig || origUrl.includes("/api/media/")) {
-    preloadAndSwap(els.stageOrigImg, origUrl, { photoId: photo.photo_id });
+    preloadAndSwap(els.stageOrigImg, origUrl, {
+      photoId: photo.photo_id,
+      onDone: () => {
+        if (beforeHeld && !cropMode && store.activePhoto()?.photo_id === photo.photo_id) {
+          els.compareFrame.classList.add("is-before-held");
+          els.beforeBadge.hidden = false;
+        }
+      },
+    });
   }
 
   if (viewMode === "side") {
@@ -3198,6 +3320,11 @@ function refreshStageSources(photo, forceUncropped = false, { onEditReady, onEdi
     preloadAndSwap(els.sideOrigImg, origUrl, { photoId: photo.photo_id });
   }
 }
+
+// IMMUTABLE / LOCKED (user mandate 2026-12-28): DO NOT modify the prefetch window
+// (switching: [-1, 1, -2, 2], edited: [-1, 1, 2, -2, 3]), remove editedPrefetchInFlight
+// deduplication, or drop X-Cache-Key persistence / .blob() warming without explicit user approval.
+const editedPrefetchInFlight = new Set();
 
 function prefetchNeighborSwitchingPreviews(photoId) {
   const idx = store.state.photos.findIndex((p) => p.photo_id === photoId);
@@ -3210,6 +3337,28 @@ function prefetchNeighborSwitchingPreviews(photoId) {
     if (url) items.push({ key: url, url, photoId: nb.photo_id });
   }
   mediaCache.prefetch("switching", items);
+  // Warm full edited previews for neighbors (±2 + forward +3) and record 200 X-Cache-Key hits.
+  for (const offset of [-1, 1, 2, -2, 3]) {
+    const nb = store.state.photos[idx + offset];
+    if (!nb || nb.quarantined || nb.urls?.edited?.includes("/api/media/")) continue;
+    const editedUrl = api.resolvePhotoUrl(nb, "edited", { prefetch: true });
+    if (!editedUrl || editedUrl.includes("/api/media/") || editedPrefetchInFlight.has(editedUrl)) continue;
+    const reqRev = nb.photo_rev;
+    editedPrefetchInFlight.add(editedUrl);
+    fetch(editedUrl, { priority: "low" })
+      .then(async (resp) => {
+        if (resp.status !== 200) return;
+        const ck = resp.headers.get("X-Cache-Key");
+        await resp.blob();
+        if (ck && nb.photo_rev === reqRev) {
+          nb.urls = { ...(nb.urls || {}), edited: api.mediaUrl(ck) };
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        editedPrefetchInFlight.delete(editedUrl);
+      });
+  }
 }
 
 function abortActivePhotoTileWarm() {
@@ -3726,7 +3875,6 @@ function updateFilmstripCard(p, cardEl = null) {
   const stockId = p.state?.edits?.stock_id || "neutral";
   const stock = store.stockById(stockId);
   const stockName = stock ? stock.display_name : "Camera Neutral";
-  const isBase = p.state?.edits?.film_mode === "film_base";
   const isMarked = Boolean(p.state?.marked_for_export);
   const isActive = p.photo_id === store.state.activePhotoId;
 
@@ -3734,7 +3882,7 @@ function updateFilmstripCard(p, cardEl = null) {
   card.classList.toggle("marked", isMarked);
   card.classList.toggle("is-quarantined", Boolean(p.quarantined));
   card.setAttribute("aria-selected", isActive ? "true" : "false");
-  card.title = `${p.name} · ${stockName}${isBase ? " (Film-Base)" : ""}${p.quarantined ? " · Quarantined" : ""}`;
+  card.title = `${p.name} · ${stockName}${p.quarantined ? " · Quarantined" : ""}`;
 
   // Show selected FILM NAME (never raw filename) on filmstrip card badge!
   const filmLabel = card.querySelector(".strip-name");
@@ -3759,17 +3907,10 @@ function updateFilmstripCard(p, cardEl = null) {
     const extMatch = p.state?.exported_file ? String(p.state.exported_file).match(/\.([a-z0-9]+)$/i) : null;
     const rawExt = extMatch ? extMatch[1].toUpperCase() : (p.state?.exported_file ? "JPG" : "");
     const ext = rawExt === "JPEG" ? "JPG" : rawExt === "TIFF" ? "TIF" : rawExt;
-    const sig = `${isBase ? 1 : 0}|${ext}`;
+    const sig = `${ext}`;
     if (badges.dataset.sig !== sig) {
       badges.dataset.sig = sig;
       badges.innerHTML = "";
-      if (isBase) {
-        const m = document.createElement("span");
-        m.className = "sb-film-base";
-        m.textContent = "◈";
-        m.title = "Film-Base";
-        badges.appendChild(m);
-      }
       if (ext) {
         const e = document.createElement("span");
         e.className = "sb-exp";
@@ -3969,12 +4110,16 @@ function selectPhoto(photoId) {
   store.state.activePhotoId = p.photo_id;
 
   const hasExactPreview = Boolean(p.urls?.edited && p.urls.edited.includes("/api/media/"));
-  if (hasExactPreview) {
+  if (p.quarantined) {
     store.clearFgBusy("photo-load");
-  } else if (!p.quarantined) {
-    store.setFgBusy("photo-load", `Loading ${p.name}…`);
+    store.cancelAction();
   } else {
-    store.clearFgBusy("photo-load");
+    store.startAction(p.photo_id, ["photo-load"]);
+    if (hasExactPreview) {
+      store.clearFgBusy("photo-load");
+    } else {
+      store.setFgBusy("photo-load", `Loading ${p.name}…`);
+    }
   }
 
   // Immediately paint Tier-2 switching preview, Tier-1 thumb, or fast embedded RAW JPEG!
@@ -4367,8 +4512,7 @@ async function selectProjectForPreview(folderPath) {
         data.items.forEach((item, idx) => {
           const card = els.projThumbGrid.children[idx];
           const stockName = item.stock_name || "Camera Neutral";
-          const isBase = item.film_mode === "film_base";
-          card.title = `${item.name} · ${stockName}${isBase ? " (Film-Base)" : ""}`;
+          card.title = `${item.name} · ${stockName}`;
           const pill = card.querySelector(".pt-stock");
           if (pill) {
             pill.className = `pt-stock${item.stock_id === "neutral" && !item.has_edit ? " is-neutral" : ""}`;
@@ -4376,16 +4520,7 @@ async function selectProjectForPreview(folderPath) {
             if (dot) dot.style.backgroundColor = item.stock_color || "#8c8276";
             const lbl = pill.querySelector(".pt-stock-name");
             if (lbl) lbl.textContent = stockName;
-            let badge = pill.querySelector(".sb-film-base");
-            if (isBase && !badge) {
-              badge = document.createElement("span");
-              badge.className = "sb-film-base";
-              badge.textContent = "◈";
-              badge.title = "Film-Base";
-              pill.appendChild(badge);
-            } else if (!isBase && badge) {
-              badge.remove();
-            }
+            pill.querySelector(".sb-film-base")?.remove();
           }
         });
       } else {
@@ -4395,8 +4530,7 @@ async function selectProjectForPreview(folderPath) {
           const card = document.createElement("div");
           card.className = "proj-thumb-card";
           card.style.setProperty("--stagger", String(Math.min(idx, 11)));
-          const isBase = item.film_mode === "film_base";
-          card.title = `${item.name} · ${stockName}${isBase ? " (Film-Base)" : ""}`;
+          card.title = `${item.name} · ${stockName}`;
           const img = document.createElement("img");
           img.src = api.projectThumbUrl(data.path, item.name);
           img.alt = "";
@@ -4413,13 +4547,6 @@ async function selectProjectForPreview(folderPath) {
           lbl.className = "pt-stock-name";
           lbl.textContent = stockName;
           pill.append(dot, lbl);
-          if (isBase) {
-            const m = document.createElement("span");
-            m.className = "sb-film-base";
-            m.textContent = "◈";
-            m.title = "Film-Base";
-            pill.appendChild(m);
-          }
           cap.appendChild(pill);
           card.appendChild(cap);
           els.projThumbGrid.appendChild(card);
@@ -4461,6 +4588,7 @@ async function openProjectByPath(folderPath) {
     clearImg(els.sideEditImg);
     clearImg(els.sideOrigImg);
     mediaCache.clearAll();
+    editedPrefetchInFlight.clear();
     if (els.projectDialog.open) els.projectDialog.close();
     await loadWorkspaceData({ initialPhotos: Array.isArray(opened?.photos) ? opened.photos : null });
     hideSessionConflict();
@@ -4593,26 +4721,46 @@ function bindSseHandlers() {
             scheduleActivePhotoWarm(p, { tilesOnly: true });
           }
         }
-        if (data.kind === "preview" || data.kind === "preview_uncropped") {
-          store.clearFgBusy("photo-load");
-        }
         if (data.kind === "preview" || data.kind === "preview_uncropped" || data.kind === "original_preview" || data.kind === "switching_preview") {
           if (isActiveJob && (data.kind === "preview" || data.kind === "preview_uncropped")) {
             deferredRenderClear = true;
+            const jobIdMatches = !data.job_id || data.job_id === store.state.activeRenderJobId || !store.state.activeRenderJobId;
             if (data.job_id && data.job_id === store.state.activeRenderJobId) store.state.activeRenderJobId = null;
             let renderCleared = false;
-            const clearRender = () => {
+            const clearRender = (isFinal = true) => {
               if (renderCleared) return;
+              if (!isFinal) return;
               renderCleared = true;
-              store.endActionWork("render", doneActionSeq);
-              if (!store.state.activeRenderJobId) store.clearFgBusy("render");
+              if (jobIdMatches && doneActionSeq === store.getActionSeq()) {
+                store.endActionWork("paint", doneActionSeq);
+                store.endActionWork("render", doneActionSeq);
+                if (!store.state.activeRenderJobId) store.clearFgBusy("render");
+              }
+              store.clearFgBusy("photo-load");
+              store.endActionWork("photo-load");
             };
             refreshStageSources(p, cropMode, {
-              onEditReady: clearRender,
-              onEditSettled: clearRender,
+              onEditReady: (isFinal) => clearRender(isFinal),
+              onEditSettled: (didSwap, reason) => {
+                if (didSwap || reason === "error") clearRender(true);
+              },
             });
           } else {
-            refreshStageSources(p, cropMode);
+            const isPreviewDone = data.kind === "preview" || data.kind === "preview_uncropped";
+            refreshStageSources(p, cropMode, isPreviewDone ? {
+              onEditReady: (isFinal) => {
+                if (isFinal) {
+                  store.clearFgBusy("photo-load");
+                  store.endActionWork("photo-load");
+                }
+              },
+              onEditSettled: (didSwap) => {
+                if (didSwap) {
+                  store.clearFgBusy("photo-load");
+                  store.endActionWork("photo-load");
+                }
+              },
+            } : {});
           }
         }
       }
@@ -4648,6 +4796,7 @@ function bindSseHandlers() {
       if (data.job_id && data.job_id === store.state.activeRenderJobId) store.state.activeRenderJobId = null;
       store.cancelAction();
       store.clearFgBusy("photo-load");
+      store.endActionWork("photo-load");
       store.clearFgBusy("render", "Render failed");
       if (data.error) showNoticeModal("Render Error", data.error, "danger");
     } else if (data.lane && data.lane !== "interactive") {
@@ -4811,18 +4960,24 @@ async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = f
   store.state.hslBands = cfg.hsl_bands || store.state.hslBands;
   store.state.defaultEdits = cfg.default_edits || {};
   store.state.stocks = cfg.stocks || [];
+  store.state.scanners = Array.isArray(cfg.scanners) ? cfg.scanners : [];
+  store.state.presetVersion = cfg.preset_version || "";
+  store.state.stocksHash = cfg.stocks_hash || "";
+  store.state.scannersHash = cfg.scanners_hash || "";
+  store.state.stocksOverride = Boolean(cfg.stocks_override);
   store.state.themes = cfg.themes || [];
   store.state.customThemesDir = cfg.custom_themes_dir || ".cache/ui/themes";
   store.state.capabilities = cfg.capabilities || {};
   if (cfg.runtime && typeof cfg.runtime === "object") {
     runtimeInfo = cfg.runtime;
-    renderRuntimeInfo(runtimeInfo);
   }
+  renderRuntimeInfo(runtimeInfo);
   if (els.expOutDir && !expOutDirDirty) els.expOutDir.value = store.state.exportDir;
 
   renderThemeCards();
   renderEnabledStocksSettings();
   buildStockGrid();
+  buildScannerBar();
   buildDevelopControls();
   applyAppSettings(cfg.settings || DEFAULT_SETTINGS, { persistRemote: false, persistLocal: true, syncNative: true });
 
@@ -5064,45 +5219,6 @@ function wireEvents() {
     }
   });
 
-  // Film rendering mode & families
-  for (const btn of [els.modeFilmBaseBtn, els.modeFilmSimBtn]) {
-    btn?.addEventListener("click", () => {
-      const p = store.activePhoto();
-      if (!p) return;
-      const nextMode = btn.dataset.filmMode === "film_base" ? "film_base" : "film_sim";
-      const curMode = p.state.edits.film_mode === "film_base" ? "film_base" : "film_sim";
-      if (curMode === nextMode) return;
-      p.state.edits.film_mode = nextMode;
-      if (nextMode === "film_base") {
-        p.state.edits.bloom = 0;
-        p.state.edits.halation = 0;
-      } else {
-        const stock = store.stockById(p.state.edits.stock_id);
-        if (stock && Number(p.state.edits.halation || 0) === 0) {
-          p.state.edits.halation = stock.default_halation;
-          p.state.edits.halation_threshold = stock.default_halation_thresh;
-          p.state.edits.halation_spread = stock.default_halation_spread;
-        }
-      }
-      syncAllDevelopControls(p);
-      updateFilmstripCard(p);
-      maybeApplySimpleAutoNr(p, { push: false });
-      store.queueEdit(p.photo_id, { delayMs: 10, gestureId: nextGestureId("mode"), commitGesture: true });
-    });
-  }
-  els.stockFamilyBar?.addEventListener("click", (ev) => {
-    const b = ev.target.closest("[data-family]");
-    if (!b) return;
-    activeStockFamily = b.dataset.family;
-    syncStockFamilyFilter();
-  });
-  els.setStockFamilyBar?.addEventListener("click", (ev) => {
-    const b = ev.target.closest("[data-family]");
-    if (!b) return;
-    activeSettingsStockFamily = b.dataset.family;
-    syncSettingsStockFamilyFilter();
-  });
-
   // Group resets, HSL reset, rotate/flip
   for (const b of document.querySelectorAll("[data-reset-group]")) {
     b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); resetSection(b.dataset.resetGroup); });
@@ -5286,6 +5402,7 @@ function wireEvents() {
       cancelActivePhotoWarm();
       clearRoiOverlay();
       mediaCache.clearAll();
+    editedPrefetchInFlight.clear();
       await loadWorkspaceData({ preserveActive: true, keepProjectDialog: true });
     } catch (err) {
       showNoticeModal("Reset All Failed", err.message, "danger");
@@ -5391,6 +5508,7 @@ function wireEvents() {
       cancelActivePhotoWarm();
       clearRoiOverlay();
       mediaCache.clearAll();
+    editedPrefetchInFlight.clear();
       els.backendCrashBanner.hidden = true;
       await bootstrap();
     } catch (err) {

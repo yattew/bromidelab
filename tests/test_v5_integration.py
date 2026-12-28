@@ -354,7 +354,9 @@ class TestEndToEndV5(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertIn("boot_id", cfg)
         self.assertIsNone(cfg.get("session_token"))
-        self.assertGreaterEqual(len(cfg["stocks"]), 29)
+        self.assertGreaterEqual(len(cfg["stocks"]), 11)
+        self.assertIn("scanners", cfg)
+        self.assertEqual(len(cfg["scanners"]), 7)
         self.assertGreaterEqual(len(cfg["themes"]), 11)
         tok1 = "tok_test_window_1"
 
@@ -679,7 +681,7 @@ class TestCropCompareAndSteakLunchE2E(unittest.TestCase):
                 pid = p0["photo_id"]
                 crop_edits = {
                     **p0["state"]["edits"],
-                    "stock_id": "kodak_portra_400",
+                    "stock_id": "fine_portrait",
                     "crop_x": 0.1,
                     "crop_y": 0.35,
                     "crop_w": 0.8,

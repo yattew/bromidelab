@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "stock_id": "kodak_gold_200",
+  "display_name": "Kodak Gold 200",
+  "family": "c41",
+  "category": "Warm C-41",
+  "tagline": "Sunlit golden warmth, yellow-shifted foliage, classic consumer glow",
+  "swatches": [
+    "#e7a739",
+    "#5c8c58",
+    "#2d6d6f"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": 20.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.64,
+    0.66,
+    0.68
+  ],
+  "shoulder_onset_ev": 3.6,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.02
+    ],
+    [
+      0.1,
+      0.08
+    ],
+    [
+      0.25,
+      0.215
+    ],
+    [
+      0.5,
+      0.505
+    ],
+    [
+      0.75,
+      0.795
+    ],
+    [
+      0.88,
+      0.905
+    ],
+    [
+      1.0,
+      0.96
+    ]
+  ],
+  "shadows_hue_deg": 175.0,
+  "shadows_strength": 0.015,
+  "midtones_hue_deg": 60.0,
+  "midtones_strength": 0.01,
+  "highlights_hue_deg": 55.0,
+  "highlights_strength": 0.018,
+  "saturation_boost": 1.01,
+  "hue_rot_red_rad": 0.04,
+  "hue_rot_green_rad": -0.07,
+  "hue_rot_blue_rad": -0.03,
+  "chroma_band_scale": {
+    "yellow": 1.02,
+    "orange": 1.04,
+    "blue": 0.92
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 12.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

@@ -8,6 +8,7 @@ import threading
 import cv2
 
 from bromidelab.contracts import ComputeProfile
+from bromidelab.hardware import GpuProfile, set_gpu_profile
 
 try:
     import pyoidn
@@ -131,3 +132,42 @@ def probe_wgpu_adapter() -> str | None:
         return str(info.get("device") or info.get("backend_type") or "wgpu")
     except Exception:
         return None
+
+
+def probe_gpu_profile(*, register: bool = True) -> GpuProfile:
+    """Probe WGPU adapter capabilities and OIDN devices into a GpuProfile.
+
+    Never raises if ``wgpu`` or a GPU adapter is unavailable.
+    """
+    oidn_devices = tuple(detect_devices())
+    profile = GpuProfile(oidn_devices=oidn_devices)
+    try:
+        import wgpu  # type: ignore[import-not-found]
+
+        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        if adapter is not None:
+            info = dict(adapter.info) if getattr(adapter, "info", None) else {}
+            limits = dict(adapter.limits) if getattr(adapter, "limits", None) else {}
+            profile = GpuProfile(
+                available=True,
+                backend=str(info.get("backend_type") or "wgpu"),
+                device_name=str(info.get("device") or ""),
+                vendor=str(info.get("vendor") or ""),
+                device_type=str(info.get("adapter_type") or "unknown"),
+                max_storage_buffer_binding_size=int(
+                    limits.get("max-storage-buffer-binding-size")
+                    or limits.get("max_storage_buffer_binding_size")
+                    or 0
+                ),
+                max_buffer_size=int(
+                    limits.get("max-buffer-size")
+                    or limits.get("max_buffer_size")
+                    or 0
+                ),
+                oidn_devices=oidn_devices,
+            )
+    except Exception:
+        pass
+    if register:
+        set_gpu_profile(profile)
+    return profile

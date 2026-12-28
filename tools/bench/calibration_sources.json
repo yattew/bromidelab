@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "note": "Offline benchmark-only mapping between brand-free runtime emulsion/scanner IDs and corpus/datasheet sources. Never imported by src/bromidelab/.",
+  "emulsions": {
+    "gold_negative": {
+      "corpus_stock_id": "kodak_gold_200",
+      "datasheet_stock_name": "Gold200",
+      "curves_name": null,
+      "ssf_fallback": null,
+      "inspired_by": "Kodak Gold 200"
+    },
+    "fine_portrait": {
+      "corpus_stock_id": "kodak_portra_400",
+      "datasheet_stock_name": "Portra400",
+      "curves_name": null,
+      "ssf_fallback": null,
+      "inspired_by": "Kodak Portra 400"
+    },
+    "bare_tungsten": {
+      "corpus_stock_id": "cinestill_800t",
+      "datasheet_stock_name": "Vision3_500T",
+      "curves_name": "V3500T",
+      "ssf_fallback": null,
+      "inspired_by": "CineStill 800T"
+    },
+    "fine_chroma": {
+      "corpus_stock_id": "kodak_ektar_100",
+      "datasheet_stock_name": "Ektar100",
+      "curves_name": null,
+      "ssf_fallback": null,
+      "inspired_by": "Kodak Ektar 100"
+    },
+    "cool_portrait": {
+      "corpus_stock_id": "fujifilm_pro_400h",
+      "datasheet_stock_name": "Pro400H",
+      "curves_name": null,
+      "ssf_fallback": "Fujifilm400",
+      "inspired_by": "Fujifilm Pro 400H"
+    },
+    "neutral_slide": {
+      "corpus_stock_id": "fujifilm_provia_100f",
+      "datasheet_stock_name": "Provia100F",
+      "curves_name": null,
+      "ssf_fallback": "Fujifilm200",
+      "inspired_by": "Fujifilm Provia 100F"
+    },
+    "saturated_slide": {
+      "corpus_stock_id": "fujifilm_velvia_50",
+      "datasheet_stock_name": "Velvia50",
+      "curves_name": null,
+      "ssf_fallback": "Fujifilm200",
+      "inspired_by": "Fujifilm Velvia 50"
+    },
+    "cinema_tungsten": {
+      "corpus_stock_id": "kodak_vision3_500t",
+      "datasheet_stock_name": "Vision3_500T",
+      "curves_name": "V3500T",
+      "ssf_fallback": null,
+      "inspired_by": "Kodak Vision3 500T"
+    },
+    "classic_mono": {
+      "corpus_stock_id": "kodak_trix_400",
+      "datasheet_stock_name": null,
+      "curves_name": null,
+      "ssf_fallback": null,
+      "inspired_by": "Kodak Tri-X 400"
+    },
+    "neutral_panchromatic": {
+      "corpus_stock_id": "ilford_hp5_plus_400",
+      "datasheet_stock_name": null,
+      "curves_name": null,
+      "ssf_fallback": null,
+      "inspired_by": "Ilford HP5 Plus 400"
+    }
+  },
+  "scanners": {
+    "neutral": {
+      "paper_key": "neutral_scan",
+      "datasheet_relpath": null,
+      "hd_fallback_relpath": null,
+      "physical_source": "Direct Status M / linear density inversion"
+    },
+    "matte": {
+      "paper_key": "crystal_archive_type_ca",
+      "datasheet_relpath": "papers/CrystalArchiveTypeCA_paper.json",
+      "hd_fallback_relpath": "papers/CrystalArchiveDPII_paper.json",
+      "physical_source": "Fujicolor Crystal Archive Type CA (H&D fallback: DP II)"
+    },
+    "gloss": {
+      "paper_key": "crystal_archive_dp_ii",
+      "datasheet_relpath": "papers/CrystalArchiveDPII_paper.json",
+      "hd_fallback_relpath": null,
+      "physical_source": "Fujicolor Crystal Archive DP II"
+    },
+    "lustre": {
+      "paper_key": "endura_premier",
+      "datasheet_relpath": "papers/EnduraPremier_paper.json",
+      "hd_fallback_relpath": null,
+      "physical_source": "Kodak Endura Premier"
+    },
+    "warm_matte": {
+      "paper_key": "portra_endura",
+      "datasheet_relpath": "papers/PortraEndura_paper.json",
+      "hd_fallback_relpath": null,
+      "physical_source": "Kodak Portra Endura"
+    },
+    "cinema": {
+      "paper_key": "kodak_2393",
+      "datasheet_relpath": "films/Kodak2393_print_film.json",
+      "hd_fallback_relpath": null,
+      "physical_source": "Kodak Vision Premier 2393 Color Print Film"
+    },
+    "flat": {
+      "paper_key": "flat",
+      "datasheet_relpath": null,
+      "hd_fallback_relpath": null,
+      "physical_source": "Wide dynamic range base (bypasses shoulder and shadow lift)"
+    }
+  }
+}

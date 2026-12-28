@@ -156,6 +156,7 @@ def analyze_full_frame(
     cancel: CancelToken | None = None,
     orig_w: int | None = None,
     orig_h: int | None = None,
+    wgpu_backend: Any | None = None,
 ) -> FullFrameAnalysis:
     """Compute once-per-photo full-frame telemetry, noise floor, and unrotated dehaze context."""
     _check_cancel(cancel, "analyze")
@@ -163,7 +164,18 @@ def analyze_full_frame(
     full_w = int(orig_w) if orig_w is not None else w
     full_h = int(orig_h) if orig_h is not None else h
 
-    proxy = downsample_proxy(linear_rec2020, max_edge=1024)
+    proxy: np.ndarray | None = None
+    if wgpu_backend is not None and max(h, w) > 1024:
+        scale = 1024.0 / float(max(h, w))
+        pw = max(1, int(round(w * scale)))
+        ph = max(1, int(round(h * scale)))
+        from bromidelab.adapters.gpu_downsample import try_area_downsample_gpu
+
+        proxy = try_area_downsample_gpu(
+            linear_rec2020, pw, ph, wgpu_backend=wgpu_backend, cancel=cancel
+        )
+    if proxy is None:
+        proxy = downsample_proxy(linear_rec2020, max_edge=1024)
     _check_cancel(cancel, "analyze")
     noise_sigma = estimate_noise_sigma(proxy)
     _check_cancel(cancel, "analyze")
@@ -395,7 +407,7 @@ def render_job(
         else:
             effective_apply_crop = job.roi.apply_crop if job.roi is not None else job.apply_crop
     spec = get_stock_spec(edits.stock_id)
-    fb_w = film_base_weight(edits)
+    fb_w = film_base_weight(edits, spec)
     stage_ms: dict[str, float] = {}
 
     orig_w = int(analysis.orig_w or decoded.width)
@@ -493,7 +505,7 @@ def render_job(
             edits.chroma_nr > 1e-3
             or edits.luma_nr > 1e-3
             or edits.sharpening > 1e-3
-            or abs(effective_clarity(edits)) > 1e-3
+            or abs(effective_clarity(edits, spec)) > 1e-3
             or bloom_halation_active(edits)
             or abs(edits.dehaze) > 1e-3
         )
@@ -596,6 +608,7 @@ def render_job(
     patch = apply_linear_tone_recovery_and_dehaze(
         patch,
         edits,
+        spec=spec,
         veil_patch=veil_patch,
         t_patch=t_patch,
         veil_scale=veil_scale,
@@ -614,6 +627,7 @@ def render_job(
         film_base_w=fb_w,
         noise_sigma=noise_sigma,
         fast_mode=(job.kind != "export"),
+        spec=spec,
     )
     patch = apply_bloom_and_halation(patch, spec, edits, ref_width=ref_width)
     stage_ms["optics"] = round((time.perf_counter() - t0) * 1000.0, 2)
@@ -622,7 +636,7 @@ def render_job(
     t0 = time.perf_counter()
     _check_cancel(cancel, "film_sim")
     _emit_progress(on_progress, 0.74, "film_sim")
-    if job.kind != "export" and abs(effective_clarity(edits)) < 1e-3:
+    if job.kind != "export" and abs(effective_clarity(edits, spec)) < 1e-3:
         out_u8 = fast_film_sim(patch, spec, edits, film_base_w=fb_w)
         del patch
     else:
@@ -646,6 +660,7 @@ def render_job(
                 edits,
                 clarity_coarse=clarity_coarse,
                 strip_y0=sy0,
+                spec=spec,
             )
             srgb_graded = apply_color_and_grading(srgb_toned, spec, edits)
 

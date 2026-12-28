@@ -43,6 +43,8 @@ FLAG_PDAF = 4
 FLAG_HIGHLIGHT_RECOVERY = 8
 FLAG_DEFRINGE = 16
 FLAG_LATERAL_CA = 32
+FLAG_FBDD = 64
+HIGH_ISO_FBDD_THRESHOLD = 3200
 _DEFAULT_FLAGS_MASK = (
     FLAG_HOTPIXEL
     | FLAG_GREEN_EQ
@@ -60,7 +62,6 @@ _DEFAULT_DEFRINGE_EDGE_THRESH = 0.03
 
 # Buffer pool & tiling limits
 _MAX_POOLED_SLOTS = 4
-_LOW_RAM_THRESHOLD_GB = 16.5
 _LOW_RAM_SLOT_CAP_BYTES = 512_000_000
 _DEFAULT_SLOT_CAP_BYTES = 2_000_000_000
 _BYTES_PER_PIXEL_SLOT = 44  # raw(<=4) + 4*plane(16) + 2*out(24)
@@ -90,6 +91,7 @@ _PASS_NAMES = (
     "norm_wb_pass",
     "hotpixel_pass",
     "green_eq_pdaf_pass",
+    "bayer_fbdd_pass",
     "rcd_vh_pass",
     "rcd_green_pass",
     "rcd_diag_rb_pass",
@@ -104,11 +106,70 @@ def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
 
 def _is_low_ram_host() -> bool:
     try:
-        from bromidelab.hardware import detect_total_ram_gb
+        from bromidelab.hardware import is_low_ram_host
 
-        return detect_total_ram_gb() <= _LOW_RAM_THRESHOLD_GB
+        return is_low_ram_host()
     except Exception:
         return True
+
+
+def _pack_f16_pair_to_f32(a: float, b: float) -> float:
+    """Pack two float16 values into a float32 bit pattern for WGSL unpack2x16float."""
+    arr16 = np.array([a, b], dtype=np.float16)
+    return float(arr16.view(np.float32)[0])
+
+
+def _estimate_bayer_noise_sigmas(
+    raw_vis: np.ndarray,
+    pattern: tuple[int, int, int, int],
+    bl: tuple[float, float, float, float],
+    ir: tuple[float, float, float, float],
+    wb: tuple[float, float, float, float],
+    iso: int | None = None,
+) -> tuple[float, float, float]:
+    """Estimate per-channel (R, G, B) shadow noise sigma in post-WB normalized b_cfa units.
+
+    Uses a fast strided subsample and robust MAD of step-2 Bayer differences (< 1 ms on 24MP).
+    """
+    ch_sigmas: dict[int, list[float]] = {0: [], 1: [], 2: []}
+    h, w = int(raw_vis.shape[0]), int(raw_vis.shape[1])
+    step = 8 if max(h, w) >= 3000 else 4
+    if step % 2 != 0:
+        step += 1
+
+    try:
+        for ph in range(4):
+            py, px = divmod(ph, 2)
+            sub = raw_vis[py::step, px::step]
+            if sub.shape[0] < 4 or sub.shape[1] < 4:
+                continue
+            vals = (sub.astype(np.float32) - np.float32(bl[ph])) * np.float32(ir[ph] * wb[ph])
+            # Restrict to lower 65% to focus on shadow/midtone noise floor, not specular edges.
+            thresh = float(np.percentile(vals, 65))
+            dh = vals[:, 1:] - vals[:, :-1]
+            mask_h = (vals[:, 1:] <= thresh) & (vals[:, :-1] <= thresh)
+            samples = np.abs(dh[mask_h]) if np.any(mask_h) else np.abs(dh.ravel())
+            if samples.size < 8:
+                continue
+            mad = float(np.median(samples))
+            # 1.4826 / sqrt(2) converts MAD of pairwise differences to single-pixel sigma.
+            sigma = mad * 1.048356
+            if np.isfinite(sigma) and sigma > 0.0:
+                ch_sigmas[pattern[ph]].append(sigma)
+    except Exception:
+        pass
+
+    iso_f = float(iso) if (iso is not None and iso > 0) else 3200.0
+    base_fb = 0.004 * (iso_f / 3200.0) ** 0.7
+    out: list[float] = []
+    for c in range(3):
+        if ch_sigmas[c]:
+            s = float(np.median(ch_sigmas[c]))
+        else:
+            wb_c = float(np.mean([wb[ph] for ph in range(4) if pattern[ph] == c]))
+            s = base_fb * max(wb_c, 1.0)
+        out.append(float(np.clip(s, 1e-4, 0.25)))
+    return (out[0], out[1], out[2])
 
 
 def _safe_destroy(buf: Any) -> None:
@@ -205,6 +266,43 @@ def _is_pdaf_camera(model: str | None) -> bool:
     if any(tok in m for tok in _SONY_PDAF_MARKERS):
         return True
     return "sony" in m and "dslr-" not in m and _SONY_SHORT_PDAF_RE.search(m) is not None
+
+
+def _oriented_shape(h: int, w: int, flip: int) -> tuple[int, int]:
+    """Return final oriented (out_h, out_w) for LibRaw sizes.flip (0..7)."""
+    if flip in (4, 5, 6, 7):
+        return (w, h)
+    return (h, w)
+
+
+def _write_oriented_tile(
+    out: np.ndarray,
+    tile: np.ndarray,
+    full_h: int,
+    full_w: int,
+    cy0: int,
+    cy1: int,
+    cx0: int,
+    cx1: int,
+    flip: int,
+) -> None:
+    """Write an unflipped tile directly into its oriented slice of `out`."""
+    if flip == 1:
+        out[cy0:cy1, full_w - cx1 : full_w - cx0] = tile[:, ::-1]
+    elif flip == 2:
+        out[full_h - cy1 : full_h - cy0, cx0:cx1] = tile[::-1, :]
+    elif flip == 3:
+        out[full_h - cy1 : full_h - cy0, full_w - cx1 : full_w - cx0] = tile[::-1, ::-1]
+    elif flip == 4:
+        out[cx0:cx1, cy0:cy1] = tile.transpose(1, 0, 2)
+    elif flip == 5:
+        out[full_w - cx1 : full_w - cx0, cy0:cy1] = tile.transpose(1, 0, 2)[::-1, :]
+    elif flip == 6:
+        out[cx0:cx1, full_h - cy1 : full_h - cy0] = tile.transpose(1, 0, 2)[:, ::-1]
+    elif flip == 7:
+        out[full_w - cx1 : full_w - cx0, full_h - cy1 : full_h - cy0] = tile.transpose(1, 0, 2)[::-1, ::-1]
+    else:
+        out[cy0:cy1, cx0:cx1] = tile
 
 
 def _apply_flip(arr: np.ndarray, flip: int) -> np.ndarray:
@@ -615,9 +713,17 @@ class WgpuBayerDemosaic:
                 label="rcd_raw",
             )
             created["b_raw"] = b_raw
-            b_cfa = device.create_buffer(size=plane_bytes, usage=wgpu.BufferUsage.STORAGE, label="rcd_cfa")
+            b_cfa = device.create_buffer(
+                size=plane_bytes,
+                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
+                label="rcd_cfa",
+            )
             created["b_cfa"] = b_cfa
-            b_vh = device.create_buffer(size=plane_bytes, usage=wgpu.BufferUsage.STORAGE, label="rcd_vh")
+            b_vh = device.create_buffer(
+                size=plane_bytes,
+                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC,
+                label="rcd_vh",
+            )
             created["b_vh"] = b_vh
             b_green = device.create_buffer(size=plane_bytes, usage=wgpu.BufferUsage.STORAGE, label="rcd_green")
             created["b_green"] = b_green
@@ -659,6 +765,11 @@ class WgpuBayerDemosaic:
                     (3, b_vh),
                 ],
                 "green_eq_pdaf_pass": [
+                    (0, self._params_buf),
+                    (2, b_cfa),
+                    (3, b_vh),
+                ],
+                "bayer_fbdd_pass": [
                     (0, self._params_buf),
                     (2, b_cfa),
                     (3, b_vh),
@@ -795,14 +906,19 @@ class WgpuBayerDemosaic:
         enc = device.create_command_encoder(label="rcd_demosaic_enc")
         bind_groups = slot["bind_groups"]
         skip_pre_isp = (flags_mask & 7) == 0
+        run_fbdd = (flags_mask & FLAG_FBDD) != 0
         for ep in _PASS_NAMES:
             if skip_pre_isp and ep in ("hotpixel_pass", "green_eq_pdaf_pass"):
+                continue
+            if not run_fbdd and ep == "bayer_fbdd_pass":
                 continue
             cp = enc.begin_compute_pass(label=ep)
             cp.set_pipeline(self._pipelines[ep])
             cp.set_bind_group(0, bind_groups[ep])
             cp.dispatch_workgroups(dx, dy, 1)
             cp.end()
+            if run_fbdd and ep == "bayer_fbdd_pass":
+                enc.copy_buffer_to_buffer(slot["b_vh"], 0, slot["b_cfa"], 0, tile_w * tile_h * 4)
 
         enc.copy_buffer_to_buffer(slot["b_flags"], 0, slot["b_flags_stage"], 0, _FLAGS_BYTES)
         enc.copy_buffer_to_buffer(slot["b_out"], 0, slot["b_stage"], 0, out_bytes)
@@ -852,6 +968,8 @@ class WgpuBayerDemosaic:
         ca_coeffs: tuple[float, float] = (0.0, 0.0),
         camera_model: str | None = None,
         source_path: Path | str | None = None,
+        iso: int | None = None,
+        fbdd_strength: float | None = None,
     ) -> np.ndarray | tuple[np.ndarray, dict[str, float]] | None:
         """Attempt GPU RCD demosaicing on an open rawpy.RawPy handle.
 
@@ -897,6 +1015,15 @@ class WgpuBayerDemosaic:
             if ca_r != 0.0 or ca_b != 0.0:
                 eff_flags |= FLAG_LATERAL_CA
 
+            if fbdd_strength is None:
+                if iso is not None and iso >= HIGH_ISO_FBDD_THRESHOLD:
+                    # Smooth ramp from 0.65 at ISO 3200 to 1.0 at ISO 12800+.
+                    eff_fbdd = float(min(1.0, 0.65 + 0.35 * ((iso - 3200.0) / 9600.0)))
+                else:
+                    eff_fbdd = 0.0
+            else:
+                eff_fbdd = float(np.clip(fbdd_strength, 0.0, 1.0))
+
             npix = w * h
             out_bytes = npix * 3 * 4
             plane_bytes = npix * 4
@@ -908,9 +1035,20 @@ class WgpuBayerDemosaic:
             bl, ir, wb, sat_raw, sat_norm = _phase_metadata(raw, pattern)
             scale_f = float(scene_linear_scale)
             m = (cam_to_rec2020 * scale_f).astype(np.float32)
+            mat_g_w = 0.0
+            mat_b_w = 0.0
+            if eff_fbdd > 0.0:
+                eff_flags |= FLAG_FBDD
+                sigma_r, sigma_g, sigma_b = _estimate_bayer_noise_sigmas(
+                    cfa_u16, pattern, bl, ir, wb, iso=iso
+                )
+                mat_g_w = _pack_f16_pair_to_f32(eff_fbdd, sigma_r)
+                mat_b_w = _pack_f16_pair_to_f32(sigma_g, sigma_b)
+            else:
+                eff_flags &= ~FLAG_FBDD
             mat_r = (float(m[0, 0]), float(m[0, 1]), float(m[0, 2]), scale_f)
-            mat_g = (float(m[1, 0]), float(m[1, 1]), float(m[1, 2]), 0.0)
-            mat_b = (float(m[2, 0]), float(m[2, 1]), float(m[2, 2]), 0.0)
+            mat_g = (float(m[1, 0]), float(m[1, 1]), float(m[1, 2]), mat_g_w)
+            mat_b = (float(m[2, 0]), float(m[2, 1]), float(m[2, 2]), mat_b_w)
             ca_params = (ca_r, ca_b, _DEFAULT_DEFRINGE_STRENGTH, _DEFAULT_DEFRINGE_EDGE_THRESH)
         except CancelledError:
             raise
@@ -1013,7 +1151,8 @@ class WgpuBayerDemosaic:
             log.debug("Computed tile step %dx%d too small for %dx%d; falling back.", step_x, step_y, w, h)
             return None
 
-        full_unflipped = np.empty((h, w, 3), dtype=np.float32)
+        out_h, out_w = _oriented_shape(h, w, flip)
+        out_arr = np.empty((out_h, out_w, 3), dtype=np.float32)
         total_upload_ms = 0.0
         total_gpu_readback_ms = 0.0
         for cy0 in range(0, h, step_y):
@@ -1068,11 +1207,10 @@ class WgpuBayerDemosaic:
                         self._inflight = max(0, self._inflight - 1)
                 if tile_arr is None:
                     return None
-                full_unflipped[cy0:cy1, cx0:cx1] = tile_arr
+                _write_oriented_tile(out_arr, tile_arr, h, w, cy0, cy1, cx0, cx1, flip)
                 total_upload_ms += up_ms
                 total_gpu_readback_ms += gr_ms
 
-        out_arr = _apply_flip(full_unflipped, flip)
         with self._lock:
             self._consecutive_errors = 0
             self._retry_after_mono = 0.0
@@ -1166,6 +1304,8 @@ def try_decode_bayer_gpu(
     ca_coeffs: tuple[float, float] = (0.0, 0.0),
     camera_model: str | None = None,
     source_path: Path | str | None = None,
+    iso: int | None = None,
+    fbdd_strength: float | None = None,
 ) -> np.ndarray | tuple[np.ndarray, dict[str, float]] | None:
     """Convenience entry point to run GPU RCD Bayer demosaicing with safe fallback."""
     demosaicer = get_gpu_demosaic(wgpu_backend=wgpu_backend)
@@ -1180,4 +1320,6 @@ def try_decode_bayer_gpu(
         ca_coeffs=ca_coeffs,
         camera_model=camera_model,
         source_path=source_path,
+        iso=iso,
+        fbdd_strength=fbdd_strength,
     )

@@ -24,13 +24,20 @@ from bromidelab.models import (
     HSL_BANDS,
     STOCK_SPECS,
     AppSettings,
+    CurveDomain,
     EditParams,
+    FilmBaseProfile,
     FilmStockSpec,
     HslBandAdjust,
     PhotoState,
     SceneTelemetry,
     ThemeColors,
     ThemeSpec,
+    get_curve_domain,
+    get_film_base_profile,
+    get_preset_version,
+    get_stocks_content_hash,
+    reload_stock_specs,
 )
 
 __all__ = [
@@ -38,13 +45,20 @@ __all__ = [
     "HSL_BANDS",
     "STOCK_SPECS",
     "AppSettings",
+    "CurveDomain",
     "EditParams",
+    "FilmBaseProfile",
     "FilmStockSpec",
     "HslBandAdjust",
     "PhotoState",
     "SceneTelemetry",
     "ThemeColors",
     "ThemeSpec",
+    "get_curve_domain",
+    "get_film_base_profile",
+    "get_preset_version",
+    "get_stocks_content_hash",
+    "reload_stock_specs",
     "STAGE_PIPELINE_VERSION",
     "PREVIEW_QUALITY_EDGES",
     "RAW_EXTENSIONS",
@@ -83,7 +97,7 @@ __all__ = [
 ]
 
 # Bump whenever any atomic pipeline stage changes output semantics.
-STAGE_PIPELINE_VERSION = "v5.5.0"
+STAGE_PIPELINE_VERSION = "v5.7.0"
 
 PREVIEW_QUALITY_EDGES: dict[str, int] = {
     "low": 960,
@@ -330,11 +344,17 @@ def build_cache_key(
     tile: TileSpec | None = None,
     apply_crop: bool = True,
     stage_ver: str = STAGE_PIPELINE_VERSION,
-    plugin_ver: str = "default",
+    plugin_ver: str | None = None,
     fmt: str = "jpeg",
     fmt_quality: int = 92,
 ) -> str:
     """Orchestrator-side single source of truth for immutable versioned cache keys."""
+    if plugin_ver is None:
+        plugin_ver = (
+            "base"
+            if kind in ("decode_info", "warm_base")
+            else f"stocks-{get_stocks_content_hash()}"
+        )
     if kind in ("decode_info", "warm_base"):
         key_edits: Any = None
     elif kind == "original_preview":

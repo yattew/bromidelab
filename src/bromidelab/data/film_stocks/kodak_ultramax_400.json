@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "stock_id": "kodak_ultramax_400",
+  "display_name": "Kodak UltraMax 400",
+  "family": "c41",
+  "category": "Vibrant C-41",
+  "tagline": "Punchy T-grain contrast, bold reds & cyan-blues, lively street pop",
+  "swatches": [
+    "#e06743",
+    "#4998c9",
+    "#2c615b"
+  ],
+  "is_monochrome": false,
+  "mono_weights": [
+    0.2627,
+    0.678,
+    0.0593
+  ],
+  "native_wb_shift_k": 45.0,
+  "native_tint_shift": 0.0,
+  "gamma_rgb": [
+    0.68,
+    0.69,
+    0.71
+  ],
+  "shoulder_onset_ev": 3.8,
+  "tone_curve_nodes": [
+    [
+      0.0,
+      0.018
+    ],
+    [
+      0.1,
+      0.085
+    ],
+    [
+      0.25,
+      0.235
+    ],
+    [
+      0.5,
+      0.525
+    ],
+    [
+      0.75,
+      0.805
+    ],
+    [
+      0.9,
+      0.925
+    ],
+    [
+      1.0,
+      0.975
+    ]
+  ],
+  "shadows_hue_deg": 162.0,
+  "shadows_strength": 0.024,
+  "midtones_hue_deg": 52.0,
+  "midtones_strength": 0.009,
+  "highlights_hue_deg": 50.0,
+  "highlights_strength": 0.016,
+  "saturation_boost": 1.07,
+  "hue_rot_red_rad": 0.025,
+  "hue_rot_green_rad": 0.01,
+  "hue_rot_blue_rad": -0.02,
+  "chroma_band_scale": {
+    "red": 1.14,
+    "blue": 1.12,
+    "orange": 1.08,
+    "yellow": 1.06
+  },
+  "channel_mix_matrix": null,
+  "default_halation": 10.0,
+  "default_halation_thresh": 55.0,
+  "default_halation_spread": 50.0,
+  "film_base_overrides": {}
+}

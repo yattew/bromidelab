@@ -142,9 +142,9 @@ class TestWgpuLockAndConcurrency(unittest.TestCase):
             _assert_unlocked(clarity_lock_free)
             return clar_g
 
-        def _wrapped_luts(spec, edits, mod_w):
+        def _wrapped_luts(spec, edits, mod_w, **_kw):
             _assert_unlocked(lut_lock_free)
-            return real_get_float_luts(spec, edits, mod_w)
+            return real_get_float_luts(spec, edits, mod_w, **_kw)
 
         kwargs = _make_render_kwargs(
             photo_id="p_lock",
@@ -198,7 +198,7 @@ class TestWgpuLockAndConcurrency(unittest.TestCase):
 
         # Also test same-key concurrent miss race (both threads share bh_key, clarity_key, lut_key).
         shared_edits = EditParams(
-            stock_id="portra400",
+            stock_id="kodak_portra_400",
             sharpening=20.0,
             bloom=12.0,
             dehaze=10.0,
@@ -308,7 +308,10 @@ class TestCircuitBreakers(unittest.TestCase):
 
 class TestMemorySizingAndTrimming(unittest.TestCase):
     def test_vram_default_scales_by_host_ram(self) -> None:
-        with patch("bromidelab.hardware.detect_total_ram_gb", return_value=16.0):
+        with (
+            patch("bromidelab.hardware.is_low_ram_host", return_value=True),
+            patch("bromidelab.adapters.wgpu_backend.is_low_ram_host", return_value=True),
+        ):
             low = WgpuRenderBackend()
             low_dem = WgpuBayerDemosaic()
         self.assertEqual(low._max_vram_bytes, 256_000_000)
@@ -317,7 +320,10 @@ class TestMemorySizingAndTrimming(unittest.TestCase):
         self.assertEqual(low._clarity_bufs.max_bytes, 8_000_000)
         self.assertTrue(low_dem._low_ram_host)
 
-        with patch("bromidelab.hardware.detect_total_ram_gb", return_value=32.0):
+        with (
+            patch("bromidelab.hardware.is_low_ram_host", return_value=False),
+            patch("bromidelab.adapters.wgpu_backend.is_low_ram_host", return_value=False),
+        ):
             high = WgpuRenderBackend()
             high_dem = WgpuBayerDemosaic()
         self.assertEqual(high._max_vram_bytes, 512_000_000)
@@ -651,9 +657,9 @@ class TestReviewFixes(unittest.TestCase):
                 stage[0] = max(stage[0], 1)
                 return bh_d
 
-            def _wrapped_luts(spec, edits, mod_w):
+            def _wrapped_luts(spec, edits, mod_w, **_kw):
                 stage[0] = max(stage[0], 2)
-                return real_get_float_luts(spec, edits, mod_w)
+                return real_get_float_luts(spec, edits, mod_w, **_kw)
 
             def _clar_fn():
                 stage[0] = max(stage[0], 3)

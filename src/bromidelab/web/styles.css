@@ -470,10 +470,6 @@ html.is-electron-win .topbar .backpressure-pill {
   .canvas-topbar .segmented::before {
     border-radius: 3px;
   }
-  .film-mode-bar:has([data-film-mode="film_base"].active)::before {
-    background: var(--teal-dim);
-    box-shadow: inset 0 0 0 1px var(--teal-border);
-  }
   .curve-channel-bar:has([data-curve-ch="r"].active)::before {
     box-shadow: inset 0 0 0 1px color-mix(in oklab, #ef5a4f 68%, transparent);
   }
@@ -484,15 +480,12 @@ html.is-electron-win .topbar .backpressure-pill {
     box-shadow: inset 0 0 0 1px color-mix(in oklab, #4f95ff 68%, transparent);
   }
   .segmented > .seg-btn,
-  .stock-family-bar > .seg-btn,
   .grade-tabs > .seg-btn {
     position: relative;
     z-index: 1;
   }
   .segmented > .seg-btn.active,
-  .stock-family-bar > .seg-btn.active,
-  .grade-tabs > .seg-btn.active,
-  .film-core .film-mode-bar > .seg-btn[data-film-mode="film_base"].active {
+  .grade-tabs > .seg-btn.active {
     anchor-name: --seg-active;
     background: transparent;
     box-shadow: none;
@@ -1401,7 +1394,7 @@ progress.loading-spinner:indeterminate {
   font-variant-numeric: tabular-nums;
 }
 
-/* Right Develop Rail: Histogram + Core Film Sim Cards + Accordion */
+/* Right Develop Rail: Histogram + Film Emulsion Core + Accordion */
 .hist-card {
   background: var(--bg-card);
   border: 1px solid var(--border);
@@ -1492,38 +1485,6 @@ progress.loading-spinner:indeterminate {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.film-mode-bar .seg-btn {
-  font-size: 11px;
-}
-.film-mode-bar .seg-btn[data-film-mode="film_base"].active {
-  color: var(--teal);
-  background: var(--teal-dim);
-  box-shadow: inset 0 0 0 1px var(--teal-border);
-}
-.film-core.film-base-mode .stock-card.active {
-  border-color: var(--teal);
-  background: var(--teal-dim);
-}
-.stock-family-bar {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  block-size: 24px;
-  gap: 2px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  padding: 2px;
-}
-.stock-family-bar .seg-btn {
-  flex: 1 1 auto;
-  block-size: 18px;
-  padding-block: 0;
-  padding-inline: 6px;
-  font-size: 10.5px;
-  line-height: 1;
-  border-radius: 3px;
-}
 .stock-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1535,6 +1496,52 @@ progress.loading-spinner:indeterminate {
   align-content: start;
 }
 .stock-card[hidden] { display: none; }
+.scanner-wrap[hidden] { display: none; }
+.scanner-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 2px;
+}
+.scanner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.scanner-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.scanner-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 2px;
+}
+.scanner-bar .seg-btn {
+  flex: 1 1 auto;
+  min-inline-size: fit-content;
+  min-block-size: 24px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  line-height: 1.15;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+#activeStockPill {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 280px;
+}
 .stock-card {
   cursor: pointer;
   background: var(--bg-input);
@@ -2796,7 +2803,7 @@ html[data-mode="simple"] .accordion .acc-body {
   gap: 6px;
 }
 
-/* Enabled Film Simulations Settings Card */
+/* Enabled Film Emulsion Core Settings Card */
 .settings-head-actions {
   display: flex;
   align-items: center;
@@ -3356,6 +3363,9 @@ html[data-transparent="true"] dialog[open] {
   gap: 6px 14px;
   margin: 0;
 }
+.runtime-info-grid > .runtime-info-item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 @media (max-width: 560px) {
   .runtime-info-grid {
     grid-template-columns: 1fr;
@@ -3733,8 +3743,5 @@ input[type="checkbox"][switch].is-switch-fallback:disabled {
 .exp-progress-wrap #expStatusText {
   flex: 1 1 auto;
   min-inline-size: 120px;
-}
-.sb-film-base {
-  color: var(--teal);
 }
 

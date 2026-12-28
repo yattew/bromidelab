@@ -1,0 +1,68 @@
+{
+  "schema_version": 2,
+  "emulsion_id": "classic_mono",
+  "display_name": "Classic Mono",
+  "family": "bw",
+  "process": "bw_panchromatic",
+  "tagline": "Bold cubic-grain contrast, deep blacks and sparkling highlights",
+  "category": "B&W Classic",
+  "swatches": [
+    "#e4e0d8",
+    "#7e7a72",
+    "#1c1a17"
+  ],
+  "is_monochrome": true,
+  "default_scanner": "neutral",
+  "remjet": false,
+  "tungsten_balanced": false,
+  "calibrated": true,
+  "bw_config": {
+    "mono_weights": [
+      0.27,
+      0.34,
+      0.39
+    ],
+    "gamma": 1.12,
+    "toe_softness": 0.18,
+    "shoulder_knee": 0.72,
+    "dmax": 2.45,
+    "dmin": 0.06,
+    "tint_rgb": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "physics_params": {
+    "ev_offset": -0.06,
+    "wb_shift_r_log": 0.0,
+    "wb_shift_b_log": 0.0,
+    "dir_strength": 0.0,
+    "dir_green_to_red": 0.0,
+    "paper_blend": 0.0,
+    "paper_gamma": 1.0,
+    "neg_gamma_scale": 1.06,
+    "dmin_shadow_floor": 0.0015,
+    "tone_contrast": 0.13,
+    "black_lift": 0.0,
+    "warmth_b": 0.0
+  },
+  "halation": {
+    "amount": 0.0,
+    "threshold": 55.0,
+    "spread": 50.0,
+    "tint_rgb": [
+      1.0,
+      1.0,
+      1.0
+    ]
+  },
+  "film_base": {
+    "enabled": false,
+    "dmin_rgb": [
+      0.012,
+      0.012,
+      0.012
+    ]
+  }
+}

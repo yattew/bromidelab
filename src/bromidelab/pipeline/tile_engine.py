@@ -20,7 +20,7 @@ from bromidelab.adapters.denoiser import DenoiserPort, make_denoiser
 from bromidelab.adapters.gpu_bloom import try_compute_bloom_halation_delta_gpu
 from bromidelab.contracts import JobSpec, oriented_dimensions
 from bromidelab.hardware import get_hardware_profile
-from bromidelab.models import get_stock_spec
+from bromidelab.models import get_stock_spec, get_stocks_content_hash
 from bromidelab.pipeline.context import (
     CancelToken,
     DecodedSource,
@@ -531,6 +531,9 @@ def _make_bh_key(
     return (
         photo_id,
         src_fp_token,
+        get_stocks_content_hash(),
+        str(edits.stock_id),
+        str(edits.scanner_id or ""),
         int(level),
         bool(flip_h),
         _norm_rot90(rotate_90),
@@ -538,6 +541,7 @@ def _make_bh_key(
         q(edits.wb_tint),
         q(edits.exposure_ev),
         edits.stock_id,
+        str(edits.scanner_id or ""),
         q(edits.stock_strength),
         str(edits.film_mode),
         q(edits.highlights),
@@ -592,6 +596,8 @@ def _get_level_frame(
     native_w: int,
     native_h: int,
     tile_cache: TileIntermediateCache | None,
+    wgpu_backend: Any | None = None,
+    cancel: CancelToken | None = None,
 ) -> tuple[np.ndarray, bool]:
     """Return (oriented_level_frame, is_proxy) at exact (native_w >> level, native_h >> level)."""
     norm_rot90 = _norm_rot90(rotate_90)
@@ -613,14 +619,22 @@ def _get_level_frame(
     if src_unoriented.shape[1] == uw and src_unoriented.shape[0] == uh:
         return _orient_2d_or_3d(src_unoriented, flip_h, norm_rot90), is_proxy
 
-    down = np.ascontiguousarray(
-        cv2.resize(
-            np.ascontiguousarray(src_unoriented, dtype=np.float32),
-            (uw, uh),
-            interpolation=cv2.INTER_AREA,
-        ),
-        dtype=np.float32,
-    )
+    down: np.ndarray | None = None
+    if wgpu_backend is not None:
+        from bromidelab.adapters.gpu_downsample import try_area_downsample_gpu
+
+        down = try_area_downsample_gpu(
+            src_unoriented, uw, uh, wgpu_backend=wgpu_backend, cancel=cancel
+        )
+    if down is None:
+        down = np.ascontiguousarray(
+            cv2.resize(
+                np.ascontiguousarray(src_unoriented, dtype=np.float32),
+                (uw, uh),
+                interpolation=cv2.INTER_AREA,
+            ),
+            dtype=np.float32,
+        )
     if lv >= 1 and tile_cache is not None:
         down = tile_cache.put_level2(lkey, down)
     return _orient_2d_or_3d(down, flip_h, norm_rot90), is_proxy
@@ -666,7 +680,15 @@ def _get_or_compute_bh_delta(
                 if (frame.flags.c_contiguous and frame.dtype == np.float32)
                 else np.ascontiguousarray(frame, dtype=np.float32)
             )
-            coarse = cv2.resize(src, (cw, ch), interpolation=cv2.INTER_AREA)
+            coarse: np.ndarray | None = None
+            if wgpu_backend is not None:
+                from bromidelab.adapters.gpu_downsample import try_area_downsample_gpu
+
+                coarse = try_area_downsample_gpu(
+                    src, cw, ch, wgpu_backend=wgpu_backend, cancel=cancel
+                )
+            if coarse is None:
+                coarse = cv2.resize(src, (cw, ch), interpolation=cv2.INTER_AREA)
             if coarse.dtype != np.float32 or not coarse.flags.c_contiguous:
                 coarse = np.ascontiguousarray(coarse, dtype=np.float32)
         ch, cw = int(coarse.shape[0]), int(coarse.shape[1])
@@ -681,6 +703,7 @@ def _get_or_compute_bh_delta(
         coarse_toned = apply_linear_tone_recovery_and_dehaze(
             coarse_wb,
             edits,
+            spec=spec,
             veil_patch=veil_c,
             t_patch=t_c,
             veil_scale=veil_scale,
@@ -803,6 +826,7 @@ def _get_or_compute_clarity_grid(
         coarse_lin_in = apply_linear_tone_recovery_and_dehaze(
             coarse_frame * wb_gains,
             edits,
+            spec=spec,
             veil_patch=veil_c,
             t_patch=t_c,
             veil_scale=veil_scale,
@@ -835,15 +859,28 @@ def _get_or_compute_clarity_grid(
             edits,
             clarity_coarse=None,
             skip_clarity=True,
+            spec=spec,
         )
         luma_c = (
             np.float32(0.2126) * coarse_toned[..., 0]
             + np.float32(0.7152) * coarse_toned[..., 1]
             + np.float32(0.0722) * coarse_toned[..., 2]
         )
-        luma_blur_c = gaussian_filter(luma_c, sigma=sigma_clar / float(step), mode="reflect").astype(
-            np.float32
-        )
+        sigma_eff = sigma_clar / float(step)
+        luma_blur_c = None
+        if wgpu_backend is not None:
+            from bromidelab.adapters.gpu_clarity import try_clarity_gaussian_gpu
+
+            luma_blur_c = try_clarity_gaussian_gpu(
+                luma_c,
+                sigma_eff,
+                wgpu_backend=wgpu_backend,
+                cancel=cancel,
+            )
+        if luma_blur_c is None:
+            luma_blur_c = gaussian_filter(luma_c, sigma=sigma_eff, mode="reflect").astype(
+                np.float32
+            )
         return luma_blur_c, h, w
 
     if tile_cache is not None:
@@ -924,6 +961,9 @@ def _make_lin_core_key(
     return (
         photo_id,
         src_fp_token,
+        get_stocks_content_hash(),
+        str(edits.stock_id),
+        str(edits.scanner_id or ""),
         int(level),
         bool(flip_h),
         int(norm_rot90),
@@ -979,7 +1019,7 @@ def render_tile(
     edits = job.edits
     tile = job.tile
     spec = get_stock_spec(edits.stock_id)
-    mod_w = film_base_weight(edits)
+    mod_w = film_base_weight(edits, spec)
     noise_sigma = float(analysis.noise_sigma)
     src_fp_token = job.source_fp.token()
     stage_ms: dict[str, float] = {
@@ -1010,6 +1050,8 @@ def render_tile(
         native_w=native_w,
         native_h=native_h,
         tile_cache=tile_cache,
+        wgpu_backend=render_backend,
+        cancel=cancel,
     )
     h, w = int(frame.shape[0]), int(frame.shape[1])
     x0, y0, x1, y1 = compute_tile_bounds(w, h, tile.tx, tile.ty, tile.tile_size)
@@ -1046,7 +1088,7 @@ def render_tile(
     post_optics_key = _make_post_optics_key(lin_core_key, edits)
 
     needs_dehaze_maps = (
-        abs(edits.dehaze) > 1e-3 or has_bh or abs(effective_clarity(edits)) >= 1e-3
+        abs(edits.dehaze) > 1e-3 or has_bh or abs(effective_clarity(edits, spec)) >= 1e-3
     )
     veil_oriented = (
         _orient_2d_or_3d(analysis.dehaze_veil, edits.flip_h, edits.rotate_90)
@@ -1061,7 +1103,7 @@ def render_tile(
     stage_ms["roi_quality"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ---- Optional fused WebGPU (wgpu) Island C path ----
-    has_clarity = abs(effective_clarity(edits)) > 1e-3
+    has_clarity = abs(effective_clarity(edits, spec)) > 1e-3
     chroma_sigmas: tuple[float, float] | None = None
 
     def _get_chroma_sigmas() -> tuple[float, float] | None:

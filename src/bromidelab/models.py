@@ -1,11 +1,46 @@
 """Data models for grain-free photochemical film simulations, Lightroom develop params, and state."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+import hashlib
+import json
+import logging
 import math
+import os
+from pathlib import Path
 import re
-from typing import Literal, get_args
+import threading
+from typing import Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+logger = logging.getLogger(__name__)
+
+_DEFAULT_STOCKS_DIR = Path(__file__).resolve().parent / "data" / "film_stocks"
+_DEFAULT_EMULSIONS_DIR = Path(__file__).resolve().parent / "data" / "emulsions"
+_DEFAULT_SCANNERS_DIR = Path(__file__).resolve().parent / "data" / "scanners"
+
+_CANONICAL_EMULSION_ORDER: tuple[str, ...] = (
+    "neutral",
+    "gold_negative",
+    "fine_portrait",
+    "bare_tungsten",
+    "fine_chroma",
+    "cool_portrait",
+    "neutral_slide",
+    "saturated_slide",
+    "cinema_tungsten",
+    "classic_mono",
+    "neutral_panchromatic",
+)
+_CANONICAL_SCANNER_ORDER: tuple[str, ...] = (
+    "neutral",
+    "flat",
+    "matte",
+    "gloss",
+    "lustre",
+    "warm_matte",
+    "cinema",
+)
 
 HSL_BANDS: tuple[str, ...] = (
     "red",
@@ -27,31 +62,121 @@ DEFAULT_CURVE_POINTS: list[tuple[float, float]] = [
 ]
 
 
-class FilmStockSpec(BaseModel):
-    """Calibrated grain-free photochemical parameters grounded in docs/film_stock_simulation_spec.md."""
+class CurveDomain(BaseModel):
+    """Domain mapping normalized film tone-curve x in [0..1] to linear scene light."""
 
-    stock_id: str = "kodak_gold_200"
-    display_name: str = "Kodak Gold 200"
+    model_config = ConfigDict(frozen=True)
+
+    domain_mode: Literal["srgb_oetf", "ev_midgray_pw", "ev_linear"] = "srgb_oetf"
+    fb_knee_srgb: float = 0.78
+    min_ev: float = -4.5
+    max_ev: float = 2.474
+    shoulder_headroom_min_ev: float = 0.5
+    midgray_lin: float = 0.18
+
+
+class FilmBaseProfile(BaseModel):
+    """Shared film-base adaptation constants matching photochemical kernels and WGSL."""
+
+    model_config = ConfigDict(frozen=True)
+
+    weight_floor: float = 0.35
+    weight_span: float = 0.65
+    wb_damp_strong: float = 0.28
+    wb_damp_mild: float = 0.15
+    wb_strong_threshold_k: float = 200.0
+    tint_damp: float = 0.35
+    shadow_lift_pts: float = 32.0
+    shadow_upper_delta: float = 0.14
+    white_pull_pts: float = 14.0
+    shoulder_target_ev: float = 5.8
+    shoulder_blend: float = 0.55
+    gamma_rel_damp: float = 0.32
+    toe_lift_gain: float = 0.58
+    toe_lift_power: float = 1.8
+    mid_lift_gain: float = 0.032
+    mid_lift_power: float = 2.6
+    clarity_boost_pts: float = 14.0
+    clarity_shadow_edge0: float = 0.06
+    clarity_shadow_edge1: float = 0.22
+    sharp_gain_mult: float = 0.48
+    sharp_gain_add: float = 0.22
+    sharp_noise_mult_add: float = 0.42
+    sharp_thr_add: float = 0.0018
+    sharp_acuity_add: float = 0.16
+    hue_rot_damp: float = 0.22
+    desat_band_recover: float = 0.48
+    vib_gain: float = 0.25
+    vib_chroma_decay: float = 0.115
+    vib_skin_damp: float = 0.76
+    sat_micro_gain: float = 0.03
+    chroma_knee: float = 0.22
+    chroma_knee_damp: float = 0.35
+    tint_damp_shadows: float = 0.65
+    tint_damp_midtones: float = 0.50
+    tint_damp_highlights: float = 0.45
+
+
+class ScannerSpec(BaseModel):
+    """Generic scanner or optical print paper profile loaded from JSON."""
+
+    schema_version: int = 2
+    scanner_id: str
+    display_name: str
+    tagline: str = ""
+    mode: Literal["direct", "film_base", "optical_print", "direct_scan", "optical_paper", "optical_print_film"] = "direct"
+    compatible_processes: list[str] = Field(default_factory=list)
+    default_paper_blend: float = 0.0
+    gamma_mult: float = 1.0
+    shadow_floor_add: float = 0.0
+    toe_depth: float = 0.0
+    shoulder_soft: float = 0.0
+    shadow_tint_ab: tuple[float, float] = (0.0, 0.0)
+    highlight_tint_ab: tuple[float, float] = (0.0, 0.0)
+    tone_shift_for_non_neg: dict[str, float] = Field(
+        default_factory=lambda: {"contrast": 1.0, "black_lift": 0.0, "warmth_b": 0.0}
+    )
+
+
+class FilmStockSpec(BaseModel):
+    """Calibrated grain-free photochemical parameters loaded from JSON preset files."""
+
+    schema_version: int = 1
+    stock_id: str = "neutral"
+    display_name: str = "Camera Neutral"
     family: str = "c41"  # base | c41 | slide | cinema | creative | bw
     category: str = "Warm C-41"
-    tagline: str = "Golden highlights, lush greens, subtle teal shadows"
+    tagline: str = "Faithful neutral rendering"
     swatches: tuple[str, str, str] = ("#e6a83a", "#4e8a6b", "#2d646b")
     is_monochrome: bool = False
     mono_weights: tuple[float, float, float] = (0.2627, 0.6780, 0.0593)
+
+    # Phase 4 physics emulsion metadata (optional for legacy JSON presets)
+    engine: Literal["legacy", "physics"] = "legacy"
+    process: str | None = None
+    default_scanner: str | None = None
+    remjet: bool = False
+    tungsten_balanced: bool = False
+    calibrated: bool = False
+    physics_params: dict[str, float] | None = None
+    bw_config: dict[str, Any] | None = None
+    film_base: dict[str, Any] | None = None
 
     native_wb_shift_k: float = 0.0
     native_tint_shift: float = 0.0
     gamma_rgb: tuple[float, float, float] = (0.64, 0.66, 0.68)
     shoulder_onset_ev: float = 3.6
-    tone_curve_nodes: list[tuple[float, float]] = [
-        (0.0, 0.02),
-        (0.10, 0.07),
-        (0.25, 0.215),
-        (0.50, 0.505),
-        (0.75, 0.795),
-        (0.88, 0.905),
-        (1.0, 0.96),
-    ]
+    tone_curve_nodes: list[tuple[float, float]] = Field(
+        default_factory=lambda: [
+            (0.0, 0.02),
+            (0.10, 0.07),
+            (0.25, 0.215),
+            (0.50, 0.505),
+            (0.75, 0.795),
+            (0.88, 0.905),
+            (1.0, 0.96),
+        ]
+    )
     shadows_hue_deg: float = 175.0
     shadows_strength: float = 0.015
     midtones_hue_deg: float = 60.0
@@ -68,1006 +193,370 @@ class FilmStockSpec(BaseModel):
         tuple[float, float, float],
         tuple[float, float, float],
     ] | None = None
-    halation_threshold_lin: float = 1.4
-    halation_strength: float = 0.12
-    halation_radius_pct: float = 0.65
-    halation_rgb_weights: tuple[float, float, float] = (1.0, 0.32, 0.08)
     default_halation: float = 12.0
     default_halation_thresh: float = 55.0
     default_halation_spread: float = 50.0
-    bloom_strength: float = 0.0
-    bloom_radius_pct: float = 2.0
+    film_base_overrides: dict[str, float] = Field(default_factory=dict)
+
+    @field_validator("tone_curve_nodes")
+    @classmethod
+    def _validate_tone_curve_nodes(cls, nodes: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        if len(nodes) < 2:
+            raise ValueError("tone_curve_nodes must contain at least 2 points")
+        prev_x = -1.0
+        for idx, (x, y) in enumerate(nodes):
+            if not (math.isfinite(x) and math.isfinite(y)):
+                raise ValueError(f"tone_curve_nodes[{idx}] contains non-finite value: {(x, y)!r}")
+            if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+                raise ValueError(f"tone_curve_nodes[{idx}] out of [0.0, 1.0]: {(x, y)!r}")
+            if x <= prev_x:
+                raise ValueError(f"tone_curve_nodes must be strictly ascending in x (at index {idx}: {x} <= {prev_x})")
+            prev_x = x
+        return nodes
+
+    @field_validator("channel_mix_matrix")
+    @classmethod
+    def _validate_channel_mix_matrix(
+        cls,
+        matrix: tuple[
+            tuple[float, float, float],
+            tuple[float, float, float],
+            tuple[float, float, float],
+        ] | None,
+    ):
+        if matrix is None:
+            return None
+        for r_idx, row in enumerate(matrix):
+            for c_idx, val in enumerate(row):
+                if not math.isfinite(val):
+                    raise ValueError(f"channel_mix_matrix[{r_idx}][{c_idx}] is not finite: {val!r}")
+            row_sum = sum(row)
+            if abs(row_sum - 1.0) > 0.02:
+                logger.warning(
+                    "channel_mix_matrix row %d sum %.6f deviates > 0.02 from 1.0",
+                    r_idx,
+                    row_sum,
+                )
+        return matrix
+
+    @field_validator("film_base_overrides")
+    @classmethod
+    def _validate_film_base_overrides(cls, overrides: dict[str, float]) -> dict[str, float]:
+        valid_fields = FilmBaseProfile.model_fields
+        for key, val in overrides.items():
+            if key not in valid_fields:
+                raise ValueError(f"Unknown film_base_overrides field: {key!r}")
+            if not math.isfinite(val):
+                raise ValueError(f"film_base_overrides[{key!r}] must be finite, got {val!r}")
+        return overrides
 
 
-STOCK_SPECS: dict[str, FilmStockSpec] = {
-    "neutral": FilmStockSpec(
-        stock_id="neutral",
-        display_name="Camera Neutral",
-        family="base",
-        category="Digital RAW",
-        tagline="Clean scene-referred RAW profile with gentle highlight rolloff",
-        swatches=("#9c958d", "#6f6961", "#3a352f"),
-        gamma_rgb=(0.56, 0.56, 0.56),
-        shoulder_onset_ev=4.0,
-        tone_curve_nodes=[
-            (0.0, 0.0),
-            (0.12, 0.09),
-            (0.25, 0.225),
-            (0.50, 0.50),
-            (0.75, 0.775),
-            (0.90, 0.915),
-            (1.0, 1.0),
-        ],
-        shadows_strength=0.0,
-        midtones_strength=0.0,
-        highlights_strength=0.0,
-        saturation_boost=1.0,
-        hue_rot_red_rad=0.0,
-        hue_rot_green_rad=0.0,
-        hue_rot_blue_rad=0.0,
-        halation_strength=0.0,
-        default_halation=0.0,
-        bloom_strength=0.0,
-    ),
-    # ---- Color Negative (C-41) ----
-    "kodak_gold_200": FilmStockSpec(
-        stock_id="kodak_gold_200",
-        display_name="Kodak Gold 200",
-        family="c41",
-        category="Warm C-41",
-        tagline="Sunlit golden warmth, yellow-shifted foliage, classic consumer glow",
-        swatches=("#e7a739", "#5c8c58", "#2d6d6f"),
-        chroma_band_scale={"yellow": 1.10, "orange": 1.08, "blue": 0.92},
-        default_halation=12.0,
-    ),
-    "kodak_colorplus_200": FilmStockSpec(
-        stock_id="kodak_colorplus_200",
-        display_name="Kodak ColorPlus 200",
-        family="c41",
-        category="Retro C-41",
-        tagline="Softer vintage contrast, nostalgic amber wash, cool blue-violet lows",
-        swatches=("#df9d46", "#c9744d", "#514f73"),
-        native_wb_shift_k=110.0,
-        gamma_rgb=(0.59, 0.60, 0.62),
-        shoulder_onset_ev=4.1,
-        tone_curve_nodes=[
-            (0.0, 0.016),
-            (0.10, 0.075),
-            (0.25, 0.22),
-            (0.50, 0.505),
-            (0.75, 0.78),
-            (0.90, 0.905),
-            (1.0, 0.955),
-        ],
-        shadows_hue_deg=255.0,
-        shadows_strength=0.012,
-        midtones_hue_deg=52.0,
-        midtones_strength=0.018,
-        highlights_hue_deg=48.0,
-        highlights_strength=0.024,
-        saturation_boost=1.04,
-        hue_rot_red_rad=0.045,
-        hue_rot_green_rad=-0.055,
-        hue_rot_blue_rad=-0.02,
-        chroma_band_scale={"yellow": 1.12, "orange": 1.10, "red": 1.08, "blue": 0.88},
-        default_halation=11.0,
-    ),
-    "kodak_ultramax_400": FilmStockSpec(
-        stock_id="kodak_ultramax_400",
-        display_name="Kodak UltraMax 400",
-        family="c41",
-        category="Vibrant C-41",
-        tagline="Punchy T-grain contrast, bold reds & cyan-blues, lively street pop",
-        swatches=("#e06743", "#4998c9", "#2c615b"),
-        native_wb_shift_k=45.0,
-        gamma_rgb=(0.68, 0.69, 0.71),
-        shoulder_onset_ev=3.8,
-        tone_curve_nodes=[
-            (0.0, 0.010),
-            (0.10, 0.055),
-            (0.25, 0.195),
-            (0.50, 0.495),
-            (0.75, 0.805),
-            (0.90, 0.925),
-            (1.0, 0.975),
-        ],
-        shadows_hue_deg=162.0,
-        shadows_strength=0.018,
-        midtones_hue_deg=52.0,
-        midtones_strength=0.012,
-        highlights_hue_deg=50.0,
-        highlights_strength=0.016,
-        saturation_boost=1.14,
-        hue_rot_red_rad=0.025,
-        hue_rot_green_rad=-0.035,
-        hue_rot_blue_rad=-0.02,
-        chroma_band_scale={"red": 1.14, "blue": 1.12, "orange": 1.08, "yellow": 1.06},
-        default_halation=10.0,
-    ),
-    "kodak_portra_160": FilmStockSpec(
-        stock_id="kodak_portra_160",
-        display_name="Kodak Portra 160",
-        family="c41",
-        category="Studio C-41",
-        tagline="Quiet pastel primaries, soft contrast, porcelain skin transitions",
-        swatches=("#e6c3ab", "#a8b295", "#7a93a1"),
-        gamma_rgb=(0.52, 0.54, 0.55),
-        shoulder_onset_ev=5.8,
-        tone_curve_nodes=[
-            (0.0, 0.022),
-            (0.10, 0.095),
-            (0.25, 0.245),
-            (0.50, 0.515),
-            (0.75, 0.775),
-            (0.90, 0.905),
-            (1.0, 0.96),
-        ],
-        shadows_hue_deg=198.0,
-        shadows_strength=0.009,
-        midtones_hue_deg=44.0,
-        midtones_strength=0.008,
-        highlights_hue_deg=48.0,
-        highlights_strength=0.007,
-        saturation_boost=0.90,
-        hue_rot_red_rad=0.01,
-        hue_rot_green_rad=-0.04,
-        hue_rot_blue_rad=0.01,
-        chroma_band_scale={"red": 0.94, "blue": 0.88, "green": 0.92},
-        halation_threshold_lin=1.55,
-        halation_strength=0.06,
-        halation_radius_pct=0.50,
-        default_halation=6.0,
-        bloom_radius_pct=2.2,
-    ),
-    "kodak_portra_400": FilmStockSpec(
-        stock_id="kodak_portra_400",
-        display_name="Kodak Portra 400",
-        family="c41",
-        category="Portrait C-41",
-        tagline="Luminous skin tones, wide +5.5 EV latitude, creamy soft highlights",
-        swatches=("#e8b895", "#d99d73", "#5f7f8c"),
-        gamma_rgb=(0.56, 0.58, 0.60),
-        shoulder_onset_ev=5.5,
-        tone_curve_nodes=[
-            (0.0, 0.015),
-            (0.10, 0.08),
-            (0.25, 0.23),
-            (0.50, 0.51),
-            (0.75, 0.78),
-            (0.90, 0.91),
-            (1.0, 0.965),
-        ],
-        shadows_hue_deg=195.0,
-        shadows_strength=0.012,
-        midtones_hue_deg=42.0,
-        midtones_strength=0.010,
-        highlights_hue_deg=48.0,
-        highlights_strength=0.008,
-        saturation_boost=0.96,
-        hue_rot_red_rad=0.01,
-        hue_rot_green_rad=-0.02,
-        hue_rot_blue_rad=0.01,
-        chroma_band_scale={"orange": 1.04, "blue": 0.86, "aqua": 0.90},
-        halation_threshold_lin=1.5,
-        halation_strength=0.08,
-        halation_radius_pct=0.55,
-        halation_rgb_weights=(1.0, 0.28, 0.06),
-        default_halation=8.0,
-        bloom_radius_pct=2.2,
-    ),
-    "kodak_portra_800": FilmStockSpec(
-        stock_id="kodak_portra_800",
-        display_name="Kodak Portra 800",
-        family="c41",
-        category="Low-Light C-41",
-        tagline="Richer golden skin, bolder reds & cobalt blues, punchy low-light curve",
-        swatches=("#e59c6b", "#d95b4e", "#38689c"),
-        native_wb_shift_k=65.0,
-        gamma_rgb=(0.62, 0.63, 0.65),
-        shoulder_onset_ev=4.9,
-        tone_curve_nodes=[
-            (0.0, 0.014),
-            (0.10, 0.070),
-            (0.25, 0.215),
-            (0.50, 0.505),
-            (0.75, 0.795),
-            (0.90, 0.915),
-            (1.0, 0.97),
-        ],
-        shadows_hue_deg=190.0,
-        shadows_strength=0.010,
-        midtones_hue_deg=45.0,
-        midtones_strength=0.015,
-        highlights_hue_deg=48.0,
-        highlights_strength=0.014,
-        saturation_boost=1.07,
-        hue_rot_red_rad=0.015,
-        hue_rot_green_rad=-0.025,
-        hue_rot_blue_rad=0.015,
-        chroma_band_scale={"red": 1.14, "yellow": 1.12, "orange": 1.08, "blue": 1.10},
-        halation_threshold_lin=1.4,
-        halation_strength=0.10,
-        halation_radius_pct=0.62,
-        default_halation=10.0,
-    ),
-    "kodak_ektar_100": FilmStockSpec(
-        stock_id="kodak_ektar_100",
-        display_name="Kodak Ektar 100",
-        family="c41",
-        category="Vivid C-41",
-        tagline="Ultra-vivid DIR primaries, cyan-blue skies, crisp firm contrast",
-        swatches=("#d94343", "#2d78c4", "#2f9c73"),
-        gamma_rgb=(0.60, 0.57, 0.62),
-        shoulder_onset_ev=4.3,
-        tone_curve_nodes=[
-            (0.0, 0.008),
-            (0.12, 0.052),
-            (0.25, 0.195),
-            (0.50, 0.495),
-            (0.75, 0.805),
-            (0.90, 0.925),
-            (1.0, 0.985),
-        ],
-        shadows_hue_deg=205.0,
-        shadows_strength=0.014,
-        midtones_hue_deg=40.0,
-        midtones_strength=0.004,
-        highlights_hue_deg=45.0,
-        highlights_strength=0.006,
-        saturation_boost=1.22,
-        hue_rot_red_rad=-0.04,
-        hue_rot_green_rad=0.02,
-        hue_rot_blue_rad=-0.02,
-        chroma_band_scale={"blue": 1.24, "red": 1.20, "aqua": 1.18, "green": 1.15, "orange": 1.08},
-        halation_threshold_lin=1.5,
-        halation_strength=0.08,
-        halation_radius_pct=0.50,
-        default_halation=8.0,
-        bloom_radius_pct=1.8,
-    ),
-    "fujifilm_pro_400h": FilmStockSpec(
-        stock_id="fujifilm_pro_400h",
-        display_name="Fujifilm Pro 400H",
-        family="c41",
-        category="4-Layer C-41",
-        tagline="515nm cyan-layer mint foliage, porcelain skin, lifted pastel blacks",
-        swatches=("#79bfa9", "#e5c7c2", "#5d7c99"),
-        gamma_rgb=(0.55, 0.56, 0.58),
-        shoulder_onset_ev=5.0,
-        tone_curve_nodes=[
-            (0.0, 0.03),
-            (0.10, 0.10),
-            (0.25, 0.26),
-            (0.50, 0.535),
-            (0.75, 0.785),
-            (0.90, 0.915),
-            (1.0, 0.98),
-        ],
-        shadows_hue_deg=320.0,
-        shadows_strength=0.008,
-        midtones_hue_deg=190.0,
-        midtones_strength=0.004,
-        highlights_hue_deg=330.0,
-        highlights_strength=0.006,
-        saturation_boost=0.95,
-        hue_rot_red_rad=-0.03,
-        hue_rot_green_rad=0.08,
-        hue_rot_blue_rad=-0.05,
-        chroma_band_scale={"orange": 0.85, "green": 0.98, "blue": 1.04},
-        halation_threshold_lin=1.55,
-        halation_strength=0.06,
-        halation_radius_pct=0.50,
-        halation_rgb_weights=(1.0, 0.26, 0.06),
-        default_halation=6.0,
-        bloom_radius_pct=2.4,
-    ),
-    "fujifilm_superia_400": FilmStockSpec(
-        stock_id="fujifilm_superia_400",
-        display_name="Fujifilm Superia 400",
-        family="c41",
-        category="Street C-41",
-        tagline="Emerald greens, snappy street contrast, cool cyan-green shadows",
-        swatches=("#41a874", "#c95f97", "#2b5e57"),
-        gamma_rgb=(0.65, 0.68, 0.72),
-        shoulder_onset_ev=4.2,
-        tone_curve_nodes=[
-            (0.0, 0.015),
-            (0.10, 0.065),
-            (0.25, 0.205),
-            (0.50, 0.50),
-            (0.75, 0.80),
-            (0.90, 0.92),
-            (1.0, 0.97),
-        ],
-        shadows_hue_deg=145.0,
-        shadows_strength=0.022,
-        midtones_hue_deg=315.0,
-        midtones_strength=0.007,
-        highlights_hue_deg=45.0,
-        highlights_strength=0.006,
-        saturation_boost=1.07,
-        hue_rot_red_rad=-0.03,
-        hue_rot_green_rad=0.05,
-        hue_rot_blue_rad=-0.04,
-        chroma_band_scale={"green": 1.15, "magenta": 1.12, "blue": 1.05},
-        halation_threshold_lin=1.45,
-        halation_strength=0.09,
-        halation_radius_pct=0.55,
-        halation_rgb_weights=(1.0, 0.28, 0.06),
-        default_halation=10.0,
-        bloom_radius_pct=2.0,
-    ),
-    "fujifilm_c200": FilmStockSpec(
-        stock_id="fujifilm_c200",
-        display_name="Fujicolor C200",
-        family="c41",
-        category="Daylight C-41",
-        tagline="Crisp separated blues & cool foliage greens, lively daylight snap",
-        swatches=("#4a9ad4", "#46a67e", "#d46a6a"),
-        gamma_rgb=(0.63, 0.64, 0.65),
-        shoulder_onset_ev=4.3,
-        tone_curve_nodes=[
-            (0.0, 0.012),
-            (0.10, 0.062),
-            (0.25, 0.205),
-            (0.50, 0.50),
-            (0.75, 0.795),
-            (0.90, 0.915),
-            (1.0, 0.975),
-        ],
-        shadows_hue_deg=165.0,
-        shadows_strength=0.012,
-        midtones_hue_deg=190.0,
-        midtones_strength=0.004,
-        highlights_hue_deg=48.0,
-        highlights_strength=0.008,
-        saturation_boost=1.08,
-        hue_rot_red_rad=-0.03,
-        hue_rot_green_rad=0.06,
-        hue_rot_blue_rad=-0.02,
-        chroma_band_scale={"blue": 1.10, "green": 1.10, "aqua": 1.08, "red": 1.06},
-        default_halation=8.0,
-    ),
-    "agfa_vista_200": FilmStockSpec(
-        stock_id="agfa_vista_200",
-        display_name="Agfa Vista 200",
-        family="c41",
-        category="Holiday C-41",
-        tagline="Deep rich blacks, saturated holiday reds & golds, snappy commercial pop",
-        swatches=("#df4e42", "#e3a63b", "#396e9c"),
-        native_wb_shift_k=55.0,
-        gamma_rgb=(0.69, 0.70, 0.71),
-        shoulder_onset_ev=3.9,
-        tone_curve_nodes=[
-            (0.0, 0.008),
-            (0.10, 0.048),
-            (0.25, 0.185),
-            (0.50, 0.50),
-            (0.75, 0.815),
-            (0.90, 0.93),
-            (1.0, 0.98),
-        ],
-        shadows_hue_deg=200.0,
-        shadows_strength=0.012,
-        midtones_hue_deg=45.0,
-        midtones_strength=0.010,
-        highlights_hue_deg=48.0,
-        highlights_strength=0.015,
-        saturation_boost=1.15,
-        hue_rot_red_rad=0.03,
-        hue_rot_green_rad=-0.02,
-        hue_rot_blue_rad=0.01,
-        chroma_band_scale={"red": 1.18, "orange": 1.14, "yellow": 1.12, "blue": 1.05},
-        default_halation=9.0,
-    ),
-    # ---- Color Reversal Slide (E-6 / K-14) ----
-    "kodak_ektachrome_e100": FilmStockSpec(
-        stock_id="kodak_ektachrome_e100",
-        display_name="Kodak Ektachrome E100",
-        family="slide",
-        category="Slide E-6",
-        tagline="Clean cool-neutral whites, crisp skies, rich slide micro-contrast",
-        swatches=("#4b88d8", "#d95b66", "#d8e3ef"),
-        native_wb_shift_k=-120.0,
-        gamma_rgb=(0.69, 0.69, 0.70),
-        shoulder_onset_ev=3.3,
-        tone_curve_nodes=[
-            (0.0, 0.005),
-            (0.12, 0.045),
-            (0.25, 0.175),
-            (0.50, 0.495),
-            (0.75, 0.81),
-            (0.90, 0.935),
-            (1.0, 0.99),
-        ],
-        shadows_hue_deg=225.0,
-        shadows_strength=0.006,
-        midtones_hue_deg=225.0,
-        midtones_strength=0.003,
-        highlights_hue_deg=225.0,
-        highlights_strength=0.012,
-        saturation_boost=1.12,
-        hue_rot_red_rad=-0.02,
-        hue_rot_green_rad=0.01,
-        hue_rot_blue_rad=0.02,
-        chroma_band_scale={"blue": 1.12, "magenta": 1.15, "red": 1.08},
-        halation_threshold_lin=1.8,
-        halation_strength=0.04,
-        halation_radius_pct=0.40,
-        halation_rgb_weights=(1.0, 0.25, 0.05),
-        default_halation=4.0,
-        bloom_radius_pct=1.6,
-    ),
-    "kodachrome_64": FilmStockSpec(
-        stock_id="kodachrome_64",
-        display_name="Kodachrome 64",
-        family="slide",
-        category="Classic K-14",
-        tagline="Deep archival shadows, vermilion reds, quiet greens & amber warmth",
-        swatches=("#cf4332", "#d9a23b", "#466e73"),
-        native_wb_shift_k=130.0,
-        gamma_rgb=(0.71, 0.72, 0.74),
-        shoulder_onset_ev=3.2,
-        tone_curve_nodes=[
-            (0.0, 0.002),
-            (0.12, 0.030),
-            (0.25, 0.160),
-            (0.50, 0.495),
-            (0.75, 0.815),
-            (0.90, 0.930),
-            (1.0, 0.975),
-        ],
-        shadows_hue_deg=195.0,
-        shadows_strength=0.015,
-        midtones_hue_deg=48.0,
-        midtones_strength=0.010,
-        highlights_hue_deg=46.0,
-        highlights_strength=0.014,
-        saturation_boost=1.06,
-        hue_rot_red_rad=0.07,
-        hue_rot_green_rad=-0.04,
-        hue_rot_blue_rad=-0.05,
-        chroma_band_scale={"red": 1.24, "orange": 1.14, "yellow": 1.14, "green": 0.82, "aqua": 0.84, "blue": 0.94},
-        halation_threshold_lin=1.75,
-        halation_strength=0.05,
-        halation_radius_pct=0.42,
-        default_halation=5.0,
-        bloom_radius_pct=1.7,
-    ),
-    "fujifilm_provia_100f": FilmStockSpec(
-        stock_id="fujifilm_provia_100f",
-        display_name="Fujifilm Provia 100F",
-        family="slide",
-        category="Slide E-6",
-        tagline="Neutral true-to-life memory colors, brilliant highlights, crisp clarity",
-        swatches=("#3b85d1", "#339c68", "#d64d5b"),
-        gamma_rgb=(0.67, 0.68, 0.69),
-        shoulder_onset_ev=3.5,
-        tone_curve_nodes=[
-            (0.0, 0.004),
-            (0.12, 0.042),
-            (0.25, 0.178),
-            (0.50, 0.50),
-            (0.75, 0.818),
-            (0.90, 0.945),
-            (1.0, 1.0),
-        ],
-        shadows_hue_deg=215.0,
-        shadows_strength=0.004,
-        midtones_hue_deg=0.0,
-        midtones_strength=0.0,
-        highlights_hue_deg=210.0,
-        highlights_strength=0.003,
-        saturation_boost=1.14,
-        hue_rot_red_rad=0.0,
-        hue_rot_green_rad=0.015,
-        hue_rot_blue_rad=-0.01,
-        chroma_band_scale={"green": 1.14, "blue": 1.12, "aqua": 1.10},
-        halation_threshold_lin=1.8,
-        halation_strength=0.04,
-        halation_radius_pct=0.40,
-        default_halation=4.0,
-        bloom_radius_pct=1.5,
-    ),
-    "fujifilm_astia_100f": FilmStockSpec(
-        stock_id="fujifilm_astia_100f",
-        display_name="Fujifilm Astia 100F",
-        family="slide",
-        category="Portrait E-6",
-        tagline="Soft studio slide rolloff, luminous skin tones & gentle pastel fidelity",
-        swatches=("#e8b0a2", "#7ab59c", "#6c87c4"),
-        gamma_rgb=(0.61, 0.62, 0.63),
-        shoulder_onset_ev=3.9,
-        tone_curve_nodes=[
-            (0.0, 0.008),
-            (0.12, 0.068),
-            (0.25, 0.205),
-            (0.50, 0.505),
-            (0.75, 0.790),
-            (0.90, 0.925),
-            (1.0, 0.988),
-        ],
-        shadows_hue_deg=220.0,
-        shadows_strength=0.005,
-        midtones_hue_deg=42.0,
-        midtones_strength=0.005,
-        highlights_hue_deg=48.0,
-        highlights_strength=0.005,
-        saturation_boost=1.04,
-        hue_rot_red_rad=0.01,
-        hue_rot_green_rad=0.01,
-        hue_rot_blue_rad=-0.01,
-        chroma_band_scale={"red": 1.04, "orange": 1.02, "purple": 1.08},
-        halation_threshold_lin=1.8,
-        halation_strength=0.04,
-        halation_radius_pct=0.40,
-        default_halation=4.0,
-    ),
-    "fujifilm_velvia_50": FilmStockSpec(
-        stock_id="fujifilm_velvia_50",
-        display_name="Fujifilm Velvia 50",
-        family="slide",
-        category="Slide E-6",
-        tagline="Deep obsidian blacks, electric landscapes, vivid indigo skies",
-        swatches=("#8e3564", "#279964", "#2d4c9c"),
-        gamma_rgb=(0.74, 0.75, 0.75),
-        shoulder_onset_ev=3.1,
-        tone_curve_nodes=[
-            (0.0, 0.0),
-            (0.10, 0.015),
-            (0.20, 0.07),
-            (0.35, 0.27),
-            (0.50, 0.49),
-            (0.65, 0.70),
-            (0.80, 0.86),
-            (0.93, 0.965),
-            (1.0, 1.0),
-        ],
-        shadows_hue_deg=300.0,
-        shadows_strength=0.020,
-        midtones_hue_deg=300.0,
-        midtones_strength=0.004,
-        highlights_hue_deg=50.0,
-        highlights_strength=0.005,
-        saturation_boost=1.28,
-        hue_rot_red_rad=-0.06,
-        hue_rot_green_rad=0.02,
-        hue_rot_blue_rad=0.04,
-        chroma_band_scale={"green": 1.26, "yellow": 1.18, "magenta": 1.14, "blue": 1.06},
-        halation_threshold_lin=1.8,
-        halation_strength=0.04,
-        halation_radius_pct=0.40,
-        halation_rgb_weights=(1.0, 0.25, 0.05),
-        default_halation=4.0,
-        bloom_radius_pct=1.5,
-    ),
-    # ---- Cinema / Motion Picture (ECN-2 & Remjet-Free) ----
-    "cinestill_800t": FilmStockSpec(
-        stock_id="cinestill_800t",
-        display_name="CineStill 800T",
-        family="cinema",
-        category="Cinema 800T",
-        tagline="Tungsten night balance, deep cyan-teal shadows, signature halation",
-        swatches=("#e05136", "#3da3a8", "#1d3d52"),
-        native_wb_shift_k=-650.0,
-        native_tint_shift=-4.0,
-        gamma_rgb=(0.63, 0.65, 0.61),
-        shoulder_onset_ev=4.8,
-        tone_curve_nodes=[
-            (0.0, 0.015),
-            (0.10, 0.075),
-            (0.25, 0.225),
-            (0.50, 0.50),
-            (0.75, 0.785),
-            (0.90, 0.91),
-            (1.0, 0.965),
-        ],
-        shadows_hue_deg=205.0,
-        shadows_strength=0.032,
-        midtones_hue_deg=200.0,
-        midtones_strength=0.008,
-        highlights_hue_deg=38.0,
-        highlights_strength=0.022,
-        saturation_boost=1.06,
-        hue_rot_red_rad=0.02,
-        hue_rot_green_rad=0.03,
-        hue_rot_blue_rad=-0.04,
-        halation_threshold_lin=1.05,
-        halation_strength=0.78,
-        halation_radius_pct=1.65,
-        halation_rgb_weights=(1.0, 0.28, 0.05),
-        default_halation=68.0,
-        default_halation_thresh=48.0,
-        default_halation_spread=62.0,
-        bloom_radius_pct=2.8,
-    ),
-    "cinestill_400d": FilmStockSpec(
-        stock_id="cinestill_400d",
-        display_name="CineStill 400D",
-        family="cinema",
-        category="Cinema 400D",
-        tagline="Daylight cinema range, golden skin lift, clean blues & crimson halo",
-        swatches=("#e07c51", "#d9b468", "#3f799e"),
-        native_wb_shift_k=45.0,
-        gamma_rgb=(0.61, 0.62, 0.63),
-        shoulder_onset_ev=5.2,
-        tone_curve_nodes=[
-            (0.0, 0.018),
-            (0.10, 0.080),
-            (0.25, 0.228),
-            (0.50, 0.505),
-            (0.75, 0.782),
-            (0.90, 0.908),
-            (1.0, 0.968),
-        ],
-        shadows_hue_deg=200.0,
-        shadows_strength=0.014,
-        midtones_hue_deg=46.0,
-        midtones_strength=0.012,
-        highlights_hue_deg=42.0,
-        highlights_strength=0.014,
-        saturation_boost=1.04,
-        hue_rot_red_rad=0.015,
-        hue_rot_green_rad=-0.02,
-        hue_rot_blue_rad=-0.015,
-        chroma_band_scale={"red": 1.10, "orange": 1.06, "green": 0.92},
-        halation_threshold_lin=1.25,
-        halation_strength=0.42,
-        halation_radius_pct=1.15,
-        default_halation=36.0,
-        default_halation_thresh=54.0,
-        default_halation_spread=54.0,
-        bloom_radius_pct=2.4,
-    ),
-    "cinestill_50d": FilmStockSpec(
-        stock_id="cinestill_50d",
-        display_name="CineStill 50D",
-        family="cinema",
-        category="Cinema 50D",
-        tagline="Ultra-clean Vision3 50D daylight clarity, creamy highs & soft halo",
-        swatches=("#e8aa87", "#709e8f", "#5384b0"),
-        gamma_rgb=(0.59, 0.60, 0.61),
-        shoulder_onset_ev=5.6,
-        tone_curve_nodes=[
-            (0.0, 0.016),
-            (0.10, 0.082),
-            (0.25, 0.232),
-            (0.50, 0.508),
-            (0.75, 0.780),
-            (0.90, 0.910),
-            (1.0, 0.972),
-        ],
-        shadows_hue_deg=208.0,
-        shadows_strength=0.010,
-        midtones_hue_deg=44.0,
-        midtones_strength=0.006,
-        highlights_hue_deg=48.0,
-        highlights_strength=0.008,
-        saturation_boost=0.98,
-        hue_rot_red_rad=0.01,
-        hue_rot_green_rad=-0.01,
-        hue_rot_blue_rad=-0.01,
-        chroma_band_scale={"green": 0.90, "red": 1.08, "blue": 1.02},
-        halation_threshold_lin=1.35,
-        halation_strength=0.32,
-        halation_radius_pct=0.95,
-        default_halation=28.0,
-        default_halation_thresh=60.0,
-        default_halation_spread=50.0,
-    ),
-    "kodak_vision3_500t": FilmStockSpec(
-        stock_id="kodak_vision3_500t",
-        display_name="Kodak Vision3 500T",
-        family="cinema",
-        category="ECN-2 Cinema",
-        tagline="Wide 14-stop cinema negative latitude, open shadows & rem-jet control",
-        swatches=("#4d8aa1", "#cf8c5b", "#294659"),
-        native_wb_shift_k=-580.0,
-        native_tint_shift=-2.0,
-        gamma_rgb=(0.52, 0.53, 0.53),
-        shoulder_onset_ev=6.0,
-        tone_curve_nodes=[
-            (0.0, 0.032),
-            (0.10, 0.105),
-            (0.25, 0.250),
-            (0.50, 0.505),
-            (0.75, 0.755),
-            (0.90, 0.890),
-            (1.0, 0.950),
-        ],
-        shadows_hue_deg=202.0,
-        shadows_strength=0.018,
-        midtones_hue_deg=200.0,
-        midtones_strength=0.004,
-        highlights_hue_deg=42.0,
-        highlights_strength=0.010,
-        saturation_boost=0.94,
-        hue_rot_red_rad=0.01,
-        hue_rot_green_rad=0.01,
-        hue_rot_blue_rad=-0.02,
-        halation_threshold_lin=1.65,
-        halation_strength=0.08,
-        halation_radius_pct=0.48,
-        default_halation=6.0,
-        bloom_radius_pct=2.5,
-    ),
-    # ---- Creative / Experimental C-41 ----
-    "lomography_cn_800": FilmStockSpec(
-        stock_id="lomography_cn_800",
-        display_name="Lomography CN 800",
-        family="creative",
-        category="Creative 800",
-        tagline="Sun-drenched reds & magentas, warm vintage snap, wide latitude",
-        swatches=("#e04a6d", "#e3a544", "#558c63"),
-        native_wb_shift_k=40.0,
-        gamma_rgb=(0.64, 0.63, 0.65),
-        shoulder_onset_ev=4.5,
-        tone_curve_nodes=[
-            (0.0, 0.015),
-            (0.10, 0.072),
-            (0.25, 0.215),
-            (0.50, 0.505),
-            (0.75, 0.798),
-            (0.90, 0.918),
-            (1.0, 0.972),
-        ],
-        shadows_hue_deg=115.0,
-        shadows_strength=0.012,
-        midtones_hue_deg=35.0,
-        midtones_strength=0.008,
-        highlights_hue_deg=45.0,
-        highlights_strength=0.010,
-        saturation_boost=1.15,
-        hue_rot_red_rad=-0.02,
-        hue_rot_green_rad=-0.02,
-        hue_rot_blue_rad=0.0,
-        chroma_band_scale={"red": 1.18, "magenta": 1.16, "green": 1.10, "yellow": 1.08},
-        halation_threshold_lin=1.35,
-        halation_strength=0.14,
-        halation_radius_pct=0.65,
-        default_halation=14.0,
-        bloom_radius_pct=2.3,
-    ),
-    "lomochrome_metropolis": FilmStockSpec(
-        stock_id="lomochrome_metropolis",
-        display_name="Lomo Metropolis",
-        family="creative",
-        category="Bleach C-41",
-        tagline="Desaturated cinema noir, crushed blacks & olive-yellow urban tint",
-        swatches=("#8c8c58", "#6b5447", "#2b3026"),
-        gamma_rgb=(0.78, 0.80, 0.76),
-        shoulder_onset_ev=3.5,
-        tone_curve_nodes=[
-            (0.0, 0.004),
-            (0.10, 0.032),
-            (0.25, 0.165),
-            (0.50, 0.485),
-            (0.75, 0.825),
-            (0.90, 0.935),
-            (1.0, 0.98),
-        ],
-        shadows_hue_deg=95.0,
-        shadows_strength=0.030,
-        midtones_hue_deg=72.0,
-        midtones_strength=0.025,
-        highlights_hue_deg=65.0,
-        highlights_strength=0.010,
-        saturation_boost=0.54,
-        hue_rot_red_rad=0.04,
-        hue_rot_green_rad=-0.10,
-        hue_rot_blue_rad=-0.05,
-        chroma_band_scale={"yellow": 1.15, "red": 0.90, "blue": 0.82},
-        default_halation=10.0,
-    ),
-    "lomochrome_purple": FilmStockSpec(
-        stock_id="lomochrome_purple",
-        display_name="LomoChrome Purple",
-        family="creative",
-        category="False-Color",
-        tagline="Spectral coupler swap: greens turn violet, blues jade, skin stays warm",
-        swatches=("#9349b8", "#3ea396", "#df8d5b"),
-        gamma_rgb=(0.67, 0.68, 0.66),
-        shoulder_onset_ev=4.2,
-        tone_curve_nodes=[
-            (0.0, 0.014),
-            (0.10, 0.068),
-            (0.25, 0.210),
-            (0.50, 0.500),
-            (0.75, 0.800),
-            (0.90, 0.920),
-            (1.0, 0.975),
-        ],
-        shadows_hue_deg=290.0,
-        shadows_strength=0.012,
-        midtones_hue_deg=310.0,
-        midtones_strength=0.006,
-        highlights_hue_deg=35.0,
-        highlights_strength=0.006,
-        saturation_boost=1.12,
-        hue_rot_red_rad=0.0,
-        hue_rot_green_rad=0.0,
-        hue_rot_blue_rad=0.0,
-        channel_mix_matrix=(
-            (0.85, 0.45, -0.15),
-            (0.10, 0.15, 0.75),
-            (0.05, 0.55, 0.40),
-        ),
-        halation_threshold_lin=1.35,
-        halation_strength=0.15,
-        halation_radius_pct=0.70,
-        halation_rgb_weights=(1.0, 0.25, 0.15),
-        default_halation=16.0,
-    ),
-    # ---- Black & White Silver Halide ----
-    "kodak_trix_400": FilmStockSpec(
-        stock_id="kodak_trix_400",
-        display_name="Kodak Tri-X 400",
-        family="bw",
-        category="B&W Classic",
-        tagline="Datasheet F-4017: bold cubic contrast, deep blacks & sparkling highs",
-        swatches=("#e4e0d8", "#7e7a72", "#1c1a17"),
-        is_monochrome=True,
-        mono_weights=(0.27, 0.34, 0.39),
-        gamma_rgb=(0.68, 0.68, 0.68),
-        shoulder_onset_ev=4.0,
-        tone_curve_nodes=[
-            (0.0, 0.006),
-            (0.12, 0.042),
-            (0.28, 0.195),
-            (0.50, 0.495),
-            (0.75, 0.805),
-            (0.90, 0.935),
-            (1.0, 0.992),
-        ],
-        shadows_hue_deg=50.0,
-        shadows_strength=0.004,
-        midtones_strength=0.0,
-        highlights_hue_deg=50.0,
-        highlights_strength=0.004,
-        saturation_boost=1.0,
-        hue_rot_red_rad=0.0,
-        hue_rot_green_rad=0.0,
-        hue_rot_blue_rad=0.0,
-        halation_strength=0.0,
-        default_halation=0.0,
-        bloom_radius_pct=1.8,
-    ),
-    "ilford_hp5_plus_400": FilmStockSpec(
-        stock_id="ilford_hp5_plus_400",
-        display_name="Ilford HP5 Plus 400",
-        family="bw",
-        category="B&W Wide DR",
-        tagline="Harman ~12-stop B&W latitude, open shadows, bright skies & rich mids",
-        swatches=("#d9d5ce", "#8a8680", "#2f2c28"),
-        is_monochrome=True,
-        mono_weights=(0.22, 0.29, 0.49),
-        gamma_rgb=(0.63, 0.63, 0.63),
-        shoulder_onset_ev=4.6,
-        tone_curve_nodes=[
-            (0.0, 0.018),
-            (0.12, 0.072),
-            (0.28, 0.232),
-            (0.50, 0.508),
-            (0.75, 0.778),
-            (0.90, 0.910),
-            (1.0, 0.978),
-        ],
-        shadows_hue_deg=55.0,
-        shadows_strength=0.003,
-        midtones_strength=0.0,
-        highlights_hue_deg=55.0,
-        highlights_strength=0.003,
-        saturation_boost=1.0,
-        hue_rot_red_rad=0.0,
-        hue_rot_green_rad=0.0,
-        hue_rot_blue_rad=0.0,
-        halation_strength=0.0,
-        default_halation=0.0,
-        bloom_radius_pct=1.7,
-    ),
-    "fujifilm_acros_100": FilmStockSpec(
-        stock_id="fujifilm_acros_100",
-        display_name="Fujifilm Acros 100 II",
-        family="bw",
-        category="B&W Ortho",
-        tagline="Orthopanchromatic curve: dramatic dark skies, smooth skin & crisp blacks",
-        swatches=("#f0eee9", "#696763", "#121110"),
-        is_monochrome=True,
-        mono_weights=(0.18, 0.56, 0.26),
-        gamma_rgb=(0.72, 0.72, 0.72),
-        shoulder_onset_ev=3.8,
-        tone_curve_nodes=[
-            (0.0, 0.002),
-            (0.12, 0.036),
-            (0.25, 0.185),
-            (0.50, 0.502),
-            (0.75, 0.820),
-            (0.90, 0.945),
-            (1.0, 0.996),
-        ],
-        shadows_hue_deg=220.0,
-        shadows_strength=0.003,
-        midtones_strength=0.0,
-        highlights_hue_deg=220.0,
-        highlights_strength=0.002,
-        saturation_boost=1.0,
-        hue_rot_red_rad=0.0,
-        hue_rot_green_rad=0.0,
-        hue_rot_blue_rad=0.0,
-        halation_strength=0.0,
-        default_halation=0.0,
-    ),
-    "ilford_fp4_plus_125": FilmStockSpec(
-        stock_id="ilford_fp4_plus_125",
-        display_name="Ilford FP4 Plus 125",
-        family="bw",
-        category="B&W Studio",
-        tagline="Fine-art continuous gradation, natural eye response, gentle shoulder",
-        swatches=("#e0dcd5", "#8f8b83", "#262320"),
-        is_monochrome=True,
-        mono_weights=(0.25, 0.62, 0.13),
-        gamma_rgb=(0.61, 0.61, 0.61),
-        shoulder_onset_ev=4.6,
-        tone_curve_nodes=[
-            (0.0, 0.012),
-            (0.12, 0.065),
-            (0.25, 0.215),
-            (0.50, 0.505),
-            (0.75, 0.785),
-            (0.90, 0.918),
-            (1.0, 0.985),
-        ],
-        shadows_hue_deg=50.0,
-        shadows_strength=0.002,
-        midtones_strength=0.0,
-        highlights_hue_deg=50.0,
-        highlights_strength=0.002,
-        saturation_boost=1.0,
-        hue_rot_red_rad=0.0,
-        hue_rot_green_rad=0.0,
-        hue_rot_blue_rad=0.0,
-        halation_strength=0.0,
-        default_halation=0.0,
-    ),
-    "kodak_doublex_5222": FilmStockSpec(
-        stock_id="kodak_doublex_5222",
-        display_name="Kodak Double-X 5222",
-        family="bw",
-        category="B&W Cinema",
-        tagline="Classic cinema monochrome: punchy midtone snap, deep tonal contrast",
-        swatches=("#dedbd4", "#706d67", "#141311"),
-        is_monochrome=True,
-        mono_weights=(0.24, 0.34, 0.42),
-        gamma_rgb=(0.73, 0.73, 0.73),
-        shoulder_onset_ev=3.9,
-        tone_curve_nodes=[
-            (0.0, 0.004),
-            (0.12, 0.038),
-            (0.28, 0.182),
-            (0.50, 0.495),
-            (0.75, 0.825),
-            (0.90, 0.942),
-            (1.0, 0.992),
-        ],
-        shadows_hue_deg=210.0,
-        shadows_strength=0.003,
-        midtones_strength=0.0,
-        highlights_hue_deg=50.0,
-        highlights_strength=0.003,
-        saturation_boost=1.0,
-        hue_rot_red_rad=0.0,
-        hue_rot_green_rad=0.0,
-        hue_rot_blue_rad=0.0,
-        halation_strength=0.0,
-        default_halation=0.0,
-    ),
-}
+STOCK_SPECS: dict[str, FilmStockSpec] = {}
+STOCK_ORDER: list[str] = []
+SCANNER_SPECS: dict[str, ScannerSpec] = {}
+SCANNER_ORDER: list[str] = []
+CURVE_DOMAIN: CurveDomain = CurveDomain()
+FILM_BASE_PROFILE: FilmBaseProfile = FilmBaseProfile()
+PRESET_VERSION: str = "5.6.0"
+STOCKS_CONTENT_HASH: str = ""
+STOCKS_DIR: Path = _DEFAULT_STOCKS_DIR
+STOCKS_IS_OVERRIDE: bool = False
+
+_RELOAD_LOCK = threading.RLock()
+_RELOAD_HOOKS: list[Callable[[], None]] = []
+
+
+def _resolve_stocks_dir(stocks_dir: Path | None = None) -> tuple[Path, bool]:
+    if stocks_dir is not None:
+        resolved = Path(stocks_dir).expanduser().resolve()
+        return resolved, resolved != _DEFAULT_STOCKS_DIR.resolve()
+    env_dir = os.environ.get("BROMIDELAB_STOCKS_DIR", "").strip()
+    if env_dir:
+        resolved = Path(env_dir).expanduser().resolve()
+        return resolved, resolved != _DEFAULT_STOCKS_DIR.resolve()
+    return _DEFAULT_STOCKS_DIR.resolve(), False
+
+
+def _load_json_file(path: Path) -> tuple[dict, bytes]:
+    try:
+        raw_bytes = path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"Failed to read film stock JSON {path}: {exc}") from exc
+    try:
+        data = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid JSON in {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"Expected JSON object in {path}, got {type(data).__name__}")
+    return data, raw_bytes
+
+
+def register_reload_hook(fn: Callable[[], None]) -> None:
+    """Register a callback invoked after reload_stock_specs() completes."""
+    with _RELOAD_LOCK:
+        if fn not in _RELOAD_HOOKS:
+            _RELOAD_HOOKS.append(fn)
+
+
+def _emulsion_json_to_spec(data: dict[str, Any], stem: str) -> FilmStockSpec:
+    """Convert a brand-free data/emulsions/*.json object into a FilmStockSpec."""
+    eid = str(data.get("emulsion_id", stem))
+    if eid != stem:
+        raise ValueError(f"Emulsion emulsion_id mismatch: {eid!r} != stem={stem!r}")
+    hal = data.get("halation") or {}
+    payload: dict[str, Any] = {
+        "schema_version": int(data.get("schema_version", 2)),
+        "stock_id": eid,
+        "display_name": str(data.get("display_name", eid)),
+        "family": str(data.get("family", "c41")),
+        "category": str(data.get("category", "Film")),
+        "tagline": str(data.get("tagline", "")),
+        "swatches": tuple(data.get("swatches", ("#999999", "#666666", "#333333"))),
+        "is_monochrome": bool(data.get("is_monochrome", False)),
+        "shadows_strength": 0.0 if bool(data.get("is_monochrome", False)) else 0.015,
+        "midtones_strength": 0.0 if bool(data.get("is_monochrome", False)) else 0.015,
+        "highlights_strength": 0.0 if bool(data.get("is_monochrome", False)) else 0.025,
+        "engine": "physics",
+        "process": data.get("process"),
+        "default_scanner": data.get("default_scanner"),
+        "remjet": bool(data.get("remjet", False)),
+        "tungsten_balanced": bool(data.get("tungsten_balanced", False)),
+        "calibrated": bool(data.get("calibrated", False)),
+        "physics_params": data.get("physics_params"),
+        "bw_config": data.get("bw_config"),
+        "film_base": data.get("film_base"),
+        "default_halation": float(hal.get("amount", 0.0)),
+        "default_halation_thresh": float(hal.get("threshold", 55.0)),
+        "default_halation_spread": float(hal.get("spread", 50.0)),
+    }
+    return FilmStockSpec.model_validate(payload)
+
+
+def reload_stock_specs(stocks_dir: Path | None = None) -> str:
+    """Load _defaults.json, stock/emulsion JSONs, and scanner JSONs into module state."""
+    global CURVE_DOMAIN, FILM_BASE_PROFILE, PRESET_VERSION
+    global STOCKS_CONTENT_HASH, STOCKS_DIR, STOCKS_IS_OVERRIDE
+
+    target_dir, is_override = _resolve_stocks_dir(stocks_dir)
+    if not target_dir.is_dir():
+        raise ValueError(f"Film stocks directory does not exist: {target_dir}")
+
+    defaults_path = target_dir / "_defaults.json"
+    if not defaults_path.is_file():
+        raise ValueError(f"Missing _defaults.json in film stocks directory: {target_dir}")
+
+    defaults_data, _ = _load_json_file(defaults_path)
+    try:
+        new_curve_domain = CurveDomain.model_validate(defaults_data.get("curve_domain", {}))
+        new_film_base = FilmBaseProfile.model_validate(defaults_data.get("film_base_profile", {}))
+    except ValidationError as exc:
+        raise ValueError(f"Invalid _defaults.json schema in {defaults_path}: {exc}") from exc
+
+    preset_version_raw = defaults_data.get("preset_version", "5.6.0")
+    new_preset_version = str(preset_version_raw).strip() or "5.6.0"
+
+    stock_order_raw = defaults_data.get("stock_order", [])
+    if not isinstance(stock_order_raw, list) or not all(isinstance(s, str) for s in stock_order_raw):
+        raise ValueError(f"Invalid stock_order in {defaults_path}: expected list of strings")
+
+    use_emulsions = (
+        not is_override
+        and _DEFAULT_EMULSIONS_DIR.is_dir()
+        and _DEFAULT_SCANNERS_DIR.is_dir()
+    )
+
+    hasher = hashlib.sha256()
+    loaded_specs: dict[str, FilmStockSpec] = {}
+    loaded_scanners: dict[str, ScannerSpec] = {}
+
+    if use_emulsions:
+        # Include _defaults.json and neutral.json from film_stocks/
+        for json_path in (defaults_path, target_dir / "neutral.json"):
+            if not json_path.is_file():
+                continue
+            raw_bytes = json_path.read_bytes()
+            hasher.update(json_path.name.encode("utf-8"))
+            hasher.update(b"\0")
+            hasher.update(raw_bytes)
+            hasher.update(b"\0")
+            if json_path.name == "neutral.json":
+                data = json.loads(raw_bytes.decode("utf-8"))
+                loaded_specs["neutral"] = FilmStockSpec.model_validate(data)
+
+        # Load brand-free physics emulsions
+        for json_path in sorted(_DEFAULT_EMULSIONS_DIR.glob("*.json"), key=lambda p: p.name):
+            raw_bytes = json_path.read_bytes()
+            hasher.update(b"emulsion:")
+            hasher.update(json_path.name.encode("utf-8"))
+            hasher.update(b"\0")
+            hasher.update(raw_bytes)
+            hasher.update(b"\0")
+            if json_path.name.startswith("_"):
+                continue
+            data = json.loads(raw_bytes.decode("utf-8"))
+            spec = _emulsion_json_to_spec(data, json_path.stem)
+            loaded_specs[spec.stock_id] = spec
+
+        # Load brand-free scanners
+        for json_path in sorted(_DEFAULT_SCANNERS_DIR.glob("*.json"), key=lambda p: p.name):
+            raw_bytes = json_path.read_bytes()
+            hasher.update(b"scanner:")
+            hasher.update(json_path.name.encode("utf-8"))
+            hasher.update(b"\0")
+            hasher.update(raw_bytes)
+            hasher.update(b"\0")
+            if json_path.name.startswith("_"):
+                continue
+            data = json.loads(raw_bytes.decode("utf-8"))
+            sc = ScannerSpec.model_validate(data)
+            if sc.scanner_id != json_path.stem:
+                raise ValueError(f"Scanner scanner_id mismatch in {json_path.name}: {sc.scanner_id!r}")
+            loaded_scanners[sc.scanner_id] = sc
+        order_seed: list[str] = list(_CANONICAL_EMULSION_ORDER)
+    else:
+        json_files = sorted(target_dir.glob("*.json"), key=lambda p: p.name)
+        for json_path in json_files:
+            raw_bytes = json_path.read_bytes()
+            hasher.update(json_path.name.encode("utf-8"))
+            hasher.update(b"\0")
+            hasher.update(raw_bytes)
+            hasher.update(b"\0")
+
+            if json_path.name.startswith("_"):
+                continue
+
+            try:
+                data = json.loads(raw_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError(f"Invalid JSON in {json_path}: {exc}") from exc
+            if not isinstance(data, dict):
+                raise ValueError(f"Expected JSON object in {json_path}, got {type(data).__name__}")
+
+            try:
+                spec = FilmStockSpec.model_validate(data)
+            except ValidationError as exc:
+                raise ValueError(f"Invalid film stock schema in {json_path}: {exc}") from exc
+
+            if spec.stock_id != json_path.stem:
+                raise ValueError(
+                    f"Film stock_id mismatch in {json_path.name}: "
+                    f"stock_id={spec.stock_id!r} != stem={json_path.stem!r}"
+                )
+            loaded_specs[spec.stock_id] = spec
+        order_seed = list(stock_order_raw)
+
+    if "neutral" not in loaded_specs:
+        raise ValueError(f"Required 'neutral' film stock missing from {target_dir}")
+
+    new_order: list[str] = []
+    seen: set[str] = set()
+    for sid in order_seed:
+        if sid in loaded_specs and sid not in seen:
+            new_order.append(sid)
+            seen.add(sid)
+    for sid in sorted(loaded_specs):
+        if sid not in seen:
+            new_order.append(sid)
+            seen.add(sid)
+
+    new_scanner_order: list[str] = []
+    seen_sc: set[str] = set()
+    for sc_id in _CANONICAL_SCANNER_ORDER:
+        if sc_id in loaded_scanners and sc_id not in seen_sc:
+            new_scanner_order.append(sc_id)
+            seen_sc.add(sc_id)
+    for sc_id in sorted(loaded_scanners):
+        if sc_id not in seen_sc:
+            new_scanner_order.append(sc_id)
+            seen_sc.add(sc_id)
+
+    ordered_specs = {sid: loaded_specs[sid] for sid in new_order}
+    ordered_scanners = {sc_id: loaded_scanners[sc_id] for sc_id in new_scanner_order}
+    content_hash = hasher.hexdigest()[:12]
+
+    with _RELOAD_LOCK:
+        STOCK_SPECS.update(ordered_specs)
+        for k in list(STOCK_SPECS):
+            if k not in ordered_specs:
+                del STOCK_SPECS[k]
+        STOCK_ORDER[:] = new_order
+        SCANNER_SPECS.update(ordered_scanners)
+        for k in list(SCANNER_SPECS):
+            if k not in ordered_scanners:
+                del SCANNER_SPECS[k]
+        SCANNER_ORDER[:] = new_scanner_order
+        CURVE_DOMAIN = new_curve_domain
+        FILM_BASE_PROFILE = new_film_base
+        PRESET_VERSION = new_preset_version
+        STOCKS_CONTENT_HASH = content_hash
+        STOCKS_DIR = target_dir
+        STOCKS_IS_OVERRIDE = is_override
+        hooks = list(_RELOAD_HOOKS)
+
+    for hook in hooks:
+        hook()
+
+    return content_hash
+
+
+def get_curve_domain() -> CurveDomain:
+    """Return the active CurveDomain loaded from _defaults.json."""
+    return CURVE_DOMAIN
+
+
+def get_film_base_profile(spec: FilmStockSpec | None = None) -> FilmBaseProfile:
+    """Return active FilmBaseProfile, optionally merged with spec.film_base_overrides."""
+    if spec is None or not spec.film_base_overrides:
+        return FILM_BASE_PROFILE
+    try:
+        return FILM_BASE_PROFILE.model_copy(update=spec.film_base_overrides)
+    except ValidationError as exc:
+        raise ValueError(f"Invalid film_base_overrides for {spec.stock_id!r}: {exc}") from exc
+
+
+def get_stocks_content_hash() -> str:
+    """Return the 12-char lowercase hex SHA-256 hash of active film stock JSON files."""
+    return STOCKS_CONTENT_HASH
+
+
+def get_preset_version() -> str:
+    """Return the active preset_version from _defaults.json."""
+    return PRESET_VERSION
+
+
+def get_stocks_dir() -> Path:
+    """Return the active film stocks directory."""
+    return STOCKS_DIR
 
 
 def get_stock_spec(stock_id: str) -> FilmStockSpec:
     """Lookup a film simulation spec by ID, defaulting to Camera Neutral if unknown."""
     return STOCK_SPECS.get(stock_id, STOCK_SPECS["neutral"])
 
+
+def get_scanner_spec(scanner_id: str | None) -> ScannerSpec | None:
+    """Lookup a scanner spec by ID, or None if unavailable."""
+    if not scanner_id:
+        return None
+    return SCANNER_SPECS.get(scanner_id)
+
+
+def resolve_scanner_id(spec: FilmStockSpec, scanner_id: str | None = None) -> str | None:
+    """Resolve effective scanner_id for a stock, falling back to default_scanner (or 'neutral')."""
+    proc = spec.process or ("neutral" if spec.engine != "physics" else "c41_negative")
+    if scanner_id and scanner_id in SCANNER_SPECS:
+        sc = SCANNER_SPECS[scanner_id]
+        if not sc.compatible_processes or proc in sc.compatible_processes:
+            return scanner_id
+    default_id = spec.default_scanner
+    if default_id and default_id in SCANNER_SPECS:
+        return default_id
+    if "neutral" in SCANNER_SPECS:
+        return "neutral"
+    return None
+
+
+reload_stock_specs()
 
 class SceneTelemetry(BaseModel):
     """Deterministic linear and perceptual measurements extracted from the RAW."""
@@ -1109,6 +598,7 @@ class EditParams(BaseModel):
 
     # Core Film Simulation
     stock_id: str = "neutral"
+    scanner_id: str | None = None
     stock_strength: float = Field(default=1.0, ge=0.0, le=1.5)
     film_mode: Literal["film_base", "film_sim"] = "film_sim"
 
@@ -1183,10 +673,12 @@ class EditParams(BaseModel):
         data = {k: v for k, v in raw.items() if v is not None}
         if data.get("stock_id") not in STOCK_SPECS:
             data["stock_id"] = "neutral"
+        if "scanner_id" in data and data["scanner_id"] not in SCANNER_SPECS:
+            data.pop("scanner_id", None)
 
         curve_fields = ("curve_points", "curve_points_r", "curve_points_g", "curve_points_b")
         for name, field in cls.model_fields.items():
-            if name not in data or name in ("hsl", *curve_fields, "rotate_90", "flip_h", "stock_id", "crop_aspect", "film_mode"):
+            if name not in data or name in ("hsl", *curve_fields, "rotate_90", "flip_h", "stock_id", "scanner_id", "crop_aspect", "film_mode"):
                 continue
             lo = next((m.ge for m in field.metadata if hasattr(m, "ge")), None)
             hi = next((m.le for m in field.metadata if hasattr(m, "le")), None)
