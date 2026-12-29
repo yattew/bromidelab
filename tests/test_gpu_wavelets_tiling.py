@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import threading
 import unittest
 from unittest import mock
@@ -14,6 +13,7 @@ from bromidelab.adapters import denoiser as denoiser_mod
 from bromidelab.adapters import gpu_demosaic as gd
 from bromidelab.adapters import gpu_wavelets as gw
 from bromidelab.contracts import ComputeProfile
+from tests._helpers import FakeBackend, psnr
 
 
 def _has_wgpu() -> bool:
@@ -23,13 +23,6 @@ def _has_wgpu() -> bool:
         return wgpu.gpu.request_adapter_sync(power_preference="high-performance") is not None
     except Exception:
         return False
-
-
-def _psnr(a: np.ndarray, b: np.ndarray, peak: float = 1.0) -> float:
-    mse = float(np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2))
-    if mse <= 0.0:
-        return float("inf")
-    return 10.0 * math.log10((peak * peak) / mse)
 
 
 def _seam_ratio(
@@ -84,15 +77,6 @@ def _make_synthetic_pair(h: int, w: int, seed: int = 42) -> tuple[np.ndarray, np
     raw = np.clip(base + chroma_noise, 0.0, 64.0).astype(np.float32)
     oidn = np.clip(base + rng.normal(0.0, 0.004, size=(h, w, 3)).astype(np.float32), 0.0, 64.0).astype(np.float32)
     return raw, oidn
-
-
-class _FakeBackend:
-    def __init__(self, device: object, wgpu_mod: object) -> None:
-        import threading
-
-        self._lock = threading.Lock()
-        self._device = device
-        self._wgpu = wgpu_mod
 
 
 class TestWaveletHaloAndTileMath(unittest.TestCase):
@@ -192,7 +176,7 @@ class TestGpuWaveletsTilingParity(unittest.TestCase):
                 self.assertLessEqual(max(tw * th * 12, tw * th * 16), limit_bytes)
 
             diff_gpu = tiled - untiled
-            psnr_gpu = _psnr(tiled, untiled, peak=float(max(raw.max(), 1.0)))
+            psnr_gpu = psnr(tiled, untiled, peak=float(max(raw.max(), 1.0)))
             max_diff_gpu = float(np.max(np.abs(diff_gpu)))
             seam_gpu = _seam_ratio(diff_gpu, w=w, h=h, step_x=step_x, step_y=step_y)
 
@@ -205,7 +189,7 @@ class TestGpuWaveletsTilingParity(unittest.TestCase):
                 noise_sigma=0.02,
             )
             diff_cpu = tiled - cpu_out
-            psnr_cpu = _psnr(tiled, cpu_out, peak=float(max(raw.max(), 1.0)))
+            psnr_cpu = psnr(tiled, cpu_out, peak=float(max(raw.max(), 1.0)))
             max_diff_cpu = float(np.max(np.abs(diff_cpu)))
 
             mode = "proxy" if is_proxy else "full"
@@ -244,7 +228,7 @@ class TestGpuWaveletsTilingParity(unittest.TestCase):
             assert tiled is not None
             self.assertEqual(tiled.shape, (h, w, 3))
             self.assertTrue(np.isfinite(tiled).all())
-            psnr_gpu = _psnr(tiled, untiled, peak=float(max(raw.max(), 1.0)))
+            psnr_gpu = psnr(tiled, untiled, peak=float(max(raw.max(), 1.0)))
             max_diff = float(np.max(np.abs(tiled - untiled)))
             print(
                 f"\n[parity odd {w}x{h}] tiled_vs_untiled: PSNR={psnr_gpu:.2f}dB max_diff={max_diff:.2e}"
@@ -301,13 +285,13 @@ class TestGpuWaveletsTilingParity(unittest.TestCase):
                     self.assertLessEqual(max(tw * th * 12, tw * th * 16), limit_bytes)
 
                 diff_gpu = tiled - untiled
-                psnr_gpu = _psnr(tiled, untiled, peak=float(max(raw.max(), 1.0)))
+                psnr_gpu = psnr(tiled, untiled, peak=float(max(raw.max(), 1.0)))
                 max_diff_gpu = float(np.max(np.abs(diff_gpu)))
                 seam_gpu = _seam_ratio(diff_gpu, w=w, h=h, step_x=step_x, step_y=step_y)
                 cpu_out = denoiser_mod._apply_opponent_chroma_wavelets(
                     raw, oidn, chroma_s=0.75, luma_s=0.45, is_proxy=is_proxy, noise_sigma=0.02
                 )
-                psnr_cpu = _psnr(tiled, cpu_out, peak=float(max(raw.max(), 1.0)))
+                psnr_cpu = psnr(tiled, cpu_out, peak=float(max(raw.max(), 1.0)))
                 mode = "proxy" if is_proxy else "full"
                 print(
                     f"\n[parity edge-pad {mode} {w}x{h} tiles={len(tile_shapes)} step=({step_x},{step_y})] "
@@ -435,7 +419,7 @@ class TestCircuitBreakerAndRelease(unittest.TestCase):
         self.assertTrue(any("OOM" in m for m in cm.output))
 
     def test_toctou_release_race_does_not_cache_stale_wavelets_device(self) -> None:
-        backend = _FakeBackend(device=object(), wgpu_mod=object())
+        backend = FakeBackend(device=object(), wgpu_mod=object())
         entered = threading.Event()
         release_done = threading.Event()
         lock_held_in_init: list[bool] = []
@@ -467,7 +451,7 @@ class TestCircuitBreakerAndRelease(unittest.TestCase):
             gw.release_gpu_wavelets(backend)
 
     def test_toctou_release_race_does_not_cache_stale_demosaic_device(self) -> None:
-        backend = _FakeBackend(device=object(), wgpu_mod=object())
+        backend = FakeBackend(device=object(), wgpu_mod=object())
         entered = threading.Event()
         release_done = threading.Event()
         lock_held_in_init: list[bool] = []
@@ -510,7 +494,7 @@ class TestCircuitBreakerAndRelease(unittest.TestCase):
 
     def test_release_gpu_wavelets_none_clears_singleton_only(self) -> None:
         gw.release_gpu_wavelets(None)
-        backend = _FakeBackend(device=object(), wgpu_mod=object())
+        backend = FakeBackend(device=object(), wgpu_mod=object())
         try:
             backend_runner = gw.get_gpu_wavelets(wgpu_backend=backend)
             singleton_runner = gw.get_gpu_wavelets(None)
@@ -532,7 +516,7 @@ class TestCircuitBreakerAndRelease(unittest.TestCase):
 
     def test_apply_wavelets_uses_backend_without_allocating_singleton(self) -> None:
         gw.release_gpu_wavelets(None)
-        backend = _FakeBackend(device=object(), wgpu_mod=object())
+        backend = FakeBackend(device=object(), wgpu_mod=object())
         raw, oidn = _make_synthetic_pair(64, 64, seed=4)
         compute = ComputeProfile(device="auto", render_backend="wgpu", max_threads=4)
         dn = denoiser_mod.OidnSubgridDenoiser()

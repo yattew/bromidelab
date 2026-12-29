@@ -11,7 +11,6 @@ non-Bayer sensor (X-Trans, mono, 4-color, linear DNG) or GPU error.
 from __future__ import annotations
 
 from collections import OrderedDict
-import contextlib
 import logging
 from pathlib import Path
 import re
@@ -19,11 +18,16 @@ import struct
 import threading
 import time
 from typing import Any
-import weakref
 
 import numpy as np
 import rawpy
 
+from bromidelab.adapters.gpu_common import (
+    BackendWeakCache,
+    destroy_pool_slot,
+    dispatch_dims,
+    safe_destroy as _safe_destroy,
+)
 from bromidelab.pipeline.context import CancelledError, CancelToken
 
 log = logging.getLogger("bromidelab.gpu_demosaic")
@@ -70,7 +74,7 @@ _RETRY_COOLDOWN_S = 30.0
 _FLAGS_BYTES = 16
 _ZERO_FLAGS = b"\x00" * _FLAGS_BYTES
 _TILE_MAX_DIM = 4096
-_TILE_OVERLAP = 16
+_TILE_OVERLAP = 24
 _TILE_MAX_PIXELS = 16_000_000
 
 # ITU-R BT.2020 (D65) -> CIE XYZ (D65), exact inverse of XYZ_TO_REC2020.
@@ -101,7 +105,7 @@ _PASS_NAMES = (
 
 
 def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
-    return ((w + _WG_SIZE - 1) // _WG_SIZE, (h + _WG_SIZE - 1) // _WG_SIZE)
+    return dispatch_dims(w, h, _WG_SIZE)
 
 
 def _is_low_ram_host() -> bool:
@@ -172,28 +176,21 @@ def _estimate_bayer_noise_sigmas(
     return (out[0], out[1], out[2])
 
 
-def _safe_destroy(buf: Any) -> None:
-    if buf is None:
-        return
-    try:
-        buf.destroy()
-    except Exception:
-        pass
+_POOL_KEYS = (
+    "b_raw",
+    "b_cfa",
+    "b_vh",
+    "b_green",
+    "b_blue",
+    "b_out",
+    "b_stage",
+    "b_flags",
+    "b_flags_stage",
+)
 
 
 def _destroy_pool_slot(slot: dict[str, Any]) -> None:
-    for key in (
-        "b_raw",
-        "b_cfa",
-        "b_vh",
-        "b_green",
-        "b_blue",
-        "b_out",
-        "b_stage",
-        "b_flags",
-        "b_flags_stage",
-    ):
-        _safe_destroy(slot.get(key))
+    destroy_pool_slot(slot, _POOL_KEYS)
 
 
 def _read_raw_camera_model(path: Path | str | None) -> str | None:
@@ -403,6 +400,22 @@ def _compute_cam_to_rec2020(raw: rawpy.RawPy) -> np.ndarray | None:
     return cam_to_rec2020
 
 
+def _parse_wb_candidate(raw_wb: Any) -> tuple[np.ndarray, np.ndarray | None] | None:
+    if raw_wb is None:
+        return None
+    try:
+        arr = np.asarray(raw_wb, dtype=np.float64).ravel()
+    except Exception:
+        return None
+    if arr.size >= 4 and bool(np.all(np.isfinite(arr[:4]))) and float(np.min(arr[:4])) > 0.0:
+        wb_norm4 = arr[:4] / float(np.min(arr[:4]))
+        return wb_norm4[:3], wb_norm4
+    if arr.size >= 3 and bool(np.all(np.isfinite(arr[:3]))) and float(np.min(arr[:3])) > 0.0:
+        wb_norm3 = arr[:3] / float(np.min(arr[:3]))
+        return wb_norm3, None
+    return None
+
+
 def _phase_metadata(
     raw: rawpy.RawPy,
     pattern: tuple[int, int, int, int],
@@ -412,7 +425,7 @@ def _phase_metadata(
     tuple[float, float, float, float],
     tuple[float, float, float, float],
     tuple[float, float, float, float],
-]:
+] | None:
     """Build per-2x2-phase (black_level, inv_range, wb_scale, sat_raw, sat_norm)."""
     bl_raw = list(getattr(raw, "black_level_per_channel", None) or (0, 0, 0, 0))
     if len(bl_raw) < 4:
@@ -423,17 +436,12 @@ def _phase_metadata(
     if raw_pat is None:
         raw_pat = raw.raw_pattern
 
-    wb_raw = np.asarray(getattr(raw, "camera_whitebalance", (1.0, 1.0, 1.0, 1.0)), dtype=np.float64)
-    has_wb4 = wb_raw.size >= 4 and bool(np.all(np.isfinite(wb_raw[:4]))) and float(np.min(wb_raw[:4])) > 0.0
-    if has_wb4:
-        wb_norm4 = wb_raw[:4] / float(np.min(wb_raw[:4]))
-        wb_norm3 = wb_norm4[:3]
-    else:
-        wb_rgb = wb_raw[:3].copy()
-        if wb_rgb.size < 3 or not np.all(np.isfinite(wb_rgb)) or float(np.min(wb_rgb)) <= 0.0:
-            wb_rgb = np.array([1.0, 1.0, 1.0], dtype=np.float64)
-        wb_norm3 = wb_rgb / float(np.min(wb_rgb))
-        wb_norm4 = None
+    wb_resolved = _parse_wb_candidate(getattr(raw, "camera_whitebalance", None))
+    if wb_resolved is None:
+        wb_resolved = _parse_wb_candidate(getattr(raw, "daylight_whitebalance", None))
+    if wb_resolved is None:
+        return None
+    wb_norm3, wb_norm4 = wb_resolved
 
     bl_list: list[float] = []
     ir_list: list[float] = []
@@ -1015,6 +1023,18 @@ class WgpuBayerDemosaic:
             if ca_r != 0.0 or ca_b != 0.0:
                 eff_flags |= FLAG_LATERAL_CA
 
+            if iso is None and source_path is not None:
+                try:
+                    from bromidelab.adapters.decoder import (
+                        MetadataExtractor,
+                        extract_iso_from_exif_summary,
+                    )
+
+                    _, summary = MetadataExtractor().extract(Path(source_path))
+                    iso = extract_iso_from_exif_summary(summary)
+                except Exception:
+                    iso = None
+
             if fbdd_strength is None:
                 if iso is not None and iso >= HIGH_ISO_FBDD_THRESHOLD:
                     # Smooth ramp from 0.65 at ISO 3200 to 1.0 at ISO 12800+.
@@ -1032,7 +1052,10 @@ class WgpuBayerDemosaic:
             slot_cap_bytes = (
                 _LOW_RAM_SLOT_CAP_BYTES if self._low_ram_host else _DEFAULT_SLOT_CAP_BYTES
             )
-            bl, ir, wb, sat_raw, sat_norm = _phase_metadata(raw, pattern)
+            meta = _phase_metadata(raw, pattern)
+            if meta is None:
+                return None
+            bl, ir, wb, sat_raw, sat_norm = meta
             scale_f = float(scene_linear_scale)
             m = (cam_to_rec2020 * scale_f).astype(np.float32)
             mat_g_w = 0.0
@@ -1143,10 +1166,10 @@ class WgpuBayerDemosaic:
         max_tile_w = min(w, step_x + 2 * _TILE_OVERLAP)
         max_tile_h = max_tile_pixels // max(max_tile_w, 1)
         step_y = min(h, _TILE_MAX_DIM)
-        if max_tile_h < step_y:
+        if step_y < h:
+            step_y = min(step_y, max_tile_h - 2 * _TILE_OVERLAP) & ~1
+        elif max_tile_h < h:
             step_y = (max_tile_h - 2 * _TILE_OVERLAP) & ~1
-        elif step_y < h:
-            step_y &= ~1
         if step_x < 64 or step_y < 64:
             log.debug("Computed tile step %dx%d too small for %dx%d; falling back.", step_x, step_y, w, h)
             return None
@@ -1225,72 +1248,25 @@ class WgpuBayerDemosaic:
         return out_arr
 
 
-_SINGLETON_LOCK = threading.Lock()
-_SINGLETON: WgpuBayerDemosaic | None = None
-_BACKEND_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, WgpuBayerDemosaic]] = weakref.WeakKeyDictionary()
+_CACHE: BackendWeakCache[WgpuBayerDemosaic] = BackendWeakCache(
+    lambda **kw: WgpuBayerDemosaic(**kw)
+)
+_BACKEND_CACHE = _CACHE.backends
 
 
 def trim_gpu_demosaic_pool(wgpu_backend: Any | None = None) -> int:
     """Release pooled demosaic buffers for wgpu_backend (or singleton if None) when idle."""
-    inst: WgpuBayerDemosaic | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.get(wgpu_backend)
-            if entry is not None:
-                inst = entry[1]
-        else:
-            inst = _SINGLETON
-    if inst is None:
-        return 0
-    return inst.trim_pool()
+    return _CACHE.trim(wgpu_backend)
 
 
 def release_gpu_demosaic(wgpu_backend: Any | None = None, *, _locked: bool = False) -> None:
     """Pop and release cached WgpuBayerDemosaic for wgpu_backend (or singleton if None)."""
-    global _SINGLETON
-    inst: WgpuBayerDemosaic | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.pop(wgpu_backend, None)
-            if entry is not None:
-                inst = entry[1]
-        elif _SINGLETON is not None:
-            inst = _SINGLETON
-            _SINGLETON = None
-    if inst is not None:
-        inst.release(locked=_locked)
+    _CACHE.release(wgpu_backend, locked=_locked)
 
 
 def get_gpu_demosaic(wgpu_backend: Any | None = None) -> WgpuBayerDemosaic | None:
     """Return a cached WgpuBayerDemosaic instance (reusing wgpu_backend device & lock safely)."""
-    global _SINGLETON
-    if wgpu_backend is not None:
-        backend_lock = getattr(wgpu_backend, "_lock", None)
-        stale: WgpuBayerDemosaic | None = None
-        result: WgpuBayerDemosaic | None = None
-        lock_ctx = backend_lock if backend_lock is not None else contextlib.nullcontext()
-        # Lock order must match WgpuRenderBackend._release_locked(): wb._lock -> _SINGLETON_LOCK.
-        with lock_ctx:
-            dev = getattr(wgpu_backend, "_device", None)
-            wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
-            with _SINGLETON_LOCK:
-                cached = _BACKEND_CACHE.get(wgpu_backend)
-                if dev is not None and wgpu_mod is not None:
-                    if cached is not None and cached[0] is dev:
-                        return cached[1]
-                    if cached is not None:
-                        stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-                    result = WgpuBayerDemosaic(device=dev, wgpu_mod=wgpu_mod, shared_lock=backend_lock)
-                    _BACKEND_CACHE[wgpu_backend] = (dev, result)
-                elif cached is not None:
-                    stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-        if stale is not None:
-            stale.release()
-        return result
-    with _SINGLETON_LOCK:
-        if _SINGLETON is None:
-            _SINGLETON = WgpuBayerDemosaic()
-        return _SINGLETON
+    return _CACHE.get(wgpu_backend)
 
 
 def try_decode_bayer_gpu(

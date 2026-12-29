@@ -15,6 +15,11 @@ import numpy as np
 
 from bromidelab.contracts import ComputeProfile
 from bromidelab.pipeline.context import CancelledError, CancelToken
+from bromidelab.pipeline.kernels import (
+    _smoothstep,
+    effective_chroma_strength,
+    hh1_sigma as _hh1_sigma,
+)
 
 log = logging.getLogger("bromidelab.denoiser")
 
@@ -51,24 +56,6 @@ def _luma(arr: np.ndarray) -> np.ndarray:
     return cv2.transform(arr, _Y_WEIGHTS_MAT).reshape(arr.shape[0], arr.shape[1])
 
 
-def _smoothstep(lo: float, hi: float, x: np.ndarray) -> np.ndarray:
-    t = np.clip((x - np.float32(lo)) / np.float32(max(hi - lo, 1e-6)), 0.0, 1.0)
-    return t * t * (np.float32(3.0) - np.float32(2.0) * t)
-
-
-def _hh1_sigma(plane: np.ndarray) -> float:
-    h2, w2 = (plane.shape[0] // 2) * 2, (plane.shape[1] // 2) * 2
-    if h2 < 4 or w2 < 4:
-        return 0.0025
-    hh = (
-        plane[:h2:2, :w2:2]
-        - plane[:h2:2, 1:w2:2]
-        - plane[1:h2:2, :w2:2]
-        + plane[1:h2:2, 1:w2:2]
-    ) * np.float32(0.5)
-    return float(np.median(np.abs(hh)) / 0.6745)
-
-
 def _shrink_chroma_plane(
     plane: np.ndarray,
     sig_noise: float,
@@ -80,8 +67,7 @@ def _shrink_chroma_plane(
     cancel: CancelToken | None = None,
 ) -> np.ndarray:
     """Apply 4-scale shadow-aware Garrote wavelet shrinkage on an opponent chroma plane."""
-    # Ramp shrinkage smoothly past legacy 1.0 ceiling while keeping 0-100 slider (0->0, 62->1.0, 100->2.0).
-    chroma_eff = float(chroma_s * (1.0 + chroma_s))
+    chroma_eff = effective_chroma_strength(chroma_s)
     cur = plane
     out_p = np.zeros_like(plane)
     for sigma_px, mult in zip(sigmas, mults):
@@ -176,7 +162,8 @@ def _apply_opponent_chroma_wavelets(
         p_raw += np.float32(1e-4)
         cv2.pow(p_raw, 1.0 / 2.2, dst=p_raw)
         yp_raw = _luma(p_raw)
-        fallback_sig = max(0.0026, float(noise_sigma) * 0.65)
+        sigma_in = float(noise_sigma) if math.isfinite(noise_sigma) else 0.0
+        fallback_sig = max(0.0026, sigma_in * 0.65)
         fallback_sig2 = max(0.0032, fallback_sig)
         raw_s1 = _hh1_sigma(p_raw[..., 0] - yp_raw)
         raw_s2 = _hh1_sigma(p_raw[..., 2] - yp_raw)
@@ -260,7 +247,8 @@ class WaveletChromaDenoiser:
         )
         # Build perceptual guide for gentle bilateral pre-clean standing in for OIDN base.
         p = np.power(arr + np.float32(1e-4), np.float32(1.0 / 2.2))
-        sigma_c = max(0.015, float(noise_sigma) * (3.5 + 8.0 * max(chroma_s, luma_s)))
+        sigma_in = float(noise_sigma) if math.isfinite(noise_sigma) else 0.0
+        sigma_c = max(0.015, sigma_in * (3.5 + 8.0 * max(chroma_s, luma_s)))
         d = 5 if is_proxy else 7
         p_clean = cv2.bilateralFilter(p, d=d, sigmaColor=sigma_c, sigmaSpace=3.0 if is_proxy else 4.5)
         clean_lin = np.maximum(np.power(np.maximum(p_clean, np.float32(0.0)), np.float32(2.2)) - np.float32(1e-4), 0.0)
@@ -403,7 +391,11 @@ class OidnSubgridDenoiser:
             else:  # "auto"
                 if self._dev_mode == "metal":
                     return self._device, self._dev_type
-                if self._dev_mode == "cpu" and self._dev_threads == want_threads:
+                if (
+                    self._dev_mode == "cpu"
+                    and self._dev_threads == want_threads
+                    and time.monotonic() < self._metal_cooldown_until
+                ):
                     return self._device, self._dev_type
                 self._release_locked()
 
@@ -434,6 +426,8 @@ class OidnSubgridDenoiser:
             with pyoidn.Filter(dev, pyoidn.OIDN_FILTER_TYPE_RT) as flt:
                 flt.set_bool("hdr", True)
                 flt.set_quality(pyoidn.OIDN_QUALITY_HIGH)
+                sub_in_means: list[float] = []
+                sub_out_means: list[float] = []
                 for dy in range(step):
                     for dx in range(step):
                         if cancel is not None:
@@ -458,11 +452,44 @@ class OidnSubgridDenoiser:
                             )
                             flt.commit()
                             flt.execute()
+                            if hasattr(dev, "wait"):
+                                dev.wait()
                             b_out.read(0, sub.nbytes, sub_out)
+                        if err := dev.get_error():
+                            raise RuntimeError(f"OIDN filter execution error on subgrid ({dy},{dx}): {err}")
+                        if not np.isfinite(sub_out).all():
+                            raise RuntimeError(f"OIDN returned non-finite output on subgrid ({dy},{dx})")
+                        in_mean = float(np.mean(sub))
+                        out_mean = float(np.mean(np.maximum(sub_out, np.float32(0.0))))
+                        if (
+                            in_mean > 1e-3
+                            and out_mean < in_mean * 0.05
+                            and (float(np.percentile(sub, 95)) > 1e-2 or float(np.median(sub)) > 5e-3)
+                        ):
+                            raise RuntimeError(
+                                f"OIDN subgrid ({dy},{dx}) collapsed to near-zero "
+                                f"(in_mean={in_mean:.5f}, out_mean={out_mean:.5f})"
+                            )
+                        sub_in_means.append(in_mean)
+                        sub_out_means.append(out_mean)
                         out[dy::step, dx::step] = sub_out
 
-                if err := dev.get_error():
-                    raise RuntimeError(f"OIDN filter execution error: {err}")
+                if step > 1 and len(sub_out_means) >= 4:
+                    med_in = float(np.median(sub_in_means))
+                    med_out = float(np.median(sub_out_means))
+                    if med_in > 1e-3 and med_out > 1e-3:
+                        for i, (im, om) in enumerate(zip(sub_in_means, sub_out_means)):
+                            severe_drop = im > med_in * 0.7 and om < med_out * 0.25
+                            partial_div = (
+                                med_in > 5e-3
+                                and abs(im / med_in - 1.0) < 0.15
+                                and abs(om / med_out - 1.0) > 0.35
+                            )
+                            if severe_drop or partial_div:
+                                raise RuntimeError(
+                                    f"OIDN subgrid #{i} diverged from peers "
+                                    f"(in={im:.5f}/{med_in:.5f}, out={om:.5f}/{med_out:.5f})"
+                                )
         finally:
             if b_in is not None:
                 try:
@@ -502,11 +529,14 @@ class OidnSubgridDenoiser:
 
         with self._lock:
             last_err: Exception | None = None
+            tried_cpu = False
             for attempt in range(2):
                 if cancel is not None:
                     cancel.raise_if_cancelled("denoise")
                 try:
                     dev, dev_type = self._acquire_device_locked(compute)
+                    if dev_type == pyoidn.OIDN_DEVICE_TYPE_CPU:
+                        tried_cpu = True
                     out = self._run_oidn_pass(work, step, dev, dev_type, cancel)
                     if need_crop:
                         out = out[:h, :w]
@@ -524,7 +554,7 @@ class OidnSubgridDenoiser:
                         continue
 
             # Final resilient CPU OIDN fallback if Metal stayed unhealthy under memory pressure.
-            if compute.device == "cpu":
+            if compute.device == "cpu" or tried_cpu:
                 if last_err is not None:
                     raise last_err
                 raise RuntimeError("OIDN CPU execution failed")
@@ -685,12 +715,8 @@ class OidnSubgridDenoiser:
                 chroma_sigmas=chroma_sigmas,
             )
 
-        arr = np.ascontiguousarray(
-            np.clip(np.nan_to_num(linear, nan=0.0, posinf=64.0, neginf=0.0), 0.0, 64.0),
-            dtype=np.float32,
-        )
         return self.apply_wavelets(
-            arr,
+            linear,
             oidn_lin,
             chroma_nr=chroma_nr,
             luma_nr=luma_nr,

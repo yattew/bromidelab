@@ -4,7 +4,7 @@
   "display_name": "Cool Portrait",
   "family": "c41",
   "process": "c41_negative",
-  "tagline": "515nm cyan-layer mint foliage, porcelain skin, lifted pastel blacks",
+  "tagline": "Soft airy portrait tones with cool greens, gentle skin, and lifted shadows",
   "category": "4-Layer C-41",
   "swatches": [
     "#79bfa9",
@@ -25,7 +25,7 @@
     "paper_blend": 0.58,
     "paper_gamma": 1.0,
     "neg_gamma_scale": 1.04,
-    "dmin_shadow_floor": 0.01
+    "dmin_shadow_floor": 0.004
   },
   "halation": {
     "amount": 6.0,

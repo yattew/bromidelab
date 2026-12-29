@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import threading
-import types
 import unittest
 
 import numpy as np
@@ -19,13 +17,7 @@ from bromidelab.adapters.gpu_demosaic import (
     _oriented_shape,
     _write_oriented_tile,
 )
-
-
-class _FakeBackend:
-    def __init__(self, device, wgpu_mod) -> None:
-        self._device = device
-        self._wgpu = wgpu_mod
-        self._lock = threading.Lock()
+from tests._helpers import FakeBackend
 
 
 def _make_fake_backend():
@@ -36,7 +28,7 @@ def _make_fake_backend():
     if adapter is None:
         return None
     device = adapter.request_device_sync()
-    return _FakeBackend(device, wgpu)
+    return FakeBackend(device, wgpu)
 
 
 class TestGpuClarityParity(unittest.TestCase):

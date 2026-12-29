@@ -1,5 +1,5 @@
 /**
- * BromideLab v5 Centralized Store & Fenced Edit Pipeline.
+ * BromideLab Centralized Store & Fenced Edit Pipeline.
  * Handles per-photo client_seq, gesture_id undo boundaries, flushPendingEdits(),
  * Orchestrator-backed Undo/Redo, and scoped foreground vs background activity.
  */
@@ -51,6 +51,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     hslBands: ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"],
     defaultEdits: {},
     stocks: [],
+    scanners: [],
     themes: [],
     settings: {},
     photos: [],
@@ -72,6 +73,22 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     bgTasks: new Map(),
     lastIdleText: "Ready",
   };
+
+  /** @type {Set<string>} */
+  const finishedRenderJobIds = new Set();
+
+  function recordFinishedRenderJob(jobId) {
+    if (!jobId) return;
+    finishedRenderJobIds.add(jobId);
+    if (finishedRenderJobIds.size > 128) {
+      const oldest = finishedRenderJobIds.values().next().value;
+      if (oldest) finishedRenderJobIds.delete(oldest);
+    }
+  }
+
+  function hasFinishedRenderJob(jobId) {
+    return Boolean(jobId && finishedRenderJobIds.has(jobId));
+  }
 
   /**
    * Per-photo pending push state so flushPendingEdits() awaits the REAL in-flight HTTP save!
@@ -119,13 +136,16 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
   }
 
   function getUndoMeta(photoId) {
-    return state.undoMeta.get(photoId) || { can_undo: false, can_redo: false };
+    return state.undoMeta.get(photoId) || { can_undo: false, can_redo: false, undo_label: null, redo_label: null };
   }
 
-  function setUndoMeta(photoId, canUndo, canRedo) {
+  function setUndoMeta(photoId, canUndo, canRedo, undoLabel = null, redoLabel = null) {
+    const prev = state.undoMeta.get(photoId);
     state.undoMeta.set(photoId, {
       can_undo: Boolean(canUndo),
       can_redo: Boolean(canRedo),
+      undo_label: undoLabel !== undefined ? undoLabel : (prev?.undo_label ?? null),
+      redo_label: redoLabel !== undefined ? redoLabel : (prev?.redo_label ?? null),
     });
     if (onUndoChange) onUndoChange(photoId);
   }
@@ -358,6 +378,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
         if (commit) slot.gestureId = null;
 
         setFgBusy("sync-state", "Rendering preview…");
+        let broke = false;
         try {
           const resp = await api.savePhotoState(photoId, {
             edits: editsSnapshot,
@@ -371,7 +392,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
             if (!resp.ignored_stale) {
               recordAckedSeq(Number.isFinite(resp.client_seq) ? resp.client_seq : seq);
               if (reqActionSeq === actionSeq) {
-                if (resp.job_id) {
+                if (resp.job_id && !hasFinishedRenderJob(resp.job_id)) {
                   state.activeRenderJobId = resp.job_id;
                   setFgBusy("render", "Rendering…");
                   beginActionWork("render", reqActionSeq);
@@ -407,13 +428,19 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
             slot.gestureId = null;
             state.sessionConflict = { message: err.message, reason: "conflict" };
             if (onConflict) onConflict(state.sessionConflict);
+            broke = true;
             break;
           }
           console.error("Failed to save photo state:", err);
+          slot.dirty = true;
+          slot.gestureId = slot.gestureId || gId;
+          slot.commitPending = slot.commitPending || commit;
           cancelAction(reqActionSeq);
           setIdleText("Sync error");
+          broke = true;
+          break;
         } finally {
-          if (!slot.dirty) {
+          if (!slot.dirty || broke) {
             endActionWork("sync-state", reqActionSeq);
             clearFgBusy("sync-state");
           }
@@ -466,20 +493,20 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     return state.lastAckedSeq;
   }
 
-  async function undo(photoId) {
+  async function runHistoryOp(photoId, apiFn, busyLabel, flagKey) {
     if (!photoId) return null;
     const reqActionSeq = startAction(photoId, ["sync-state"]);
     await flushPendingEdits(photoId);
     const seq = nextSeq(photoId);
-    setFgBusy("sync-state", "Undoing…");
+    setFgBusy("sync-state", busyLabel);
     try {
-      const resp = await api.undoPhoto(photoId, {
+      const resp = await apiFn(photoId, {
         session_token: state.sessionToken,
         client_seq: seq,
       });
       if (resp) {
         recordAckedSeq(seq);
-        if (reqActionSeq === actionSeq && resp.job_id) {
+        if (reqActionSeq === actionSeq && resp.job_id && !hasFinishedRenderJob(resp.job_id)) {
           state.activeRenderJobId = resp.job_id;
           setFgBusy("render", "Rendering…");
           beginActionWork("render", reqActionSeq);
@@ -490,8 +517,8 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
           serverState: resp.state || null,
           clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
         });
-        setUndoMeta(photoId, resp.can_undo, resp.can_redo);
-        if (onPhotoUpdated) onPhotoUpdated(photoId, { resp, fromUndo: true, actionSeq: reqActionSeq });
+        setUndoMeta(photoId, resp.can_undo, resp.can_redo, resp.undo_label, resp.redo_label);
+        if (onPhotoUpdated) onPhotoUpdated(photoId, { resp, [flagKey]: true, actionSeq: reqActionSeq });
       }
       return resp;
     } catch (err) {
@@ -507,46 +534,8 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     }
   }
 
-  async function redo(photoId) {
-    if (!photoId) return null;
-    const reqActionSeq = startAction(photoId, ["sync-state"]);
-    await flushPendingEdits(photoId);
-    const seq = nextSeq(photoId);
-    setFgBusy("sync-state", "Redoing…");
-    try {
-      const resp = await api.redoPhoto(photoId, {
-        session_token: state.sessionToken,
-        client_seq: seq,
-      });
-      if (resp) {
-        recordAckedSeq(seq);
-        if (reqActionSeq === actionSeq && resp.job_id) {
-          state.activeRenderJobId = resp.job_id;
-          setFgBusy("render", "Rendering…");
-          beginActionWork("render", reqActionSeq);
-        }
-        applyPhotoRevUpdate(photoId, {
-          photoRev: Number.isFinite(resp.photo_rev) ? resp.photo_rev : null,
-          urls: resp.urls || null,
-          serverState: resp.state || null,
-          clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
-        });
-        setUndoMeta(photoId, resp.can_undo, resp.can_redo);
-        if (onPhotoUpdated) onPhotoUpdated(photoId, { resp, fromRedo: true, actionSeq: reqActionSeq });
-      }
-      return resp;
-    } catch (err) {
-      cancelAction(reqActionSeq);
-      if (err && err.isConflict) {
-        state.sessionConflict = { message: err.message, reason: "conflict" };
-        if (onConflict) onConflict(state.sessionConflict);
-      }
-      throw err;
-    } finally {
-      endActionWork("sync-state", reqActionSeq);
-      clearFgBusy("sync-state");
-    }
-  }
+  const undo = (photoId) => runHistoryOp(photoId, api.undoPhoto, "Undoing…", "fromUndo");
+  const redo = (photoId) => runHistoryOp(photoId, api.redoPhoto, "Redoing…", "fromRedo");
 
   function resetProjectRuntimeState() {
     for (const slot of pushSlots.values()) {
@@ -561,6 +550,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     state.bgTasks.clear();
     state.activeExportId = null;
     state.activeRenderJobId = null;
+    finishedRenderJobIds.clear();
     cancelAction();
     state.backpressure = { active: false, message: "" };
     state.lastIdleText = "Ready";
@@ -589,6 +579,8 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     endActionWork,
     cancelAction,
     clearStuckLoaders,
+    recordFinishedRenderJob,
+    hasFinishedRenderJob,
     applyPhotoRevUpdate,
     queueEdit,
     hasPendingEdits,

@@ -1,4 +1,4 @@
-"""Isolated LiveWorker subprocess for BromideLab v5.
+"""Isolated LiveWorker subprocess for BromideLab.
 
 Serves interactive, prep, and thumb lanes over an epoch-stamped AF_UNIX socket with:
 - Zero internal job queue (executes Orchestrator-granted lane slots immediately).
@@ -13,23 +13,12 @@ Run via:
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 from collections import OrderedDict
-from collections.abc import Callable
 from dataclasses import dataclass
 import io
-import os
+import logging
 from pathlib import Path
-try:
-    import psutil  # type: ignore[import-untyped]
-except ImportError:  # pragma: no cover - optional dependency
-    psutil = None  # type: ignore[assignment]
-try:
-    import resource
-except ImportError:  # Windows
-    resource = None  # type: ignore[assignment]
-import secrets
 import sys
 import threading
 import time
@@ -40,62 +29,27 @@ from bromidelab.contracts import (
     RAW_EXTENSIONS,
     ComputeProfile,
     EditParams,
-    JobResult,
     JobSpec,
     canonicalize_edits,
     crop_pixel_dims,
 )
 from bromidelab.hardware import get_hardware_profile
-from bromidelab.ipc.protocol import IpcEnvelope, MsgType
-from bromidelab.ipc.transport import TransportError, UdsConnection, connect_uds, make_envelope
+from bromidelab.ipc.protocol import MsgType
+from bromidelab.workers.base import (
+    BaseWorkerApp,
+    parse_worker_args,
+    rss_mb as _rss_mb,
+    seed_thread_env,
+)
+
+logger = logging.getLogger("bromidelab.worker.live")
 
 LANE_LIMITS: dict[str, int] = {
     "interactive": 1,
     "prep": 1,
     "thumb": 2,
 }
-_TOMBSTONE_MAX = 512
-_HEARTBEAT_INTERVAL_S = 2.0
 _DEFAULT_CANONICAL_EDITS = canonicalize_edits(EditParams())
-
-
-class _CancelTombstones:
-    """Thread-safe bounded LRU tracking cancelled job_ids (handles pre-registration KILL_JOB)."""
-
-    def __init__(self, max_size: int = _TOMBSTONE_MAX) -> None:
-        self._max_size = max(1, int(max_size))
-        self._lock = threading.Lock()
-        self._entries: OrderedDict[str, None] = OrderedDict()
-
-    def mark(self, job_id: str) -> None:
-        if not job_id:
-            return
-        with self._lock:
-            self._entries[job_id] = None
-            self._entries.move_to_end(job_id)
-            while len(self._entries) > self._max_size:
-                self._entries.popitem(last=False)
-
-    def is_cancelled(self, job_id: str) -> bool:
-        if not job_id:
-            return False
-        with self._lock:
-            return job_id in self._entries
-
-
-def _rss_mb() -> float:
-    if psutil is not None:
-        try:
-            rss = psutil.Process().memory_info().rss
-            return round(float(rss) / (1024.0 * 1024.0), 1)
-        except Exception:
-            pass
-    if resource is None:
-        return 0.0
-    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    # macOS reports ru_maxrss in bytes; Linux reports kilobytes.
-    divisor = (1024.0 * 1024.0) if get_hardware_profile().os_name == "macos" else 1024.0
-    return round(float(raw) / divisor, 1)
 
 
 def _release_singleton_gpu_wavelets() -> None:
@@ -103,57 +57,18 @@ def _release_singleton_gpu_wavelets() -> None:
         from bromidelab.adapters.gpu_wavelets import release_gpu_wavelets
 
         release_gpu_wavelets(None)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("release_gpu_wavelets failed: %s", exc)
     try:
         from bromidelab.adapters.gpu_bloom import release_gpu_bloom
 
         release_gpu_bloom(None)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("release_gpu_bloom failed: %s", exc)
 
 
 def _is_default_edits(edits: EditParams) -> bool:
     return canonicalize_edits(edits) == _DEFAULT_CANONICAL_EDITS
-
-
-def _atomic_write_checked(
-    dest: Path,
-    data: bytes,
-    *,
-    job_id: str,
-    cancel: Any,
-    tombstones: _CancelTombstones,
-    cancelled_exc: type[BaseException],
-) -> int:
-    """Write data to unique temp file, verify >0 bytes, re-check tombstone, then os.replace()."""
-    if not data:
-        raise ValueError(f"Refusing to write empty artifact for job {job_id}: {dest}")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    nonce = secrets.token_hex(6)
-    tmp = dest.parent / f"{dest.name}.tmp.{os.getpid()}.{threading.get_ident()}.{nonce}"
-    try:
-        with open(tmp, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        size = int(tmp.stat().st_size)
-        if size <= 0:
-            raise ValueError(f"Artifact temp file is empty for job {job_id}: {tmp}")
-        # Re-check cancellation tombstone immediately BEFORE atomic rename.
-        if cancel.is_cancelled() or tombstones.is_cancelled(job_id):
-            raise cancelled_exc(f"Cancelled before rename for job {job_id}")
-        os.replace(tmp, dest)
-        return size
-    except BaseException:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
 
 
 @dataclass
@@ -164,7 +79,7 @@ class _ActiveJob:
     thread: threading.Thread | None = None
 
 
-class LiveWorkerApp:
+class LiveWorkerApp(BaseWorkerApp):
     """Async IPC loop + bounded thread-lane executor for LiveWorker."""
 
     def __init__(
@@ -177,17 +92,16 @@ class LiveWorkerApp:
         profile: ComputeProfile,
         base_cache: Any | None = None,
     ) -> None:
-        self.socket_path = socket_path
-        self.worker_epoch = int(worker_epoch)
-        self.session_epoch = int(session_epoch)
-        self.project_id = project_id
-
+        super().__init__(
+            role_name="live",
+            socket_path=socket_path,
+            worker_epoch=worker_epoch,
+            session_epoch=session_epoch,
+            project_id=project_id,
+            profile=profile,
+        )
         # Seed BLAS/OpenMP thread-cap env vars BEFORE importing cv2/numpy/pyoidn modules.
-        if profile.max_threads > 0:
-            val = str(int(profile.max_threads))
-            os.environ["OMP_NUM_THREADS"] = val
-            os.environ["VECLIB_MAXIMUM_THREADS"] = val
-            os.environ["OPENBLAS_NUM_THREADS"] = val
+        seed_thread_env(profile)
 
         from bromidelab.adapters.base_cache import BaseFrameDiskCache, compute_demosaic_tag
         from bromidelab.adapters.codec import PillowCodec
@@ -256,29 +170,18 @@ class LiveWorkerApp:
                 )
                 self._render_backend = None
 
-        self._profile_lock = threading.Lock()
-        self._profile = profile
-        self._tombstones = _CancelTombstones(_TOMBSTONE_MAX)
         self._frame_cache = FrameCache(
             max_frames=hw.max_full_frames,
             max_half_frames=hw.max_half_frames,
         )
         self._tile_cache = TileIntermediateCache()
         self._preview_dn_lock = threading.Lock()
-        self._preview_dn_cache: OrderedDict[tuple[Any, ...], np.ndarray] = OrderedDict()
+        self._preview_dn_cache: OrderedDict[tuple[Any, ...], Any] = OrderedDict()
         self._preview_dn_bytes = 0
         self._gate = PriorityComputeGate(interactive_permits=hw.tile_workers, bg_permits=1)
 
-        self._jobs_lock = threading.Lock()
-        self._active_jobs: dict[str, _ActiveJob] = {}
         self._recent_photos_lock = threading.Lock()
         self._recent_photo_ids: OrderedDict[str, None] = OrderedDict()
-        self._shutting_down = False
-
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._send_queue: asyncio.Queue[IpcEnvelope | None] | None = None
-        self._shutdown_event: asyncio.Event | None = None
-        self._shutdown_reason = ""
 
     def _preview_dn_get(self, key: tuple[Any, ...]) -> Any | None:
         with self._preview_dn_lock:
@@ -318,10 +221,6 @@ class LiveWorkerApp:
                 prev = self._preview_dn_cache.pop(k, None)
                 if prev is not None:
                     self._preview_dn_bytes = max(0, self._preview_dn_bytes - int(prev.nbytes))
-
-    def _get_profile(self) -> ComputeProfile:
-        with self._profile_lock:
-            return self._profile
 
     def _resolve_backend_and_profile(
         self, profile: ComputeProfile
@@ -366,8 +265,8 @@ class LiveWorkerApp:
             if callable(trim_fn):
                 try:
                     trim_fn(keep_ids)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self._logger.debug("trim_other_photos failed: %s", exc)
 
     def _set_profile(self, profile: ComputeProfile, *, background_release: bool = False) -> None:
         with self._profile_lock:
@@ -401,14 +300,14 @@ class LiveWorkerApp:
                 if release_denoiser:
                     try:
                         self._denoiser.release_device()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        self._logger.debug("Denoiser release failed: %s", exc)
                 if release_gpu:
                     if backend_to_release is not None:
                         try:
                             backend_to_release.release_device()
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            self._logger.debug("WebGPU release failed: %s", exc)
                     _release_singleton_gpu_wavelets()
 
             if background_release:
@@ -419,60 +318,6 @@ class LiveWorkerApp:
                 ).start()
             else:
                 _do_release()
-
-    def _enqueue_threadsafe(self, env: IpcEnvelope) -> None:
-        loop = self._loop
-        queue = self._send_queue
-        if loop is None or queue is None or loop.is_closed():
-            return
-        try:
-            loop.call_soon_threadsafe(queue.put_nowait, env)
-        except RuntimeError:
-            pass
-
-    def _emit_result(self, msg_type: MsgType, result: JobResult) -> None:
-        env = make_envelope(
-            msg_type,
-            result.model_dump(mode="json"),
-            worker_epoch=self.worker_epoch,
-            session_epoch=result.session_epoch,
-        )
-        self._enqueue_threadsafe(env)
-
-    def _make_base_result(self, job: JobSpec, status: str, **kwargs: Any) -> JobResult:
-        return JobResult(
-            job_id=job.job_id,
-            kind=job.kind,
-            lane=job.lane,
-            project_id=job.project_id,
-            photo_id=job.photo_id,
-            worker_epoch=self.worker_epoch,
-            session_epoch=job.session_epoch,
-            photo_rev=job.photo_rev,
-            cache_key=job.cache_key,
-            status=status,
-            export_id=job.export_id,
-            **kwargs,
-        )
-
-    def _request_shutdown(self, reason: str, *, set_event: bool = True) -> None:
-        if not self._shutting_down:
-            self._shutting_down = True
-            self._shutdown_reason = reason
-            with self._jobs_lock:
-                active = list(self._active_jobs.values())
-            for entry in active:
-                self._tombstones.mark(entry.job_id)
-                entry.cancel.cancel()
-        if set_event and self._shutdown_event is not None:
-            self._shutdown_event.set()
-
-    def _cancel_job(self, job_id: str) -> None:
-        self._tombstones.mark(job_id)
-        with self._jobs_lock:
-            entry = self._active_jobs.get(job_id)
-        if entry is not None:
-            entry.cancel.cancel()
 
     def _dispatch_job(self, job: JobSpec) -> None:
         if self._shutting_down or self._tombstones.is_cancelled(job.job_id):
@@ -533,6 +378,22 @@ class LiveWorkerApp:
             if self._active_jobs.get(job_id) is active:
                 self._active_jobs.pop(job_id, None)
 
+    def _finish_result(
+        self,
+        job: JobSpec,
+        active: _ActiveJob,
+        msg_type: MsgType,
+        status: str,
+        t0: float,
+        **kwargs: Any,
+    ) -> None:
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self._release_active_job(job.job_id, active)
+        self._emit_result(
+            msg_type,
+            self._make_base_result(job, status, elapsed_ms=round(elapsed_ms, 2), **kwargs),
+        )
+
     def _run_job_thread(self, job: JobSpec, active: _ActiveJob, cancel: Any) -> None:
         t0 = time.perf_counter()
         try:
@@ -555,36 +416,26 @@ class LiveWorkerApp:
                     width, height = _jpeg_dims(thumb_bytes)
                     size_bytes = 0
                     if dest is not None:
-                        size_bytes = _atomic_write_checked(
-                            dest,
-                            thumb_bytes,
-                            job_id=job.job_id,
-                            cancel=cancel,
-                            tombstones=self._tombstones,
-                            cancelled_exc=self._CancelledError,
-                        )
-                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                    self._release_active_job(job.job_id, active)
-                    self._emit_result(
+                        size_bytes = self._write_checked(dest, thumb_bytes, job_id=job.job_id, cancel=cancel)
+                    self._finish_result(
+                        job,
+                        active,
                         MsgType.DONE,
-                        self._make_base_result(
-                            job,
-                            "done",
-                            artifact_path=str(dest) if dest is not None else None,
-                            mime="image/jpeg",
-                            size_bytes=size_bytes,
-                            width=width,
-                            height=height,
-                            elapsed_ms=round(elapsed_ms, 2),
-                            progress=1.0,
-                        ),
+                        "done",
+                        t0,
+                        artifact_path=str(dest) if dest is not None else None,
+                        mime="image/jpeg",
+                        size_bytes=size_bytes,
+                        width=width,
+                        height=height,
+                        progress=1.0,
                     )
                     return
                 except self._CancelledError:
                     raise
-                except Exception:
+                except Exception as exc:
                     # Fall through to full decode/render if embedded thumb extraction fails.
-                    pass
+                    self._logger.debug("Fast thumb failed for %s: %s", job.photo_id, exc)
 
             if job.kind in ("export", "roi", "warm_base"):
                 half_size = False
@@ -672,6 +523,9 @@ class LiveWorkerApp:
                         async_write=True,
                     )
                 cancel.raise_if_cancelled("analyze")
+                from bromidelab.adapters.codec import extract_stamp_fields
+
+                _stamp_meta = extract_stamp_fields(decoded.exif_bytes, job.source_path)
                 analysis = self._analyze_full_frame(
                     decoded.linear_rec2020,
                     exif_summary=decoded.exif_summary,
@@ -679,6 +533,9 @@ class LiveWorkerApp:
                     orig_w=decoded.native_width,
                     orig_h=decoded.native_height,
                     wgpu_backend=active_backend,
+                    as_shot_kelvin=decoded.as_shot_kelvin,
+                    capture_timestamp=_stamp_meta.get("timestamp", ""),
+                    location_label=_stamp_meta.get("location", ""),
                 )
                 return decoded, analysis
 
@@ -706,25 +563,22 @@ class LiveWorkerApp:
                     full_crop_w, full_crop_h = crop_pixel_dims(
                         native_dims[0], native_dims[1], job.edits, apply_crop=job.apply_crop
                     )
-                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                    self._release_active_job(job.job_id, active)
-                    self._emit_result(
+                    self._finish_result(
+                        job,
+                        active,
                         MsgType.DONE,
-                        self._make_base_result(
-                            job,
-                            "done",
-                            artifact_path=None,
-                            mime="application/json",
-                            size_bytes=0,
-                            width=native_dims[0],
-                            height=native_dims[1],
-                            elapsed_ms=round(elapsed_ms, 2),
-                            progress=1.0,
-                            telemetry=lease.analysis.telemetry,
-                            full_crop_w=full_crop_w,
-                            full_crop_h=full_crop_h,
-                            native_dims=native_dims,
-                        ),
+                        "done",
+                        t0,
+                        artifact_path=None,
+                        mime="application/json",
+                        size_bytes=0,
+                        width=native_dims[0],
+                        height=native_dims[1],
+                        progress=1.0,
+                        telemetry=lease.analysis.telemetry,
+                        full_crop_w=full_crop_w,
+                        full_crop_h=full_crop_h,
+                        native_dims=native_dims,
                     )
                     return
 
@@ -848,22 +702,19 @@ class LiveWorkerApp:
                                         source_path=job.source_path,
                                         cancel=cancel,
                                     )
-                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                    self._release_active_job(job.job_id, active)
-                    self._emit_result(
+                    self._finish_result(
+                        job,
+                        active,
                         MsgType.DONE,
-                        self._make_base_result(
-                            job,
-                            "done",
-                            artifact_path=None,
-                            mime="application/octet-stream",
-                            size_bytes=0,
-                            width=int(lease.decoded.width),
-                            height=int(lease.decoded.height),
-                            elapsed_ms=round(elapsed_ms, 2),
-                            progress=1.0,
-                            telemetry=None,
-                        ),
+                        "done",
+                        t0,
+                        artifact_path=None,
+                        mime="application/octet-stream",
+                        size_bytes=0,
+                        width=int(lease.decoded.width),
+                        height=int(lease.decoded.height),
+                        progress=1.0,
+                        telemetry=None,
                     )
                     return
 
@@ -968,180 +819,45 @@ class LiveWorkerApp:
             cancel.raise_if_cancelled("post_render")
             size_bytes = 0
             if dest is not None:
-                size_bytes = _atomic_write_checked(
-                    dest,
-                    out.encoded_bytes,
-                    job_id=job.job_id,
-                    cancel=cancel,
-                    tombstones=self._tombstones,
-                    cancelled_exc=self._CancelledError,
-                )
+                size_bytes = self._write_checked(dest, out.encoded_bytes, job_id=job.job_id, cancel=cancel)
 
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self._release_active_job(job.job_id, active)
-            self._emit_result(
+            self._finish_result(
+                job,
+                active,
                 MsgType.DONE,
-                self._make_base_result(
-                    job,
-                    "done",
-                    artifact_path=str(dest) if dest is not None else None,
-                    mime=out.mime,
-                    size_bytes=size_bytes,
-                    width=out.width,
-                    height=out.height,
-                    elapsed_ms=round(elapsed_ms, 2),
-                    progress=1.0,
-                    telemetry=(
-                        None
-                        if job.kind == "thumb"
-                        else out.telemetry
-                    ),
-                    actual_roi_box=out.actual_roi_box,
-                    full_crop_w=out.full_crop_w,
-                    full_crop_h=out.full_crop_h,
-                    native_dims=out.native_dims,
-                ),
+                "done",
+                t0,
+                artifact_path=str(dest) if dest is not None else None,
+                mime=out.mime,
+                size_bytes=size_bytes,
+                width=out.width,
+                height=out.height,
+                progress=1.0,
+                telemetry=None if job.kind == "thumb" else out.telemetry,
+                actual_roi_box=out.actual_roi_box,
+                full_crop_w=out.full_crop_w,
+                full_crop_h=out.full_crop_h,
+                native_dims=out.native_dims,
             )
         except self._CancelledError as exc:
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self._release_active_job(job.job_id, active)
-            self._emit_result(
-                MsgType.CANCELLED,
-                self._make_base_result(
-                    job,
-                    "cancelled",
-                    elapsed_ms=round(elapsed_ms, 2),
-                    message=str(exc) or "cancelled",
-                ),
+            self._finish_result(
+                job, active, MsgType.CANCELLED, "cancelled", t0, message=str(exc) or "cancelled"
             )
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            self._release_active_job(job.job_id, active)
-            self._emit_result(
+            self._finish_result(
+                job,
+                active,
                 MsgType.FAILED,
-                self._make_base_result(
-                    job,
-                    "failed",
-                    elapsed_ms=round(elapsed_ms, 2),
-                    error=f"{type(exc).__name__}: {exc}",
-                    message=str(exc),
-                ),
+                "failed",
+                t0,
+                error=f"{type(exc).__name__}: {exc}",
+                message=str(exc),
             )
         finally:
             self._release_active_job(job.job_id, active)
 
-    async def _sender_loop(self, conn: UdsConnection, queue: asyncio.Queue[IpcEnvelope | None]) -> None:
-        while True:
-            env = await queue.get()
-            if env is None:
-                return
-            try:
-                await conn.send(env)
-            except (TransportError, ConnectionResetError, BrokenPipeError, OSError):
-                self._request_shutdown("send_error")
-                return
-
-    async def _heartbeat_loop(self, shutdown_event: asyncio.Event) -> None:
-        while not shutdown_event.is_set():
-            try:
-                await asyncio.wait_for(shutdown_event.wait(), timeout=_HEARTBEAT_INTERVAL_S)
-                return
-            except asyncio.TimeoutError:
-                pass
-            with self._jobs_lock:
-                active_count = len(self._active_jobs)
-            prof = self._get_profile()
-            self._enqueue_threadsafe(
-                make_envelope(
-                    MsgType.HEARTBEAT,
-                    {
-                        "pid": os.getpid(),
-                        "active_jobs": active_count,
-                        "device": prof.device,
-                        "max_threads": prof.max_threads,
-                        "rss_mb": _rss_mb(),
-                    },
-                    worker_epoch=self.worker_epoch,
-                    session_epoch=self.session_epoch,
-                )
-            )
-
-    async def _parent_watchdog(self, shutdown_event: asyncio.Event) -> None:
-        while not shutdown_event.is_set():
-            if os.getppid() == 1:
-                self._request_shutdown("orphan_ppid_1")
-                return
-            try:
-                await asyncio.wait_for(shutdown_event.wait(), timeout=0.5)
-                return
-            except asyncio.TimeoutError:
-                continue
-
-    async def _recv_loop(self, conn: UdsConnection, shutdown_event: asyncio.Event) -> None:
-        try:
-            while not shutdown_event.is_set():
-                env = await conn.recv()
-                if env is None:
-                    self._request_shutdown("eof")
-                    return
-                if env.session_epoch:
-                    self.session_epoch = int(env.session_epoch)
-                if env.type == MsgType.JOB:
-                    try:
-                        job = JobSpec.model_validate(env.payload)
-                    except Exception as exc:
-                        print(f"Invalid JOB payload: {exc}", file=sys.stderr, flush=True)
-                        continue
-                    self._dispatch_job(job)
-                elif env.type == MsgType.KILL_JOB:
-                    job_id = str(env.payload.get("job_id", ""))
-                    if job_id:
-                        self._cancel_job(job_id)
-                elif env.type == MsgType.SET_COMPUTE_PROFILE:
-                    try:
-                        raw = env.payload.get("compute", env.payload)
-                        prof = ComputeProfile.model_validate(raw)
-                        self._set_profile(prof, background_release=True)
-                    except Exception as exc:
-                        print(f"Invalid SET_COMPUTE_PROFILE payload: {exc}", file=sys.stderr, flush=True)
-                elif env.type == MsgType.PING:
-                    self._enqueue_threadsafe(
-                        make_envelope(
-                            MsgType.HEARTBEAT,
-                            {"pid": os.getpid(), "pong": True},
-                            worker_epoch=self.worker_epoch,
-                            session_epoch=self.session_epoch,
-                        )
-                    )
-                elif env.type == MsgType.SHUTDOWN:
-                    self._request_shutdown("shutdown_cmd", set_event=False)
-                    try:
-                        await conn.send(
-                            make_envelope(
-                                MsgType.SHUTDOWN_ACK,
-                                {"pid": os.getpid()},
-                                worker_epoch=self.worker_epoch,
-                                session_epoch=self.session_epoch,
-                            )
-                        )
-                    finally:
-                        if self._shutdown_event is not None:
-                            self._shutdown_event.set()
-                    return
-        except (TransportError, ConnectionResetError, BrokenPipeError, OSError):
-            self._request_shutdown("disconnect")
-
-    async def run(self) -> int:
-        self._loop = asyncio.get_running_loop()
-        self._send_queue = asyncio.Queue()
-        self._shutdown_event = asyncio.Event()
-
-        conn = await connect_uds(self.socket_path)
-        sender_task = asyncio.create_task(self._sender_loop(conn, self._send_queue), name="live-sender")
-        hb_task = asyncio.create_task(self._heartbeat_loop(self._shutdown_event), name="live-hb")
-        wd_task = asyncio.create_task(self._parent_watchdog(self._shutdown_event), name="live-ppid")
-
+    def _ready_payload(self) -> dict[str, Any]:
         prof = self._get_profile()
         eff_prof, active_backend = self._resolve_backend_and_profile(prof)
         resolved_backend = (
@@ -1164,70 +880,54 @@ class LiveWorkerApp:
             if callable(get_caps):
                 try:
                     gpu_caps_dict = get_caps().to_dict()
-                except Exception:
-                    pass
-        await conn.send(
-            make_envelope(
-                MsgType.READY,
-                {
-                    "pid": os.getpid(),
-                    "project_id": self.project_id,
-                    "device": prof.device,
-                    "max_threads": prof.max_threads,
-                    "lanes": dict(self._lane_limits),
-                    "render_backend": resolved_backend,
-                    "gpu": gpu_caps_dict,
-                },
-                worker_epoch=self.worker_epoch,
-                session_epoch=self.session_epoch,
-            )
-        )
+                except Exception as exc:
+                    self._logger.debug("get_gpu_capabilities failed: %s", exc)
+        return {
+            **super()._ready_payload(),
+            "lanes": dict(self._lane_limits),
+            "render_backend": resolved_backend,
+            "gpu": gpu_caps_dict,
+        }
 
-        recv_task = asyncio.create_task(self._recv_loop(conn, self._shutdown_event), name="live-recv")
-        await self._shutdown_event.wait()
-
+    def _stop_executors(self) -> bool:
         # Brief grace period for active threads to unwind cleanly after cancellation.
         with self._jobs_lock:
             threads = [item.thread for item in self._active_jobs.values() if item.thread is not None]
         for th in threads:
             th.join(timeout=0.5)
+        return any(th.is_alive() for th in threads)
 
-        for task in (recv_task, hb_task, wd_task):
-            task.cancel()
-        await asyncio.gather(recv_task, hb_task, wd_task, return_exceptions=True)
-
-        self._send_queue.put_nowait(None)
-        try:
-            await asyncio.wait_for(sender_task, timeout=1.0)
-        except asyncio.TimeoutError:
-            sender_task.cancel()
-            await asyncio.gather(sender_task, return_exceptions=True)
-
+    def _cleanup_resources(self, *, threads_alive: bool) -> None:
         try:
             self._base_cache.flush()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._logger.warning("LiveWorker base_cache flush failed: %s", exc)
         try:
             self._tile_cache.clear()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._logger.debug("LiveWorker tile_cache clear failed: %s", exc)
         with self._preview_dn_lock:
             self._preview_dn_cache.clear()
             self._preview_dn_bytes = 0
+        if threads_alive:
+            print(
+                "Skipping GPU/OIDN singleton release on LiveWorker shutdown: worker thread still alive",
+                file=sys.stderr,
+                flush=True,
+            )
+            return
         try:
             self._denoiser.release_device()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._logger.debug("LiveWorker denoiser release failed: %s", exc)
         with self._render_backend_lock:
             backend_to_close = self._render_backend
         if backend_to_close is not None:
             try:
                 backend_to_close.release_device()
-            except Exception:
-                pass
+            except Exception as exc:
+                self._logger.debug("LiveWorker WebGPU release failed: %s", exc)
         _release_singleton_gpu_wavelets()
-        await conn.close()
-        return 0
 
 
 def _jpeg_dims(data: bytes) -> tuple[int, int]:
@@ -1237,22 +937,8 @@ def _jpeg_dims(data: bytes) -> tuple[int, int]:
         return int(im.width), int(im.height)
 
 
-def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="BromideLab LiveWorker subprocess")
-    parser.add_argument("--socket", required=True, help="AF_UNIX control socket path")
-    parser.add_argument("--worker-epoch", type=int, required=True)
-    parser.add_argument("--session-epoch", type=int, default=0)
-    parser.add_argument("--project-id", required=True)
-    parser.add_argument("--device", choices=("auto", "metal", "cpu"), default="auto")
-    parser.add_argument(
-        "--render-backend", choices=("auto", "cpu", "wgpu"), default="auto"
-    )
-    parser.add_argument("--max-threads", type=int, default=0)
-    return parser.parse_args(argv)
-
-
 def main(argv: list[str] | None = None) -> int:
-    args = _parse_args(argv)
+    args = parse_worker_args("BromideLab LiveWorker subprocess", argv)
     profile = ComputeProfile(
         device=args.device,
         max_threads=max(0, int(args.max_threads)),

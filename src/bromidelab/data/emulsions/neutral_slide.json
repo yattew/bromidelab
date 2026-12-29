@@ -4,7 +4,7 @@
   "display_name": "Neutral Slide",
   "family": "slide",
   "process": "e6_reversal",
-  "tagline": "Neutral true-to-life memory colors, brilliant highlights, crisp clarity",
+  "tagline": "Clean true-to-life color with crisp clarity and bright highlights",
   "category": "Slide E-6",
   "swatches": [
     "#3b85d1",
@@ -24,9 +24,9 @@
     "dir_green_to_red": 0.05,
     "paper_blend": 0.0,
     "paper_gamma": 1.0,
-    "neg_gamma_scale": 0.9801,
+    "neg_gamma_scale": 0.88,
     "dmin_shadow_floor": 0.0021,
-    "tone_contrast": 0.049,
+    "tone_contrast": -0.06,
     "black_lift": 0.0008,
     "warmth_b": -0.0059
   },

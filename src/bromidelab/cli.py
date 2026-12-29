@@ -1,8 +1,7 @@
-"""Typer CLI entrypoint for BromideLab v5 darkroom desktop app, orchestrator UI, and batch render."""
+"""Typer CLI entrypoint for BromideLab darkroom desktop app, orchestrator UI, and batch render."""
 
 from __future__ import annotations
 
-import asyncio
 import os
 from pathlib import Path
 import plistlib
@@ -68,7 +67,7 @@ def stocks(
         help="Optional directory of JSON film stock presets to load.",
     ),
 ) -> None:
-    """List available grain-free film emulsions."""
+    """List available grain-free film stocks (emulsions)."""
     if stocks_dir is not None:
         reload_stock_specs(stocks_dir)
     for sid in models.STOCK_ORDER:
@@ -92,7 +91,7 @@ def _resolve_render_backend(gpu: bool, cpu: bool) -> Literal["auto", "cpu", "wgp
 @app.command()
 def render(
     source: Path = typer.Argument(..., help="Input RAW or image file, or folder of images."),
-    stock: str = typer.Option("gold_negative", "--stock", "-s", help="Emulsion ID."),
+    stock: str = typer.Option("gold_negative", "--stock", "-s", help="Film stock ID."),
     out: Path = typer.Option(Path("out"), "--out", "-o", help="Output directory."),
     fmt: Literal["jpeg", "png", "tiff", "webp"] = typer.Option("jpeg", "--format", "-f", help="Export format."),
     quality: int = typer.Option(96, "--quality", "-q", min=1, max=100, help="JPEG/WebP quality (1-100)."),
@@ -107,7 +106,7 @@ def render(
     cpu: bool = typer.Option(False, "--cpu", help="Force CPU render backend."),
     max_threads: int = typer.Option(0, "--max-threads", min=0, max=64, help="Thread cap (0 = default)."),
     stocks_dir: Path | None = typer.Option(None, "--stocks-dir", help="Optional directory of JSON film stock presets to load."),
-    scanner: str | None = typer.Option(None, "--scanner", help="Optional finish ID (flat, matte, gloss, lustre, cinema)."),
+    scanner: str | None = typer.Option(None, "--scanner", help="Optional scanner finish ID (flat, matte, gloss, lustre, cinema)."),
 ) -> None:
     """Render a file or folder through the BromideLab aligned 9-stage pipeline."""
     if stocks_dir is not None:
@@ -246,11 +245,9 @@ def ui(
         render_backend=render_backend,
         max_threads=max_threads,
     )
-    if source is not None and not no_warm:
-        # Keep boot instant even on 10k-photo folders; UI drives viewport-windowed thumb warming
-        # via POST /api/projects/warm-window as the user scrolls.
-        pass
-
+    # Keep boot instant even on 10k-photo folders; UI drives viewport-windowed thumb warming
+    # via POST /api/projects/warm-window as the user scrolls.
+    _ = (source, no_warm)
     uvicorn.run(app_asgi, host=host, port=port, log_level="warning")
 
 

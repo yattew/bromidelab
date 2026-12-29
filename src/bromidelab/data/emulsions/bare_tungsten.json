@@ -4,7 +4,7 @@
   "display_name": "Bare Tungsten",
   "family": "cinema",
   "process": "cinema_negative",
-  "tagline": "Tungsten night balance, deep cyan-teal shadows, signature halation",
+  "tagline": "Cool night mood with deep teal shadows and warm glowing highlights",
   "category": "Cinema Tungsten",
   "swatches": [
     "#e05136",
@@ -17,7 +17,7 @@
   "tungsten_balanced": true,
   "calibrated": true,
   "physics_params": {
-    "ev_offset": 0.56,
+    "ev_offset": 0.2,
     "wb_shift_r_log": -0.068,
     "wb_shift_b_log": 0.046,
     "dir_strength": 0.4,
@@ -25,7 +25,7 @@
     "paper_blend": 0.64,
     "paper_gamma": 1.01,
     "neg_gamma_scale": 1.05,
-    "dmin_shadow_floor": 0.008
+    "dmin_shadow_floor": 0.004
   },
   "halation": {
     "amount": 68.0,

@@ -10,7 +10,6 @@ buffer limit exceedance.
 from __future__ import annotations
 
 from collections import OrderedDict
-import contextlib
 import logging
 import math
 from pathlib import Path
@@ -19,13 +18,23 @@ import struct
 import threading
 import time
 from typing import Any
-import weakref
 
 import cv2
 import numpy as np
 
+from bromidelab.adapters.gpu_common import (
+    BackendWeakCache,
+    destroy_pool_slot,
+    dispatch_dims,
+    gaussian_half_kernel,
+    safe_destroy as _safe_destroy,
+)
 from bromidelab.hardware import detect_total_ram_gb
 from bromidelab.pipeline.context import CancelledError, CancelToken
+from bromidelab.pipeline.kernels import (
+    effective_chroma_strength,
+    hh1_sigma as _hh1_sigma,
+)
 
 log = logging.getLogger("bromidelab.gpu_wavelets")
 
@@ -47,6 +56,7 @@ _DEFAULT_SLOT_CAP_BYTES = 2_000_000_000
 # Bounded circuit breaker thresholds for transient execution errors.
 _BREAKER_MAX_CONSECUTIVE = 3
 _BREAKER_COOLDOWN_S = 30.0
+_BREAKER_RECOVERY_S = 120.0
 _OOM_RE = re.compile(r"\b(?:out[\s_-]?of[\s_-]?memory|outofmemory|oom)\b", re.IGNORECASE)
 
 # Uniform struct matching WaveletParams in chroma_wavelets.wgsl:
@@ -71,52 +81,32 @@ _FULL_SIGMAS = (1.6, 4.0, 9.5, 22.0)
 _PROXY_SIGMAS = _FULL_SIGMAS
 _MULTS = (2.0, 1.75, 1.50, 1.25)
 
-_KERNEL_CACHE: dict[float, tuple[int, tuple[float, ...]]] = {}
+_POOL_KEYS = (
+    "b_raw",
+    "b_oidn",
+    "b_stage",
+    "b_aux",
+    "b_c_cur",
+    "b_c_acc",
+    "b_c_tmp",
+    "b_small_b",
+)
 
 
 def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
-    return ((w + _WG_SIZE - 1) // _WG_SIZE, (h + _WG_SIZE - 1) // _WG_SIZE)
-
-
-def _safe_destroy(buf: Any) -> None:
-    if buf is None:
-        return
-    try:
-        buf.destroy()
-    except Exception:
-        pass
+    return dispatch_dims(w, h, _WG_SIZE)
 
 
 def _destroy_pool_slot(slot: dict[str, Any]) -> None:
-    for key in (
-        "b_raw",
-        "b_oidn",
-        "b_stage",
-        "b_aux",
-        "b_c_cur",
-        "b_c_acc",
-        "b_c_tmp",
-        "b_small_b",
-    ):
-        _safe_destroy(slot.get(key))
+    destroy_pool_slot(slot, _POOL_KEYS)
 
 
 def _gaussian_half_kernel(sigma: float) -> tuple[int, tuple[float, ...]]:
-    key = round(float(sigma), 5)
-    cached = _KERNEL_CACHE.get(key)
-    if cached is not None:
-        return cached
-    s = max(float(sigma), 1e-4)
-    radius = min(_MAX_RADIUS, max(1, int(math.ceil(3.0 * s))))
-    inv_2s2 = 1.0 / (2.0 * s * s)
-    raw = [math.exp(-(k * k) * inv_2s2) for k in range(radius + 1)]
-    norm = raw[0] + 2.0 * sum(raw[1:])
-    weights = [w / norm for w in raw]
-    if len(weights) < _KERNEL_SLOTS:
-        weights.extend([0.0] * (_KERNEL_SLOTS - len(weights)))
-    result = (radius, tuple(weights[:_KERNEL_SLOTS]))
-    _KERNEL_CACHE[key] = result
-    return result
+    res = gaussian_half_kernel(
+        sigma, max_radius=_MAX_RADIUS, kernel_slots=_KERNEL_SLOTS, sigma_mult=3.0
+    )
+    assert res is not None
+    return res
 
 
 def _wavelet_halo(is_proxy: bool) -> int:
@@ -174,43 +164,21 @@ def _compute_tile_steps(
     return step_x, step_y
 
 
-def _hh1_sigma(plane: np.ndarray) -> float:
-    h2, w2 = (plane.shape[0] // 2) * 2, (plane.shape[1] // 2) * 2
-    if h2 < 4 or w2 < 4:
-        return 0.0025
-    hh = (
-        plane[:h2:2, :w2:2]
-        - plane[:h2:2, 1:w2:2]
-        - plane[1:h2:2, :w2:2]
-        + plane[1:h2:2, 1:w2:2]
-    ) * np.float32(0.5)
-    return float(np.median(np.abs(hh)) / 0.6745)
-
-
 def _estimate_chroma_sigmas(
     raw_f: np.ndarray,
     *,
     is_proxy: bool,
     noise_sigma: float,
 ) -> tuple[float, float]:
-    """Fast host-side HH1 chroma noise sigma estimation using strided subsampling."""
+    """Fast host-side HH1 chroma noise sigma estimation using a contiguous center crop."""
     h, w, _ = raw_f.shape
-    min_dim = min(h, w)
-    if min_dim >= 2048:
-        ds = 8
-    elif min_dim >= 1024:
-        ds = 4
-    elif min_dim >= 256:
-        ds = 2
+    if h > 1400 or w > 1400:
+        cy, cx = h // 2, w // 2
+        hy, hx = min(512, h // 2), min(512, w // 2)
+        sample = raw_f[cy - hy : cy + hy, cx - hx : cx + hx]
     else:
-        ds = 1
-
-    # Ensure even dimensions for HH1 wavelet sub-band indexing.
-    h_sub = ((h + ds - 1) // ds)
-    w_sub = ((w + ds - 1) // ds)
-    h_end = h if (h_sub % 2 == 0 or ds == 1) else max(2 * ds, h - ds)
-    w_end = w if (w_sub % 2 == 0 or ds == 1) else max(2 * ds, w - ds)
-    sub = np.asarray(raw_f[:h_end:ds, :w_end:ds], dtype=np.float32)
+        sample = raw_f
+    sub = np.asarray(sample, dtype=np.float32)
     p_raw = np.maximum(sub, np.float32(0.0))
     if not np.isfinite(p_raw).all():
         p_raw = np.nan_to_num(p_raw, nan=0.0, posinf=64.0, neginf=0.0)
@@ -306,6 +274,7 @@ class WgpuChromaWavelets:
         self._max_buffer_bytes = 0
         self._inflight = 0
         self._disabled_reason: str | None = None
+        self._disabled_until_mono: float = 0.0
         self._consecutive_errors = 0
         self._last_error_time: float = 0.0
         self._retry_after_mono: float = 0.0
@@ -328,10 +297,14 @@ class WgpuChromaWavelets:
     def _in_cooldown_locked(self) -> bool:
         return self._retry_after_mono > 0.0 and time.monotonic() < self._retry_after_mono
 
+    def _recovery_ready(self) -> bool:
+        return self._disabled_until_mono > 0.0 and time.monotonic() >= self._disabled_until_mono
+
     def _reset_errors_locked(self) -> None:
         self._consecutive_errors = 0
         self._last_error_time = 0.0
         self._retry_after_mono = 0.0
+        self._disabled_until_mono = 0.0
 
     def _trip_breaker_locked(
         self,
@@ -345,6 +318,7 @@ class WgpuChromaWavelets:
             if self._disabled_reason is None:
                 self._disabled_reason = reason
                 log.warning("Disabling wgpu chroma wavelets (fallback to CPU): %s", detail)
+            self._disabled_until_mono = 0.0
             self._release_locked()
             return
 
@@ -355,6 +329,7 @@ class WgpuChromaWavelets:
 
         if self._consecutive_errors >= _BREAKER_MAX_CONSECUTIVE:
             self._disabled_reason = reason
+            self._disabled_until_mono = now + _BREAKER_RECOVERY_S
             log.warning(
                 "Disabling wgpu chroma wavelets after %d consecutive failures: %s",
                 self._consecutive_errors,
@@ -629,7 +604,7 @@ class WgpuChromaWavelets:
         cpass = enc.begin_compute_pass(label="wv_pass")
 
         # Ramp shrinkage smoothly past legacy 1.0 ceiling while keeping 0-100 slider (0->0, 62->1.0, 100->2.0).
-        chroma_eff = float(chroma_s * (1.0 + chroma_s))
+        chroma_eff = effective_chroma_strength(chroma_s)
         p_idx = 0
         full_gx, full_gy = _dispatch_dims(w, h)
 
@@ -970,72 +945,31 @@ class WgpuChromaWavelets:
         return out_arr
 
 
-_SINGLETON_LOCK = threading.Lock()
+_CACHE: BackendWeakCache[WgpuChromaWavelets] = BackendWeakCache(
+    lambda **kw: WgpuChromaWavelets(**kw), check_recovery=True
+)
 _SINGLETON: WgpuChromaWavelets | None = None
-_BACKEND_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, WgpuChromaWavelets]] = weakref.WeakKeyDictionary()
+_BACKEND_CACHE = _CACHE.backends
 
 
 def trim_gpu_wavelets_pool(wgpu_backend: Any | None = None) -> int:
     """Release pooled wavelet buffers for wgpu_backend (or singleton if None) when idle."""
-    inst: WgpuChromaWavelets | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.get(wgpu_backend)
-            if entry is not None:
-                inst = entry[1]
-        else:
-            inst = _SINGLETON
-    if inst is None:
-        return 0
-    return inst.trim_pool()
+    return _CACHE.trim(wgpu_backend)
 
 
 def release_gpu_wavelets(wgpu_backend: Any | None = None, *, _locked: bool = False) -> None:
     """Pop and release cached WgpuChromaWavelets for wgpu_backend (or singleton if None)."""
     global _SINGLETON
-    inst: WgpuChromaWavelets | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.pop(wgpu_backend, None)
-            if entry is not None:
-                inst = entry[1]
-        elif _SINGLETON is not None:
-            inst = _SINGLETON
-            _SINGLETON = None
-    if inst is not None:
-        inst.release(locked=_locked)
+    _CACHE.release(wgpu_backend, locked=_locked)
+    _SINGLETON = _CACHE.singleton
 
 
 def get_gpu_wavelets(wgpu_backend: Any | None = None) -> WgpuChromaWavelets | None:
     """Return a cached WgpuChromaWavelets instance (reusing wgpu_backend device & lock safely)."""
     global _SINGLETON
-    if wgpu_backend is not None:
-        backend_lock = getattr(wgpu_backend, "_lock", None)
-        stale: WgpuChromaWavelets | None = None
-        result: WgpuChromaWavelets | None = None
-        lock_ctx = backend_lock if backend_lock is not None else contextlib.nullcontext()
-        # Lock order must match WgpuRenderBackend._release_locked(): wb._lock -> _SINGLETON_LOCK.
-        with lock_ctx:
-            dev = getattr(wgpu_backend, "_device", None)
-            wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
-            with _SINGLETON_LOCK:
-                cached = _BACKEND_CACHE.get(wgpu_backend)
-                if dev is not None and wgpu_mod is not None:
-                    if cached is not None and cached[0] is dev:
-                        return cached[1]
-                    if cached is not None:
-                        stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-                    result = WgpuChromaWavelets(device=dev, wgpu_mod=wgpu_mod, shared_lock=backend_lock)
-                    _BACKEND_CACHE[wgpu_backend] = (dev, result)
-                elif cached is not None:
-                    stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-        if stale is not None:
-            stale.release()
-        return result
-    with _SINGLETON_LOCK:
-        if _SINGLETON is None:
-            _SINGLETON = WgpuChromaWavelets()
-        return _SINGLETON
+    result = _CACHE.get(wgpu_backend)
+    _SINGLETON = _CACHE.singleton
+    return result
 
 
 def try_apply_wavelets_gpu(

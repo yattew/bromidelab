@@ -5,15 +5,17 @@ from __future__ import annotations
 from collections import OrderedDict
 import io
 import logging
+import math
 import os
 from pathlib import Path
 import re
+import struct
 import subprocess
 import threading
-from typing import Protocol
+from typing import Any, Protocol
 
 import numpy as np
-from PIL import ExifTags, Image, ImageCms, ImageOps
+from PIL import ExifTags, Image, ImageCms, ImageOps, TiffImagePlugin
 import rawpy
 
 try:
@@ -24,6 +26,16 @@ except Exception:
     pass
 
 from bromidelab.contracts import RAW_EXTENSIONS
+from bromidelab.adapters.codec import (
+    _EXIF_CAMERA_TAGS,
+    _EXIF_EXPOSURE_TAGS,
+    _EXIF_GPS_IFD_TAG,
+    _EXIF_IFD_TAG,
+    _EXIF_ORIENTATION_TAG,
+    _IFD0_CAMERA_TAGS,
+    _IFD0_EXPOSURE_TAGS,
+    build_export_exif,
+)
 from bromidelab.hardware import get_hardware_profile
 from bromidelab.pipeline.context import CancelledError, CancelToken, DecodedSource
 
@@ -143,6 +155,247 @@ _META_CACHE_LOCK = threading.Lock()
 _META_CACHE: OrderedDict[tuple[str, int, int], tuple[bytes | None, str]] = OrderedDict()
 
 
+def _safe_positive_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    if not math.isfinite(f) or f <= 0.0:
+        return None
+    return f
+
+
+def _format_exif_summary(exif_bytes: bytes | None) -> str:
+    if not exif_bytes:
+        return ""
+    try:
+        exif = Image.Exif()
+        exif.load(exif_bytes)
+        tag_map = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
+        ifd = exif.get_ifd(ExifTags.IFD.Exif)
+        if ifd:
+            for k, v in ifd.items():
+                tag_map[ExifTags.TAGS.get(k, k)] = v
+    except Exception:
+        return ""
+
+    parts: list[str] = []
+    if (model := tag_map.get("Model")) is not None:
+        model_s = str(model).strip()
+        if model_s:
+            parts.append(model_s)
+    if (iso := tag_map.get("ISOSpeedRatings")) is not None:
+        try:
+            if isinstance(iso, (tuple, list)):
+                iso = iso[0] if iso else None
+            if iso is not None and int(iso) > 0:
+                parts.append(f"ISO {int(iso)}")
+        except (TypeError, ValueError):
+            pass
+    if (e := _safe_positive_float(tag_map.get("ExposureTime"))) is not None:
+        parts.append(f"{e:.4g}s" if e >= 0.5 else f"1/{round(1.0 / max(e, 1e-6))}s")
+    if (fn := _safe_positive_float(tag_map.get("FNumber"))) is not None:
+        parts.append(f"f/{fn:.1f}")
+    if (fl := _safe_positive_float(tag_map.get("FocalLength"))) is not None:
+        parts.append(f"{fl:.0f}mm")
+    return ", ".join(parts)
+
+
+_TIFF_IFD0_CURATED = frozenset(_IFD0_CAMERA_TAGS + _IFD0_EXPOSURE_TAGS)
+_TIFF_EXIF_CURATED = frozenset(_EXIF_CAMERA_TAGS + _EXIF_EXPOSURE_TAGS)
+_TIFF_TYPE_SIZES = {1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 7: 1, 9: 4, 10: 8}
+
+
+def _decode_tiff_value(
+    endian: str, ftype: int, vcount: int, raw_bytes: bytes
+) -> Any:
+    if ftype == 2:
+        return raw_bytes.split(b"\x00", 1)[0].decode("latin-1", errors="replace").strip()
+    if ftype == 7:
+        return bytes(raw_bytes)
+    if ftype == 1:
+        return raw_bytes[0] if vcount == 1 else bytes(raw_bytes)
+    if ftype in (3, 4, 9):
+        code = {3: "H", 4: "I", 9: "i"}[ftype]
+        vals = struct.unpack(f"{endian}{vcount}{code}", raw_bytes)
+        return vals[0] if vcount == 1 else vals
+    if ftype in (5, 10):
+        code = "I" if ftype == 5 else "i"
+        nums = struct.unpack(f"{endian}{vcount * 2}{code}", raw_bytes)
+        rats = tuple(
+            TiffImagePlugin.IFDRational(nums[2 * i], nums[2 * i + 1])
+            for i in range(vcount)
+        )
+        return rats[0] if vcount == 1 else rats
+    return None
+
+
+def _read_tiff_ifd(
+    fh: Any,
+    endian: str,
+    offset: int,
+    *,
+    allowed_tags: frozenset[int] | None,
+    pointer_tags: frozenset[int] = frozenset(),
+) -> tuple[dict[int, Any], dict[int, int]]:
+    values: dict[int, Any] = {}
+    pointers: dict[int, int] = {}
+    if offset < 8:
+        return values, pointers
+    fh.seek(offset)
+    cnt_raw = fh.read(2)
+    if len(cnt_raw) != 2:
+        return values, pointers
+    count = struct.unpack(f"{endian}H", cnt_raw)[0]
+    if count == 0 or count > 4096:
+        return values, pointers
+    entries_raw = fh.read(count * 12)
+    if len(entries_raw) < 12:
+        return values, pointers
+    usable = len(entries_raw) // 12
+    entry_struct = struct.Struct(f"{endian}HHI4s")
+    u32_struct = struct.Struct(f"{endian}I")
+    for idx in range(usable):
+        tag, ftype, vcount, val_raw = entry_struct.unpack_from(entries_raw, idx * 12)
+        if tag in pointer_tags and vcount == 1 and ftype in (4, 9):
+            pointers[tag] = u32_struct.unpack(val_raw)[0]
+            continue
+        if allowed_tags is not None and tag not in allowed_tags:
+            continue
+        unit = _TIFF_TYPE_SIZES.get(ftype)
+        if unit is None or vcount == 0:
+            continue
+        total = unit * vcount
+        if total > 4096:
+            continue
+        if total <= 4:
+            raw_bytes = val_raw[:total]
+        else:
+            val_offset = u32_struct.unpack(val_raw)[0]
+            if val_offset < 8:
+                continue
+            fh.seek(val_offset)
+            raw_bytes = fh.read(total)
+            if len(raw_bytes) != total:
+                continue
+        try:
+            decoded = _decode_tiff_value(endian, ftype, vcount, raw_bytes)
+        except Exception:
+            continue
+        if decoded is not None:
+            values[tag] = decoded
+    return values, pointers
+
+
+def _read_raw_exif_header(path: Path) -> bytes | None:
+    """Read curated TIFF EXIF/GPS tags via direct IFD seeks without decoding pixels."""
+    try:
+        with path.open("rb") as fh:
+            header = fh.read(8)
+            if len(header) < 8 or header[:4] not in (b"II*\x00", b"MM\x00*"):
+                return None
+            endian = "<" if header[:2] == b"II" else ">"
+            ifd0_offset = struct.unpack(f"{endian}I", header[4:8])[0]
+            ifd0_vals, ptrs = _read_tiff_ifd(
+                fh,
+                endian,
+                ifd0_offset,
+                allowed_tags=_TIFF_IFD0_CURATED,
+                pointer_tags=frozenset((_EXIF_IFD_TAG, _EXIF_GPS_IFD_TAG)),
+            )
+            exif_vals: dict[int, Any] = {}
+            if _EXIF_IFD_TAG in ptrs:
+                try:
+                    exif_vals, _ = _read_tiff_ifd(
+                        fh, endian, ptrs[_EXIF_IFD_TAG], allowed_tags=_TIFF_EXIF_CURATED
+                    )
+                except Exception:
+                    exif_vals = {}
+            gps_vals: dict[int, Any] = {}
+            if _EXIF_GPS_IFD_TAG in ptrs:
+                try:
+                    gps_vals, _ = _read_tiff_ifd(
+                        fh, endian, ptrs[_EXIF_GPS_IFD_TAG], allowed_tags=None
+                    )
+                except Exception:
+                    gps_vals = {}
+    except (OSError, struct.error):
+        return None
+
+    if not (ifd0_vals or exif_vals or gps_vals):
+        return None
+
+    out = Image.Exif()
+    has_data = False
+    for tag, val in ifd0_vals.items():
+        try:
+            out[tag] = val
+            has_data = True
+        except Exception:
+            continue
+    if exif_vals:
+        dst_exif = out.get_ifd(_EXIF_IFD_TAG)
+        for tag, val in exif_vals.items():
+            try:
+                dst_exif[tag] = val
+                has_data = True
+            except Exception:
+                continue
+    if gps_vals:
+        dst_gps = out.get_ifd(_EXIF_GPS_IFD_TAG)
+        for tag, val in gps_vals.items():
+            try:
+                dst_gps[tag] = val
+                has_data = True
+            except Exception:
+                continue
+    if not has_data:
+        return None
+    out[_EXIF_ORIENTATION_TAG] = 1
+    try:
+        return out.tobytes()
+    except Exception:
+        return None
+
+
+def resolve_export_exif_bytes(job: Any, decoded: Any, edits: Any) -> bytes | None:
+    """Resolve curated, settings-filtered EXIF bytes for export jobs only."""
+    if getattr(job, "kind", None) != "export":
+        return decoded.exif_bytes
+    opts = getattr(job, "metadata_options", None)
+    if opts is not None and not bool(getattr(opts, "include_metadata", True)):
+        return None
+    src_exif = decoded.exif_bytes
+    if not src_exif:
+        src_path = getattr(job, "source_path", None)
+        if src_path:
+            try:
+                src_exif = MetadataExtractor().extract(Path(src_path))[0]
+            except Exception:
+                src_exif = None
+    from bromidelab.models import get_scanner_spec, get_stock_spec
+
+    stock_label: str | None = None
+    scanner_label: str | None = None
+    try:
+        stock_label = get_stock_spec(edits.stock_id).display_name
+    except Exception:
+        pass
+    try:
+        sc = get_scanner_spec(getattr(edits, "scanner_id", None))
+        scanner_label = sc.display_name if sc is not None else None
+    except Exception:
+        pass
+    return build_export_exif(
+        src_exif,
+        options=opts,
+        stock_label=stock_label,
+        scanner_label=scanner_label,
+    )
+
+
 class MetadataExtractor:
     """Extracts EXIF bytes & summary via Pillow with non-fatal macOS mdls fallback."""
 
@@ -177,28 +430,22 @@ class MetadataExtractor:
             with Image.open(path) as im:
                 exif_bytes = im.info.get("exif")
                 exif = im.getexif()
+                if not exif_bytes and exif:
+                    try:
+                        exif_bytes = exif.tobytes()
+                    except Exception:
+                        exif_bytes = None
                 if exif:
-                    tag_map = {ExifTags.TAGS.get(k, k): v for k, v in exif.items()}
-                    ifd = exif.get_ifd(ExifTags.IFD.Exif)
-                    if ifd:
-                        for k, v in ifd.items():
-                            tag_map[ExifTags.TAGS.get(k, k)] = v
-                    parts: list[str] = []
-                    if model := tag_map.get("Model"):
-                        parts.append(str(model).strip())
-                    if iso := tag_map.get("ISOSpeedRatings"):
-                        parts.append(f"ISO {iso}")
-                    if exp := tag_map.get("ExposureTime"):
-                        e = float(exp)
-                        parts.append(f"{e:.4g}s" if e >= 0.5 else f"1/{round(1.0 / max(e, 1e-6))}s")
-                    if fnum := tag_map.get("FNumber"):
-                        parts.append(f"f/{float(fnum):.1f}")
-                    if fl := tag_map.get("FocalLength"):
-                        parts.append(f"{float(fl):.0f}mm")
-                    if parts:
-                        return exif_bytes, ", ".join(parts)
+                    summary = _format_exif_summary(exif_bytes)
+                    if summary:
+                        return exif_bytes, summary
         except Exception:
             pass
+        if not exif_bytes:
+            exif_bytes = _read_raw_exif_header(path)
+        summary = _format_exif_summary(exif_bytes)
+        if summary:
+            return exif_bytes, summary
         return exif_bytes, _read_arw_metadata_macos(path)
 
 
@@ -229,17 +476,24 @@ class RawPyDecoder:
         if cancel is not None:
             cancel.raise_if_cancelled("decode")
 
+        iso = extract_iso_from_exif_summary(exif_summary)
+        fbdd_high_iso = (
+            rawpy.FBDDNoiseReductionMode.Full
+            if (iso is not None and iso >= HIGH_ISO_FBDD_THRESHOLD)
+            else rawpy.FBDDNoiseReductionMode.Off
+        )
+
         if fast_demosaic:
             algos = (
                 rawpy.DemosaicAlgorithm.AHD,
                 rawpy.DemosaicAlgorithm.PPG,
                 rawpy.DemosaicAlgorithm.LINEAR,
             )
-            # Never disable FBDD at full resolution: high-ISO raw chroma spikes explode without it.
+            # Enable FBDD at full resolution only for high-ISO raws matching GPU demosaic.
             fbdd_mode = (
                 rawpy.FBDDNoiseReductionMode.Off
                 if half_size
-                else rawpy.FBDDNoiseReductionMode.Full
+                else fbdd_high_iso
             )
         else:
             algos = (
@@ -247,9 +501,7 @@ class RawPyDecoder:
                 rawpy.DemosaicAlgorithm.DCB,
                 rawpy.DemosaicAlgorithm.AHD,
             )
-            fbdd_mode = rawpy.FBDDNoiseReductionMode.Full
-
-        iso = extract_iso_from_exif_summary(exif_summary)
+            fbdd_mode = fbdd_high_iso
 
         with rawpy.imread(str(path)) as raw:
             dec_w = int(raw.sizes.iwidth or raw.sizes.width or 0)
@@ -257,6 +509,20 @@ class RawPyDecoder:
             dec_flip = int(raw.sizes.flip or 0)
             if dec_flip in (4, 5, 6, 7):
                 dec_w, dec_h = dec_h, dec_w
+            as_shot_kelvin: int | None = None
+            try:
+                cam = getattr(raw, "camera_whitebalance", None)
+                day = getattr(raw, "daylight_whitebalance", None)
+                if cam is not None and day is not None and len(cam) >= 3 and len(day) >= 3:
+                    cam_r, cam_b = float(cam[0]), float(cam[2])
+                    day_r, day_b = float(day[0]), float(day[2])
+                    if cam_r > 0 and cam_b > 0 and day_r > 0 and day_b > 0:
+                        rb_ratio = (cam_r / cam_b) / (day_r / day_b)
+                        est_k = 5500.0 * (rb_ratio ** 0.72)
+                        if math.isfinite(est_k):
+                            as_shot_kelvin = max(2000, min(50000, int(round(est_k / 25.0) * 25)))
+            except Exception:
+                as_shot_kelvin = None
 
             if use_gpu_demosaic and not half_size:
                 try:
@@ -292,6 +558,7 @@ class RawPyDecoder:
                         native_width=out_w,
                         native_height=out_h,
                         demosaic_used="gpu_rcd",
+                        as_shot_kelvin=as_shot_kelvin,
                     )
 
             rgb16: np.ndarray | None = None
@@ -347,6 +614,7 @@ class RawPyDecoder:
             native_width=native_w,
             native_height=native_h,
             demosaic_used="libraw_fast" if fast_demosaic else "libraw_hq",
+            as_shot_kelvin=as_shot_kelvin,
         )
 
 
@@ -359,9 +627,26 @@ _SRGB_DESC_RE = re.compile(
 def _convert_to_srgb_rgb(im: Image.Image) -> Image.Image:
     """Convert an image to RGB, transforming non-sRGB ICC profiles (e.g. Display P3) to sRGB."""
     work_im = im
-    if im.mode in ("I;16", "I;16L", "I;16B"):
+    if im.mode in ("I;16", "I;16L", "I;16B", "I;16N"):
         arr16 = np.asarray(im, dtype=np.float32)
         u8 = np.clip(arr16 * (255.0 / 65535.0) + 0.5, 0.0, 255.0).astype(np.uint8)
+        work_im = Image.fromarray(u8, mode="L")
+    elif im.mode == "I":
+        arr_i = np.asarray(im, dtype=np.float32)
+        if arr_i.size == 0:
+            u8 = np.zeros(arr_i.shape, dtype=np.uint8)
+        else:
+            min_v = float(arr_i.min())
+            max_v = float(arr_i.max())
+            if min_v < 0.0:
+                span = max(max_v - min_v, 1.0)
+                u8 = np.clip((arr_i - min_v) * (255.0 / span) + 0.5, 0.0, 255.0).astype(np.uint8)
+            elif max_v > 65535.0:
+                u8 = np.clip(arr_i * (255.0 / max_v) + 0.5, 0.0, 255.0).astype(np.uint8)
+            elif max_v > 255.0:
+                u8 = np.clip(arr_i * (255.0 / 65535.0) + 0.5, 0.0, 255.0).astype(np.uint8)
+            else:
+                u8 = np.clip(arr_i + 0.5, 0.0, 255.0).astype(np.uint8)
         work_im = Image.fromarray(u8, mode="L")
     try:
         icc_bytes = im.info.get("icc_profile")
@@ -517,6 +802,17 @@ def _encode_thumb_jpeg(im: Image.Image, edge: int) -> bytes:
             rgb.close()
 
 
+_LIBRAW_FLIP_TO_PIL = {
+    1: Image.Transpose.FLIP_LEFT_RIGHT,
+    2: Image.Transpose.FLIP_TOP_BOTTOM,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.TRANSPOSE,
+    5: Image.Transpose.ROTATE_90,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+}
+
+
 def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) -> bytes:
     """Extract an EXIF-transposed JPEG thumbnail rapidly without full RAW demosaicing."""
     path = Path(source_path)
@@ -525,12 +821,24 @@ def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) ->
         with rawpy.imread(str(path)) as raw:
             try:
                 thumb = raw.extract_thumb()
+                flip = int(getattr(raw.sizes, "flip", 0) or 0)
                 im: Image.Image | None = None
+                needs_flip = False
                 if thumb.format == rawpy.ThumbFormat.JPEG:
                     im = Image.open(io.BytesIO(thumb.data))
+                    needs_flip = im.getexif().get(_EXIF_ORIENTATION_TAG) in (None, 1)
                 elif thumb.format == rawpy.ThumbFormat.BITMAP:
                     im = Image.fromarray(thumb.data)
+                    needs_flip = True
                 if im is not None:
+                    try:
+                        if needs_flip and flip in _LIBRAW_FLIP_TO_PIL:
+                            flipped = im.transpose(_LIBRAW_FLIP_TO_PIL[flip])
+                            im.close()
+                            im = flipped
+                    except Exception:
+                        im.close()
+                        raise
                     return _encode_thumb_jpeg(im, edge)
             except Exception:
                 pass

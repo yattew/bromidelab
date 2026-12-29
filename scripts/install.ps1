@@ -6,7 +6,7 @@
 $ErrorActionPreference = "Stop"
 
 $Repo = "yattew/bromidelab"
-$DefaultVersion = "v0.1-beta"
+$DefaultVersion = "v0.2-beta"
 $LocalAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE "AppData\Local" }
 $InstallRoot = Join-Path $LocalAppData "Programs\BromideLab"
 $CacheDir = Join-Path $LocalAppData "BromideLab"

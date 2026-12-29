@@ -9,6 +9,7 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import signal
 import sys
 import time
 from typing import Any, Literal
@@ -55,10 +56,7 @@ class GpuSlotAllocator:
             else default_export_threads
         )
         self._total_gpu_slots = max(1, int(gpu_slots))
-        self._holders: set[tuple[ProjectKey, WorkerRole]] = set()
-
-    def _can_use_gpu(self) -> bool:
-        return self._preferred_device != "cpu" and len(self._holders) < self._total_gpu_slots
+        self._holders: dict[tuple[ProjectKey, WorkerRole], int | None] = {}
 
     def acquire(
         self,
@@ -66,6 +64,7 @@ class GpuSlotAllocator:
         role: WorkerRole,
         *,
         export_mode: Literal["gpu", "cpu"] = "gpu",
+        holder_epoch: int | None = None,
     ) -> ComputeProfile:
         slot_id = (project_key, role)
         if role == "live":
@@ -78,7 +77,7 @@ class GpuSlotAllocator:
             # LiveWorker always owns the primary GPU slot; if saturated by another project on single-GPU,
             # prefer live cleanly when slot is free.
             if slot_id in self._holders or len(self._holders) < self._total_gpu_slots:
-                self._holders.add(slot_id)
+                self._holders[slot_id] = holder_epoch
                 return ComputeProfile(
                     device=self._preferred_device,
                     max_threads=self._live_max_threads,
@@ -91,13 +90,10 @@ class GpuSlotAllocator:
             )
 
         # ExportWorker: honor explicit CPU mode or CPU-only global config with half-core budget.
-        # Avoid starving live editing when export_mode == "cpu".
-        live_active = any(r == "live" for _, r in self._holders)
         if (
             export_mode == "cpu"
             or self._preferred_device == "cpu"
             or self._render_backend == "cpu"
-            or (live_active and export_mode == "cpu")
         ):
             return ComputeProfile(
                 device="cpu",
@@ -113,8 +109,21 @@ class GpuSlotAllocator:
             render_backend="wgpu",
         )
 
-    def release(self, project_key: ProjectKey, role: WorkerRole) -> None:
-        self._holders.discard((project_key, role))
+    def release(
+        self,
+        project_key: ProjectKey,
+        role: WorkerRole,
+        *,
+        holder_epoch: int | None = None,
+    ) -> None:
+        slot_id = (project_key, role)
+        if slot_id not in self._holders:
+            return
+        if holder_epoch is not None:
+            current_holder = self._holders.get(slot_id)
+            if current_holder is not None and current_holder != holder_epoch:
+                return
+        self._holders.pop(slot_id, None)
 
 
 @dataclass(slots=True)
@@ -163,9 +172,6 @@ class CrashTracker:
             self._suspects.add(pkey)
             decision.rerun_solo.append(spec)
         return decision
-
-    def solo_crash_count(self, project_key: ProjectKey, photo_id: str) -> int:
-        return self._solo_crashes.get((project_key, photo_id), 0)
 
     def clear_photo(self, project_key: ProjectKey, photo_id: str) -> None:
         pkey = (project_key, photo_id)
@@ -259,6 +265,7 @@ class WorkerSupervisor:
         self._startup_failures: dict[tuple[ProjectKey, WorkerRole], list[float]] = {}
         self._last_gpu_info: dict[str, Any] | None = None
         self._monitor_task: asyncio.Task[None] | None = None
+        self._bg_tasks: set[asyncio.Task[None]] = set()
         self._closing = False
 
     def _next_epoch(self, key: ProjectKey, role: WorkerRole) -> int:
@@ -313,7 +320,7 @@ class WorkerSupervisor:
         _, project_id = key
         worker_epoch = self._next_epoch(key, role)
         project_gen = self._project_generations.get(key, 0)
-        compute = self.gpu_allocator.acquire(key, role)
+        compute = self.gpu_allocator.acquire(key, role, holder_epoch=worker_epoch)
         sock_path = make_socket_path(self.uds_dir, role, worker_epoch)
         module = _WORKER_MODULES[role]
 
@@ -360,7 +367,7 @@ class WorkerSupervisor:
             )
         except Exception:
             await server.close()
-            self.gpu_allocator.release(key, role)
+            self.gpu_allocator.release(key, role, holder_epoch=worker_epoch)
             raise
 
         if self._closing or self._project_generations.get(key, 0) != project_gen:
@@ -374,7 +381,7 @@ class WorkerSupervisor:
                 except (ProcessLookupError, asyncio.TimeoutError):
                     pass
             await server.close()
-            self.gpu_allocator.release(key, role)
+            self.gpu_allocator.release(key, role, holder_epoch=worker_epoch)
             raise RuntimeError("Supervisor closed or project shut down during spawn")
 
         handle = WorkerHandle(
@@ -539,10 +546,22 @@ class WorkerSupervisor:
                 except (ProcessLookupError, asyncio.TimeoutError):
                     pass
         await handle.server.close()
-        self.gpu_allocator.release(handle.project_key, handle.role)
+        self.gpu_allocator.release(
+            handle.project_key, handle.role, holder_epoch=handle.worker_epoch
+        )
 
         exit_code = handle.process.returncode
         in_flight = self._clear_in_flight(handle.project_key, handle.role)
+        if exit_code in (-signal.SIGTERM, 128 + signal.SIGTERM):
+            logger.info(
+                "Skipping respawn for %s worker exit on SIGTERM (ep=%d project=%s reason=%s rc=%s)",
+                handle.role,
+                handle.worker_epoch,
+                handle.project_key[1],
+                reason,
+                exit_code,
+            )
+            return
         decision = self.crash_tracker.classify_exit(handle.project_key, in_flight)
         logger.warning(
             "Unexpected %s worker exit (ep=%d project=%s reason=%s rc=%s in_flight=%d)",
@@ -629,23 +648,6 @@ class WorkerSupervisor:
         except TransportError:
             pass
 
-    async def set_compute_profile(self, key: ProjectKey, role: WorkerRole, compute: ComputeProfile) -> None:
-        handle = self._workers.get((key, role))
-        if handle is None or handle.stopping:
-            return
-        handle.compute = compute
-        try:
-            await handle.server.send(
-                make_envelope(
-                    MsgType.SET_COMPUTE_PROFILE,
-                    compute.model_dump(mode="json"),
-                    worker_epoch=handle.worker_epoch,
-                    session_epoch=handle.session_epoch,
-                )
-            )
-        except TransportError:
-            pass
-
     async def _stop_handle(self, handle: WorkerHandle) -> None:
         if handle.stopping:
             return
@@ -701,7 +703,9 @@ class WorkerSupervisor:
         if pending_tasks:
             await asyncio.gather(*pending_tasks, return_exceptions=True)
         await handle.server.close()
-        self.gpu_allocator.release(handle.project_key, handle.role)
+        self.gpu_allocator.release(
+            handle.project_key, handle.role, holder_epoch=handle.worker_epoch
+        )
 
     async def shutdown_project(self, key: ProjectKey) -> list[JobSpec]:
         self._project_generations[key] = self._project_generations.get(key, 0) + 1
@@ -721,6 +725,12 @@ class WorkerSupervisor:
                 await self._monitor_task
             except asyncio.CancelledError:
                 pass
+        if self._bg_tasks:
+            bg = list(self._bg_tasks)
+            for t in bg:
+                t.cancel()
+            await asyncio.gather(*bg, return_exceptions=True)
+            self._bg_tasks.clear()
         targets = list(self._workers.values())
         if targets:
             await asyncio.gather(*(self._stop_handle(h) for h in targets), return_exceptions=True)
@@ -743,7 +753,12 @@ class WorkerSupervisor:
                             handle.worker_epoch,
                             now - handle.last_heartbeat,
                         )
-                        await self._handle_unexpected_exit(handle, reason="heartbeat_timeout")
+                        task = asyncio.create_task(
+                            self._handle_unexpected_exit(handle, reason="heartbeat_timeout"),
+                            name=f"heartbeat-exit-{handle.role}-{handle.worker_epoch}",
+                        )
+                        self._bg_tasks.add(task)
+                        task.add_done_callback(self._bg_tasks.discard)
                         continue
                     idle_limit = (
                         self._export_idle_shutdown_s

@@ -434,14 +434,13 @@ const OPS = {
   async settings_cycle() {
     await normalize();
     const init = await cdp.eval(`({ theme: document.documentElement.dataset.theme, strip: document.documentElement.dataset.stripPos, rail: document.documentElement.dataset.railPos,
-      mode: document.querySelector('#setEditorModeGroup .active')?.dataset.modeOpt, q: document.querySelector('#setPreviewQualityGroup .active')?.dataset.qualityOpt })`);
+      q: document.querySelector('#setPreviewQualityGroup .active')?.dataset.qualityOpt })`);
     await timed("settings_open", async () => { await clickSel("#openSettingsBtn"); await sleep(400); });
     await timed("settings_tabs", async () => { const tabs = await cdp.eval(`[...document.querySelectorAll('#settingsNav [data-settings-tab]')].map(e => e.dataset.settingsTab)`); for (const t of tabs) { await cdp.eval(`document.querySelector('#settingsNav [data-settings-tab=${q(t)}]').click()`); await sleep(150); } return { tabs: tabs.length }; });
     await timed("settings_theme", async () => { await cdp.eval(`document.querySelector('#settingsNav [data-settings-tab="themes"]')?.click()`); const ths = await cdp.eval(`[...document.querySelectorAll('[data-theme-id]')].map(e => e.dataset.themeId)`); for (const t of shuffle(ths).slice(0, 3)) { await cdp.eval(`document.querySelector('[data-theme-id=${q(t)}]').click()`); await sleep(350); }
       if (init.theme) await cdp.eval(`document.querySelector('[data-theme-id=${q(init.theme)}]')?.click()`); await sleep(300); return { themes: ths.length }; });
     await timed("settings_layout", async () => { await cdp.eval(`document.querySelector('#settingsNav [data-settings-tab="layout"]')?.click()`); for (const [g, a, vals] of [["setStripPosGroup", "stripOpt", ["left", "right", "hidden"]], ["setRailPosGroup", "railOpt", ["left"]]]) for (const v of vals) { await cdp.eval(`document.querySelector('#${g} [data-${a === "stripOpt" ? "strip" : "rail"}-opt=${q(v)}]')?.click()`); await sleep(400); }
       await cdp.eval(`document.querySelector('#setStripPosGroup [data-strip-opt=${q(init.strip || "bottom")}]')?.click(); document.querySelector('#setRailPosGroup [data-rail-opt=${q(init.rail || "right")}]')?.click()`); await sleep(400); });
-    await timed("settings_editor_mode", async () => { await cdp.eval(`document.querySelector('#setEditorModeGroup [data-mode-opt="simple"]')?.click()`); await sleep(500); await cdp.eval(`document.querySelector('#setEditorModeGroup [data-mode-opt=${q(init.mode || "complete")}]')?.click()`); await sleep(500); });
     await timed("settings_quality", async () => { for (const v of ["low", "high", init.q || "medium"]) { await cdp.eval(`document.querySelector('#setPreviewQualityGroup [data-quality-opt=${q(v)}]')?.click()`); await sleep(500); } return settleExtra(await settle(30000)); });
     await timed("settings_close", async () => { await clickSel("#settingsDoneBtn"); await sleep(300); return settleExtra(await settle(30000)); });
   },

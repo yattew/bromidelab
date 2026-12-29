@@ -6,6 +6,7 @@ scipy, colour, or bromidelab.pipeline so the Orchestrator remains pixel-blind.
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 import hashlib
 import json
@@ -47,6 +48,7 @@ __all__ = [
     "AppSettings",
     "CurveDomain",
     "EditParams",
+    "ExportMetadataOptions",
     "FilmBaseProfile",
     "FilmStockSpec",
     "HslBandAdjust",
@@ -97,7 +99,7 @@ __all__ = [
 ]
 
 # Bump whenever any atomic pipeline stage changes output semantics.
-STAGE_PIPELINE_VERSION = "v5.7.2"
+STAGE_PIPELINE_VERSION = "v5.7.3"
 
 PREVIEW_QUALITY_EDGES: dict[str, int] = {
     "low": 960,
@@ -197,13 +199,12 @@ def _compute_canonical_edits(edits: EditParams | dict[str, Any] | None) -> dict[
 
 _DEFAULT_EDIT_PARAMS = EditParams()
 _DEFAULT_CANONICAL_EDITS = _compute_canonical_edits(_DEFAULT_EDIT_PARAMS)
-_DEFAULT_CANONICAL_EDITS_JSON = json.dumps(_DEFAULT_CANONICAL_EDITS, sort_keys=True, separators=(",", ":"))
 
 
 def canonicalize_edits(edits: EditParams | dict[str, Any] | None) -> dict[str, Any]:
     """Produce a deterministic, float-quantized dict for hashing and cache keys."""
     if edits is None or (isinstance(edits, EditParams) and edits == _DEFAULT_EDIT_PARAMS):
-        return _DEFAULT_CANONICAL_EDITS
+        return copy.deepcopy(_DEFAULT_CANONICAL_EDITS)
     return _compute_canonical_edits(edits)
 
 
@@ -329,7 +330,7 @@ def canonicalize_geometry(
 ) -> dict[str, Any]:
     """Quantized geometry dict for original_preview cache keys."""
     if edits is None or (isinstance(edits, EditParams) and edits == _DEFAULT_EDIT_PARAMS):
-        return _DEFAULT_GEOM_CROP if apply_crop else _DEFAULT_GEOM_NOCROP
+        return copy.deepcopy(_DEFAULT_GEOM_CROP if apply_crop else _DEFAULT_GEOM_NOCROP)
     return _compute_canonical_geometry(edits, apply_crop=apply_crop)
 
 
@@ -393,6 +394,18 @@ class ComputeProfile(BaseModel):
     max_threads: int = Field(default=0, ge=0, le=64)  # 0 = library default
 
 
+class ExportMetadataOptions(BaseModel):
+    """Per-job resolved metadata preservation flags passed to workers."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    include_metadata: bool = True
+    include_camera: bool = True
+    include_exposure: bool = True
+    include_location: bool = True
+    include_software: bool = True
+
+
 class JobSpec(BaseModel):
     """Immutable clean job envelope pushed from Orchestrator to a Worker."""
 
@@ -426,6 +439,8 @@ class JobSpec(BaseModel):
     stage_ver: str = STAGE_PIPELINE_VERSION
     export_id: str | None = None
     export_mode: Literal["gpu", "cpu"] = "gpu"
+    color_space: Literal["srgb", "display_p3", "adobe_rgb"] | None = None
+    metadata_options: ExportMetadataOptions = Field(default_factory=ExportMetadataOptions)
 
 
 class JobResult(BaseModel):
@@ -486,6 +501,9 @@ class ExportStartRequest(BaseModel):
     session_token: str = ""
     min_client_seq: int = 0
     export_mode: Literal["gpu", "cpu"] = "gpu"
+    color_space: Literal["srgb", "display_p3", "adobe_rgb"] = "srgb"
+    include_metadata: bool | None = None
+    metadata_options: ExportMetadataOptions | None = None
 
 
 @dataclass(frozen=True, slots=True)

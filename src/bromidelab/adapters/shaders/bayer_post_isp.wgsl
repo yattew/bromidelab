@@ -147,7 +147,7 @@ fn cam_to_rec2020_orient_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let b3 = b_blue[i3]; let b4 = b_blue[i4]; let b5 = b_blue[i5];
     let b6 = b_blue[i6]; let b7 = b_blue[i7]; let b8 = b_blue[i8];
 
-    var g_out = max(g_c, 0.0);
+    var g_out = g_c;
     var r_c = 0.0;
     var b_c = 0.0;
 
@@ -223,19 +223,26 @@ fn cam_to_rec2020_orient_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
             b3 - g3, b4 - g_c, b5 - g5,
             b6 - g6, b7 - g7, b8 - g8,
         );
-        r_c = max(g_c + rg_med, 0.0);
-        b_c = max(g_c + bg_med, 0.0);
+        r_c = clamp(g_c + rg_med, 0.0, 1.0);
+        b_c = clamp(g_c + bg_med, 0.0, 1.0);
     }
 
     // Optional partial highlight clipping recovery (bit 3).
     // Runs before defringe so clipped whites are normalized cleanly without
     // being dimmed by edge-fringe suppression.
     var n_sat: u32 = 0u;
-    var hi_gate: f32 = 0.0;
+    var eff_hi: f32 = 0.0;
     if ((params.cfg.w & 8u) != 0u) {
         let lum_max = clamp(max(r_c, max(g_out, b_c)), 0.0, 1.0);
-        hi_gate = smoothstep(0.70, 0.92, lum_max);
-        if (hi_gate > 0.0) {
+        let lum_min = clamp(min(r_c, min(g_out, b_c)), 0.0, 1.0);
+        let chroma_gap = lum_max - lum_min;
+        let hi_gate = smoothstep(0.70, 0.92, lum_max);
+        // Gate recovery on near-white neutrality so strongly saturated
+        // 1/2-channel neon, amber, and sunset speculars keep their hue.
+        let min_ch_w = smoothstep(0.45, 0.72, lum_min);
+        let gap_w = 1.0 - smoothstep(0.22, 0.48, chroma_gap);
+        eff_hi = hi_gate * min_ch_w * gap_w;
+        if (eff_hi > 0.0) {
             let nx0 = xl;
             let nx1 = x0;
             let nx2 = xr;
@@ -270,9 +277,9 @@ fn cam_to_rec2020_orient_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
             n_sat = u32(sat_r) + u32(sat_g) + u32(sat_b);
             if (n_sat == 3u) {
                 let m = lum_max;
-                r_c = mix(r_c, m, hi_gate);
-                g_out = mix(g_out, m, hi_gate);
-                b_c = mix(b_c, m, hi_gate);
+                r_c = mix(r_c, m, eff_hi);
+                g_out = mix(g_out, m, eff_hi);
+                b_c = mix(b_c, m, eff_hi);
             } else if (
                 n_sat == 2u
                 || (n_sat == 1u && ((sat_r && r_c > 0.72) || (sat_g && g_out > 0.72) || (sat_b && b_c > 0.72)))
@@ -286,16 +293,16 @@ fn cam_to_rec2020_orient_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
 
                 // Sony ARW case: G clips slightly below WB-scaled R/B (~0.94 vs 1.0).
                 if (sat_g && r_c > g_out && b_c > g_out) {
-                    let g_lift_w = smoothstep(0.75, 0.96, g_out) * hi_gate;
+                    let g_lift_w = smoothstep(0.75, 0.96, g_out) * eff_hi;
                     g_out = mix(g_out, 0.5 * (r_c + b_c), g_lift_w);
                 }
 
                 let hl_target = mix(unsat_avg, lum_max, select(0.55, 1.0, n_sat == 2u));
-                let desat = smoothstep(0.72, 0.97, lum_max) * select(0.65, 0.95, n_sat == 2u) * hi_gate;
+                let desat = smoothstep(0.72, 0.97, lum_max) * select(0.65, 0.95, n_sat == 2u) * eff_hi;
 
-                if (sat_r) { r_c = mix(r_c, max(r_c, hl_target), hi_gate); }
-                if (sat_g) { g_out = mix(g_out, max(g_out, hl_target), hi_gate); }
-                if (sat_b) { b_c = mix(b_c, max(b_c, hl_target), hi_gate); }
+                if (sat_r) { r_c = mix(r_c, max(r_c, hl_target), eff_hi); }
+                if (sat_g) { g_out = mix(g_out, max(g_out, hl_target), eff_hi); }
+                if (sat_b) { b_c = mix(b_c, max(b_c, hl_target), eff_hi); }
 
                 r_c = mix(r_c, hl_target, desat);
                 g_out = mix(g_out, hl_target, desat);
@@ -311,7 +318,7 @@ fn cam_to_rec2020_orient_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Optional edge-localized purple fringing / defringe suppression (bit 4).
     // Skipped on pixels undergoing highlight recovery to avoid dimming whites.
     let defringe_strength = params.ca_params.z;
-    let hl_recovered = (n_sat > 0u) && (hi_gate > 0.0);
+    let hl_recovered = (n_sat > 0u) && (eff_hi > 0.0);
     if ((params.cfg.w & 16u) != 0u && defringe_strength > 0.0 && !hl_recovered) {
         let purple = min(r_c - g_out, b_c - g_out);
         if (purple > 0.015) {

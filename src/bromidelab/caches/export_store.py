@@ -12,7 +12,6 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import threading
 from typing import Any
 
@@ -37,12 +36,55 @@ _FORBIDDEN_EXPORT_ROOTS: frozenset[Path] = frozenset(
         "/Library",
         "/private/etc",
         "/private/var",
+        "/var",
     )
 )
 _FORBIDDEN_EXPORT_TREES: tuple[Path, ...] = tuple(
     Path(p)
-    for p in ("/System", "/usr", "/bin", "/sbin", "/etc", "/Library", "/private/etc")
+    for p in (
+        "/System",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/etc",
+        "/Library",
+        "/private/etc",
+        "/private/var/db",
+        "/private/var/log",
+        "/var/db",
+        "/var/log",
+        "/dev",
+        "/proc",
+        "/sys",
+        "/boot",
+    )
 )
+
+
+def _is_forbidden_export_dir(target_dir: Path) -> bool:
+    if target_dir.parent == target_dir:
+        return True
+    if os.name == "nt":
+        norm_target = os.path.normcase(str(target_dir))
+        win_roots = (
+            os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows",
+            os.environ.get("ProgramFiles") or r"C:\Program Files",
+            os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)",
+            os.environ.get("ProgramData") or r"C:\ProgramData",
+        )
+        for raw in win_roots:
+            try:
+                norm_root = os.path.normcase(str(Path(raw).resolve())).rstrip("\\/")
+            except OSError:
+                norm_root = os.path.normcase(raw).rstrip("\\/")
+            if norm_target == norm_root or norm_target.startswith(norm_root + os.sep):
+                return True
+        return False
+    return (
+        target_dir in _FORBIDDEN_EXPORT_ROOTS
+        or target_dir in _FORBIDDEN_EXPORT_TREES
+        or any(root in target_dir.parents for root in _FORBIDDEN_EXPORT_TREES)
+    )
 
 
 def _normalize_ext(fmt: str) -> str:
@@ -64,26 +106,11 @@ def _sanitize_component(raw: str, fallback: str, max_len: int = 96) -> str:
     return cleaned[:max_len].rstrip(" ._") or fallback
 
 
+from bromidelab.fs_utils import atomic_write_json as _fs_atomic_write_json
+
+
 def _atomic_write_json(dest: Path, obj: Any) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    nonce = secrets.token_hex(6)
-    tmp = dest.parent / f"{dest.name}.tmp.{os.getpid()}.{threading.get_ident()}.{nonce}"
-    payload = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    try:
-        with open(tmp, "wb") as fh:
-            fh.write(payload)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        os.replace(tmp, dest)
-    except BaseException:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+    _fs_atomic_write_json(dest, obj, indent=None, hidden_tmp=False)
 
 
 class ExportOutputStore:
@@ -117,9 +144,7 @@ class ExportOutputStore:
                 raise ValueError("Export directory must not be empty or whitespace-only")
             target_dir = Path(cleaned_out_dir).expanduser().resolve()
 
-        if target_dir in _FORBIDDEN_EXPORT_ROOTS or any(
-            root in target_dir.parents for root in _FORBIDDEN_EXPORT_TREES
-        ):
+        if _is_forbidden_export_dir(target_dir):
             raise ValueError(f"Refusing to export into system directory: {target_dir}")
         if target_dir.exists() and not target_dir.is_dir():
             raise ValueError(f"Export destination is not a directory: {target_dir}")
@@ -130,15 +155,18 @@ class ExportOutputStore:
         with self._lock:
             candidate = target_dir / f"{safe_stem}_{safe_stock}.{ext}"
             counter = 1
-            while candidate.exists() or str(candidate) in self._reserved:
+            while (
+                candidate.exists()
+                or os.path.normcase(str(candidate)) in self._reserved
+            ):
                 candidate = target_dir / f"{safe_stem}_{safe_stock}_{counter}.{ext}"
                 counter += 1
-            self._reserved.add(str(candidate))
+            self._reserved.add(os.path.normcase(str(candidate)))
             return candidate
 
     def release_reservation(self, path: str | Path) -> None:
         """Release a previously reserved export destination (e.g. on cancel/failure)."""
-        resolved = str(Path(path).expanduser().resolve())
+        resolved = os.path.normcase(str(Path(path).expanduser().resolve()))
         with self._lock:
             self._reserved.discard(resolved)
 
@@ -151,9 +179,11 @@ class ExportOutputStore:
                 raw_path = copy.get(key)
                 if isinstance(raw_path, str) and raw_path:
                     try:
-                        self._reserved.discard(str(Path(raw_path).expanduser().resolve()))
+                        self._reserved.discard(
+                            os.path.normcase(str(Path(raw_path).expanduser().resolve()))
+                        )
                     except OSError:
-                        self._reserved.discard(raw_path)
+                        self._reserved.discard(os.path.normcase(raw_path))
             if persist:
                 self._persist_locked()
 
@@ -161,10 +191,6 @@ class ExportOutputStore:
         with self._lock:
             entry = self._exports.get(export_id)
             return dict(entry) if entry is not None else None
-
-    def list_exports(self) -> list[dict[str, Any]]:
-        with self._lock:
-            return [dict(entry) for entry in self._exports.values()]
 
     def _load_index(self) -> None:
         if self._index_path is None:

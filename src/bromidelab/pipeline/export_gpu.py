@@ -12,38 +12,41 @@ from typing import Any
 
 import cv2
 import numpy as np
-from scipy.ndimage import gaussian_filter
 
-from bromidelab.adapters.codec import CodecPort, PillowCodec
+from bromidelab.adapters.codec import (
+    CodecPort,
+    PillowCodec,
+    build_border_stamp_text,
+    resolve_border_sides_pct,
+)
 from bromidelab.adapters.compute import apply_thread_cap
-from bromidelab.adapters.denoiser import DenoiserPort, make_denoiser
-from bromidelab.adapters.gpu_bloom import try_compute_bloom_halation_delta_gpu
+from bromidelab.adapters.decoder import resolve_export_exif_bytes
+from bromidelab.adapters.denoiser import DenoiserPort
 from bromidelab.contracts import (
     JobSpec,
     crop_pixel_dims,
     inscribed_rect_dims,
     oriented_dimensions,
 )
-from bromidelab.models import get_stock_spec
+from bromidelab.models import get_scanner_spec, get_stock_spec
 from bromidelab.pipeline.context import (
     CancelledError,
     CancelToken,
     DecodedSource,
     FullFrameAnalysis,
     StageOutput,
+    check_cancel as _check_cancel,
+    emit_progress as _emit_progress,
+    get_default_denoiser as _get_default_denoiser,
+    norm_rot90 as _norm_rot90,
 )
 from bromidelab.pipeline.kernels import (
-    apply_bloom_and_halation,
-    apply_display_tone_presence,
-    apply_hd_tone_curve,
-    apply_linear_tone_recovery_and_dehaze,
-    apply_stock_channel_mix,
+    apply_film_grain,
     apply_vignette,
     bloom_halation_active,
     compute_wb_exposure_gains,
     effective_clarity,
     film_base_weight,
-    rec2020_to_soft_srgb_linear,
 )
 
 __all__ = ["EXPORT_TILE_SIZE", "EXPORT_SHARP_HALO", "render_export_gpu"]
@@ -53,22 +56,7 @@ log = logging.getLogger("bromidelab.export_gpu")
 EXPORT_TILE_SIZE = 512
 EXPORT_SHARP_HALO = 16
 
-_DEFAULT_DENOISER_LOCK = threading.Lock()
-_DEFAULT_DENOISER: DenoiserPort | None = None
 _DEFAULT_CODEC = PillowCodec()
-
-
-def _get_default_denoiser() -> DenoiserPort:
-    global _DEFAULT_DENOISER
-    if _DEFAULT_DENOISER is None:
-        with _DEFAULT_DENOISER_LOCK:
-            if _DEFAULT_DENOISER is None:
-                _DEFAULT_DENOISER = make_denoiser("oidn_subgrid")
-    return _DEFAULT_DENOISER
-
-
-def _norm_rot90(rotate_90: int | float) -> int:
-    return (int(round(float(rotate_90) / 90.0)) * 90) % 360
 
 
 def _compute_coarse_bh_delta_for_patch(
@@ -86,65 +74,21 @@ def _compute_coarse_bh_delta_for_patch(
     cancel: CancelToken | None = None,
 ) -> np.ndarray:
     """Compute a single global coarse bloom/halation delta over the oriented export patch."""
-    ph, pw = int(patch.shape[0]), int(patch.shape[1])
-    long_edge = max(pw, ph)
-    scale = (
-        8
-        if long_edge >= 3500
-        else (4 if long_edge >= 1800 else (2 if long_edge >= 900 else 1))
-    )
-    cw = max(1, min(pw, max(16, pw // scale)))
-    ch = max(1, min(ph, max(16, ph // scale)))
-    if scale == 1:
-        coarse = (
-            patch
-            if (patch.flags.c_contiguous and patch.dtype == np.float32)
-            else np.ascontiguousarray(patch, dtype=np.float32)
-        )
-    else:
-        src = (
-            patch
-            if (patch.flags.c_contiguous and patch.dtype == np.float32)
-            else np.ascontiguousarray(patch, dtype=np.float32)
-        )
-        coarse: np.ndarray | None = None
-        if wgpu_backend is not None:
-            from bromidelab.adapters.gpu_downsample import try_area_downsample_gpu
+    from bromidelab.pipeline.tile_engine import compute_coarse_bh_delta
 
-            coarse = try_area_downsample_gpu(
-                src, cw, ch, wgpu_backend=wgpu_backend, cancel=cancel
-            )
-        if coarse is None:
-            coarse = cv2.resize(src, (cw, ch), interpolation=cv2.INTER_AREA)
-        if coarse.dtype != np.float32 or not coarse.flags.c_contiguous:
-            coarse = np.ascontiguousarray(coarse, dtype=np.float32)
-    ch, cw = int(coarse.shape[0]), int(coarse.shape[1])
-    coarse_wb = coarse * wb_gains
-    full_box = (0.0, 0.0, 1.0, 1.0)
-    veil_c = sample_coarse_fn(veil_oriented, norm_box=full_box, target_h=ch, target_w=cw)
-    t_c = sample_coarse_fn(t_oriented, norm_box=full_box, target_h=ch, target_w=cw)
-    coarse_toned = apply_linear_tone_recovery_and_dehaze(
-        coarse_wb,
-        edits,
+    bh_delta, _ = compute_coarse_bh_delta(
+        patch,
+        edits=edits,
         spec=spec,
-        veil_patch=veil_c,
-        t_patch=t_c,
+        wb_gains=wb_gains,
+        veil_oriented=veil_oriented,
+        t_oriented=t_oriented,
         veil_scale=veil_scale,
+        ref_width=ref_width,
+        sample_coarse_fn=sample_coarse_fn,
+        wgpu_backend=wgpu_backend,
+        cancel=cancel,
     )
-    bh_ref_width = max(1, int(round(float(ref_width) * float(cw) / float(max(1, pw)))))
-    bh_delta: np.ndarray | None = None
-    if wgpu_backend is not None and bloom_halation_active(edits):
-        bh_delta = try_compute_bloom_halation_delta_gpu(
-            coarse_toned,
-            spec,
-            edits,
-            ref_width=bh_ref_width,
-            wgpu_backend=wgpu_backend,
-            cancel=cancel,
-        )
-    if bh_delta is None:
-        bh_out = apply_bloom_and_halation(coarse_toned, spec, edits, ref_width=bh_ref_width)
-        bh_delta = np.ascontiguousarray(bh_out - coarse_toned, dtype=np.float32)
     return bh_delta
 
 
@@ -166,58 +110,24 @@ def _compute_clarity_coarse_for_patch(
     """Compute seam-free coarse low-pass luminance grid for midtone Clarity without 24MP copies."""
     if abs(effective_clarity(edits, spec)) <= 1e-3:
         return None
-    _, pw = int(patch.shape[0]), int(patch.shape[1])
-    ref_w = int(ref_width) if ref_width else pw
-    fb_w = film_base_weight(edits, spec)
-    sigma_clar = max(3.5, 0.016 * ref_w)
-    step = max(1, int(sigma_clar // 2.5))
-    sub = np.ascontiguousarray(patch[::step, ::step], dtype=np.float32)
-    ch, cw = int(sub.shape[0]), int(sub.shape[1])
-    sub_wb = sub * wb_gains
-    full_box = (0.0, 0.0, 1.0, 1.0)
-    veil_c = sample_coarse_fn(veil_oriented, norm_box=full_box, target_h=ch, target_w=cw)
-    t_c = sample_coarse_fn(t_oriented, norm_box=full_box, target_h=ch, target_w=cw)
-    sub_toned = apply_linear_tone_recovery_and_dehaze(
-        sub_wb,
-        edits,
-        spec=spec,
-        veil_patch=veil_c,
-        t_patch=t_c,
-        veil_scale=veil_scale,
-    )
-    if bh_delta is not None:
-        bh_c = cv2.resize(bh_delta, (cw, ch), interpolation=cv2.INTER_LINEAR)
-        sub_toned = np.maximum(sub_toned + bh_c, 0.0)
-    coarse_lin = apply_stock_channel_mix(
-        rec2020_to_soft_srgb_linear(sub_toned), spec, edits.stock_strength
-    )
-    coarse_curve = apply_hd_tone_curve(coarse_lin, spec, edits.stock_strength, film_base_w=fb_w)
-    coarse_toned = apply_display_tone_presence(
-        coarse_curve,
-        edits,
-        clarity_coarse=None,
-        skip_clarity=True,
-        spec=spec,
-    )
-    luma_c = (
-        np.float32(0.2126) * coarse_toned[..., 0]
-        + np.float32(0.7152) * coarse_toned[..., 1]
-        + np.float32(0.0722) * coarse_toned[..., 2]
-    )
-    sigma_eff = sigma_clar / float(step)
-    blurred = None
-    if wgpu_backend is not None:
-        from bromidelab.adapters.gpu_clarity import try_clarity_gaussian_gpu
+    from bromidelab.pipeline.tile_engine import compute_coarse_clarity_grid
 
-        blurred = try_clarity_gaussian_gpu(
-            luma_c,
-            sigma_eff,
-            wgpu_backend=wgpu_backend,
-            cancel=cancel,
-        )
-    if blurred is None:
-        blurred = gaussian_filter(luma_c, sigma=sigma_eff, mode="reflect")
-    return np.ascontiguousarray(blurred, dtype=np.float32)
+    return compute_coarse_clarity_grid(
+        patch,
+        edits=edits,
+        spec=spec,
+        mod_w=film_base_weight(edits, spec),
+        wb_gains=wb_gains,
+        veil_oriented=veil_oriented,
+        t_oriented=t_oriented,
+        veil_scale=veil_scale,
+        ref_width=ref_width,
+        downsample_mode="area",
+        sample_coarse_fn=sample_coarse_fn,
+        bh_delta=bh_delta,
+        wgpu_backend=wgpu_backend,
+        cancel=cancel,
+    )
 
 
 def render_export_gpu(
@@ -241,8 +151,6 @@ def render_export_gpu(
     """
     from bromidelab.pipeline.runner import (
         _build_inverse_affine_out_to_patch,
-        _check_cancel,
-        _emit_progress,
         _final_corners_to_oriented_bbox,
         _orient_2d_or_3d,
         _sample_coarse_extent,
@@ -591,8 +499,9 @@ def render_export_gpu(
             spec=spec,
             edits=edits,
             mod_w=fb_w,
-            noise_sigma=noise_sigma,
+            noise_sigma=noise_sigma * max(1.0, float(np.mean(wb_gains))),
             is_proxy=is_proxy,
+            fast_mode=(job.kind != "export"),
             wb_gains=wb_gains,
             veil_oriented=veil_oriented,
             t_oriented=t_oriented,
@@ -776,43 +685,24 @@ def render_export_gpu(
         try:
             from bromidelab.adapters.gpu_stage8 import trim_gpu_stage8_pool, try_apply_stage8_gpu
 
+            stage8_kwargs: dict[str, Any] = {
+                "out_w": inner_w if is_exact_slice else out_w,
+                "out_h": inner_h if is_exact_slice else out_h,
+                "edits": edits,
+                "wgpu_backend": wgpu_backend,
+                "uv_box": uv_box,
+            }
             if is_exact_slice:
-                sx0_c = float(cx0_px + fx0 - px0)
-                sy0_c = float(cy0_px + fy0 - py0)
-                cropped_u8 = try_apply_stage8_gpu(
-                    out_u8,
-                    out_w=inner_w,
-                    out_h=inner_h,
-                    edits=edits,
-                    wgpu_backend=wgpu_backend,
+                stage8_kwargs.update(
                     is_exact_slice=True,
-                    crop_x0=sx0_c,
-                    crop_y0=sy0_c,
-                    uv_box=uv_box,
+                    crop_x0=float(cx0_px + fx0 - px0),
+                    crop_y0=float(cy0_px + fy0 - py0),
                 )
             elif is_identity_warp:
-                cropped_u8 = try_apply_stage8_gpu(
-                    out_u8,
-                    out_w=out_w,
-                    out_h=out_h,
-                    edits=edits,
-                    wgpu_backend=wgpu_backend,
-                    is_exact_slice=True,
-                    crop_x0=0.0,
-                    crop_y0=0.0,
-                    uv_box=uv_box,
-                )
+                stage8_kwargs.update(is_exact_slice=True, crop_x0=0.0, crop_y0=0.0)
             else:
-                cropped_u8 = try_apply_stage8_gpu(
-                    out_u8,
-                    out_w=out_w,
-                    out_h=out_h,
-                    edits=edits,
-                    wgpu_backend=wgpu_backend,
-                    m_inv=m_inv,
-                    is_exact_slice=False,
-                    uv_box=uv_box,
-                )
+                stage8_kwargs.update(m_inv=m_inv, is_exact_slice=False)
+            cropped_u8 = try_apply_stage8_gpu(out_u8, **stage8_kwargs)
             trim_gpu_stage8_pool(wgpu_backend)
         except Exception:
             cropped_u8 = None
@@ -849,18 +739,55 @@ def render_export_gpu(
             cropped_u8 = np.clip(vig_f * np.float32(255.0) + np.float32(0.5), 0.0, 255.0).astype(
                 np.uint8
             )
+        if float(getattr(edits, "grain_density", 0.0) or 0.0) > 1e-4:
+            cropped_u8 = apply_film_grain(cropped_u8, edits, uv_box=uv_box, full_dims=(full_crop_w, full_crop_h))
     stage_ms["final_crop"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ---- Stage 9: encode (resets EXIF Orientation tag 0x0112 -> 1) ----
     t0 = time.perf_counter()
     _check_cancel(cancel, "encode")
     _emit_progress(on_progress, 0.94, "encode")
+    border_sides_pct: tuple[float, float, float, float] | None = None
+    border_stamp_text = ""
+    if job.kind == "export":
+        border_sides_pct = resolve_border_sides_pct(edits)
+        if bool(getattr(edits, "border_stamp_enabled", False)):
+            st_lbl = ""
+            sc_lbl = ""
+            try:
+                st_lbl = get_stock_spec(edits.stock_id).display_name
+            except Exception:
+                pass
+            try:
+                sc_obj = get_scanner_spec(getattr(edits, "scanner_id", None))
+                sc_lbl = sc_obj.display_name if sc_obj is not None else ""
+            except Exception:
+                pass
+            border_stamp_text = build_border_stamp_text(
+                edits,
+                exif_bytes=decoded.exif_bytes,
+                exif_summary=decoded.exif_summary,
+                source_path=getattr(job, "source_path", None),
+                stock_label=st_lbl,
+                scanner_label=sc_lbl,
+            )
     encoded_bytes, mime, enc_w, enc_h = active_codec.encode(
         cropped_u8,
         fmt=job.fmt,
         quality=job.fmt_quality,
-        exif_bytes=decoded.exif_bytes,
+        exif_bytes=resolve_export_exif_bytes(job, decoded, edits),
         max_edge=job.max_edge,
+        color_space=job.color_space if job.kind == "export" else None,
+        border_width_pct=float(edits.border_width_pct) if job.kind == "export" else 0.0,
+        border_color=str(edits.border_color) if job.kind == "export" else "#ffffff",
+        border_sides_pct=border_sides_pct,
+        border_stamp_text=border_stamp_text,
+        border_stamp_position=str(getattr(edits, "border_stamp_position", "bottom_center") or "bottom_center"),
+        border_stamp_size=float(getattr(edits, "border_stamp_size", 100.0) or 100.0),
+        border_stamp_color=str(getattr(edits, "border_stamp_color", "") or ""),
+        border_stamp_font=str(getattr(edits, "border_stamp_font", "mono") or "mono"),
+        border_stamp_style=str(getattr(edits, "border_stamp_style", "regular") or "regular"),
+        border_stamp_tracking=float(2.0 if getattr(edits, "border_stamp_tracking", None) is None else edits.border_stamp_tracking),
     )
     stage_ms["encode"] = round((time.perf_counter() - t0) * 1000.0, 2)
     _emit_progress(on_progress, 1.0, "done")

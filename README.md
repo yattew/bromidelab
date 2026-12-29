@@ -1,14 +1,14 @@
-# BromideLab (`v0.1beta`)
+# BromideLab (`v0.2-beta`)
 
-> **Beta Status (`v0.1-beta`)** — **Tested on macOS (Apple Silicon / M4) and Windows x64.** Linux and Intel Macs have not been tested yet.
+> **Beta Status (`v0.2-beta`)** — **Tested on macOS (Apple Silicon / M4) and Windows x64.** Linux and Intel Macs have not been tested yet.
 
-Local, grain-free photochemical RAW darkroom built around **29 calibrated film simulations** (`Camera Neutral` + 28 color negative, reversal slide, cinema, creative, and B&W stocks), **Film-Sim** and **Film-Base** modes, a pixel-blind Orchestrator with isolated worker processes, and a dual **CPU DAG / headless `wgpu` (Metal)** live tile renderer.
+Local, grain-free photochemical RAW darkroom built around **11 brand-free film profiles** (`Camera Neutral` + 10 physics emulsions across color negative, reversal slide, cinema, and B&W) with **5 print/scan finishes** (`flat`, `matte`, `gloss`, `lustre`, `cinema`), **Film-Sim** and **Film-Base** modes, a pixel-blind Orchestrator with isolated worker processes, and a dual **CPU DAG / headless `wgpu` (Metal)** live tile renderer.
 
 ## Features
 
-- **29 Film Simulations**: C-41 color negative, E-6 slide, cinema (`Vision3`, `Double-X`, `800T`), creative (`LomoChrome Purple`), and B&W emulsions with spectral coupler mixing and H&D tone curves.
+- **11 Film Profiles & 5 Finishes**: Brand-free C-41 color negative, E-6 slide, ECN-2/tungsten cinema, and B&W physics emulsions paired with interchangeable print/scan finishes (`flat`, `matte`, `gloss`, `lustre`, `cinema`).
 - **Film-Sim vs. Film-Base**: Toggle authentic analog curves against a refined modern dynamic-range/chroma look.
-- **Non-Destructive Darkroom**: Simple and Complete editor modes, Exposure/WB, Highlights/Shadows/Whites, Clarity/Dehaze, Capture Sharpen (Richardson-Lucy), Lens Bloom & Halation, 3-stage Denoising (OIDN Metal/CPU + wavelet chroma NR), Point Curve, 8-band OKLab HSL, 3-way Color Grading, Vignette, Crop & Straighten, Undo/Redo, Copy/Paste/Sync.
+- **Non-Destructive Darkroom**: Exposure/WB, Highlights/Shadows/Whites, Clarity/Dehaze, Capture Sharpen (Richardson-Lucy), Lens Bloom & Halation, 3-stage Denoising (OIDN Metal/CPU + wavelet chroma NR), Point Curve, 8-band OKLab HSL, 3-way Color Grading, Vignette, Crop & Straighten, Undo/Redo, Copy/Paste/Sync.
 - **Comparison & Workflow**: Split Wipe and Side-by-Side (crop-aligned), Mark for Export, Batch Export (`jpeg`, `png`, `tiff`, `webp` with normalized EXIF orientation), customizable JSON themes, and a 2-pane Settings dialog.
 - **Decoupled Event-Driven Engine**: FastAPI Orchestrator stays 100% pixel-blind and supervises isolated `LiveWorker` and `ExportWorker` subprocesses over AF_UNIX IPC.
 - **Swappable Live Render Backends**:
@@ -16,7 +16,7 @@ Local, grain-free photochemical RAW darkroom built around **29 calibrated film s
   - `--cpu`: 8-engine static CPU DAG with selective tile-scoped ROI checkpoints (`post_dn`, `lin_core`, `post_optics`).
   - Default (`auto`): Uses `wgpu` when available on LiveWorker; **`ExportWorker` always runs the CPU reference pipeline** for consistent exports.
 
-## Install on macOS (`v0.1-beta`, Apple Silicon)
+## Install on macOS (`v0.2-beta`, Apple Silicon)
 
 No Python, Node.js, `uv`, or `npm` required. Installs `BromideLab.app` to `~/Applications` (Spotlight / Launchpad / Finder) and symlinks the `bromidelab` CLI to `~/.local/bin/bromidelab`. No `sudo` required.
 
@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/yattew/bromidelab/main/scripts/inst
 
 ### Option 2 — Manual `.zip` Download
 
-1. Download `bromidelab-v0.1-beta-macos-arm64.zip` from [GitHub Releases](https://github.com/yattew/bromidelab/releases/tag/v0.1-beta) and unzip it.
+1. Download `bromidelab-v0.2-beta-macos-arm64.zip` from [GitHub Releases](https://github.com/yattew/bromidelab/releases/tag/v0.2-beta) and unzip it.
 2. Open Terminal in the unzipped `bromidelab/` folder and run:
 
 ```bash
@@ -90,11 +90,11 @@ uv run bromidelab app --cpu --source /path/to/your/photos
 ### Headless CLI
 
 ```bash
-# List all 29 film simulations
+# List all 11 film profiles
 uv run bromidelab stocks
 
 # Batch-render a RAW file or folder at full resolution
-uv run bromidelab render /path/to/your/photos --stock kodak_gold_200 --film-base --out out/render
+uv run bromidelab render /path/to/your/photos --stock gold_negative --film-base --out out/render
 ```
 
 Other helpful `app` flags: `--port 8765`, `--cdp-port 9222` (`0` disables), `--dev` (opens DevTools).

@@ -66,14 +66,6 @@ def set_gpu_profile(profile: GpuProfile) -> None:
         _cached_gpu_profile = profile
 
 
-def get_gpu_profile() -> GpuProfile:
-    """Return the registered GpuProfile, or an unavailable default until probed."""
-    with _gpu_profile_lock:
-        if _cached_gpu_profile is None:
-            return GpuProfile()
-        return _cached_gpu_profile
-
-
 def is_low_ram_host(total_ram_gb: float | None = None) -> bool:
     """Return True when total physical RAM is at or below LOW_RAM_THRESHOLD_GB."""
     ram_gb = (
@@ -144,7 +136,7 @@ def _detect_cpu_name(os_name: str, arch: str) -> str:
             ).strip()
             if out:
                 return out
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             pass
     elif os_name == "linux":
         try:
@@ -154,7 +146,7 @@ def _detect_cpu_name(os_name: str, arch: str) -> str:
                         name = line.split(":", 1)[1].strip()
                         if name:
                             return name
-        except Exception:
+        except OSError:
             pass
     elif os_name == "windows":
         name = os.environ.get("PROCESSOR_IDENTIFIER", "").strip()
@@ -190,7 +182,7 @@ def detect_total_ram_gb() -> float:
                 total = float(page_size * phys_pages) / _BYTES_PER_GIB
                 if math.isfinite(total) and total > 0.0:
                     return total
-        except Exception:
+        except (OSError, ValueError, AttributeError):
             pass
     elif sys.platform == "win32":
         try:
@@ -213,7 +205,7 @@ def detect_total_ram_gb() -> float:
                 total = float(stat.ullTotalPhys) / _BYTES_PER_GIB
                 if math.isfinite(total) and total > 0.0:
                     return total
-        except Exception:
+        except (OSError, AttributeError):
             pass
 
     return _MIN_RAM_GB

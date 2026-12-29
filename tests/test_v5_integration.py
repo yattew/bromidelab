@@ -342,7 +342,7 @@ class TestEndToEndV5(unittest.TestCase):
         st, html_bytes, hdrs = _http_bytes(self.base_url, "/")
         self.assertEqual(st, 200)
         self.assertIn(b"app.js", html_bytes)
-        for asset in ("styles.css", "api.js", "events.js", "cache.js", "state.js", "app.js"):
+        for asset in ("styles.css", "api.js", "events.js", "cache.js", "state.js", "loader_guard.js", "app.js"):
             st, body, hdrs = _http_bytes(self.base_url, f"/static/{asset}")
             self.assertEqual(st, 200, f"Missing static asset {asset}")
             self.assertGreater(len(body), 50)

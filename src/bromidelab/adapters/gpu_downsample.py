@@ -8,7 +8,6 @@ and non-integer ratios. Supports both numpy-in/numpy-out and VRAM-resident
 from __future__ import annotations
 
 from collections import OrderedDict
-import contextlib
 import logging
 from pathlib import Path
 import re
@@ -16,10 +15,15 @@ import struct
 import threading
 import time
 from typing import Any
-import weakref
 
 import numpy as np
 
+from bromidelab.adapters.gpu_common import (
+    BackendWeakCache,
+    destroy_pool_slot,
+    dispatch_dims,
+    safe_destroy as _safe_destroy,
+)
 from bromidelab.pipeline.context import CancelledError, CancelToken
 
 log = logging.getLogger("bromidelab.gpu_downsample")
@@ -33,16 +37,7 @@ _OOM_RE = re.compile(r"\b(?:out[\s_-]?of[\s_-]?memory|outofmemory|oom)\b", re.IG
 
 
 def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
-    return ((w + _WG_SIZE - 1) // _WG_SIZE, (h + _WG_SIZE - 1) // _WG_SIZE)
-
-
-def _safe_destroy(buf: Any) -> None:
-    if buf is None:
-        return
-    try:
-        buf.destroy()
-    except Exception:
-        pass
+    return dispatch_dims(w, h, _WG_SIZE)
 
 
 class WgpuAreaDownsample:
@@ -80,6 +75,8 @@ class WgpuAreaDownsample:
         self._retry_after_mono = 0.0
 
     def _trip_breaker_locked(self, msg: str, exc: Exception, *, permanent: bool = False) -> None:
+        if permanent or _OOM_RE.search(str(exc)):
+            self._clear_pool_locked()
         if permanent:
             self._disabled_reason = f"{msg}: {exc}"
             log.warning("Disabling GPU area downsample permanently: %s", self._disabled_reason)
@@ -101,8 +98,7 @@ class WgpuAreaDownsample:
         count = len(self._pool)
         while self._pool:
             _, slot = self._pool.popitem(last=False)
-            for key in ("b_src", "b_dst", "b_read"):
-                _safe_destroy(slot.get(key))
+            destroy_pool_slot(slot, ("b_src", "b_dst", "b_read"))
         return count
 
     def trim_pool(self) -> int:
@@ -170,6 +166,10 @@ class WgpuAreaDownsample:
             )
             return True
         except Exception as exc:
+            _safe_destroy(self._params_buf)
+            self._params_buf = None
+            self._pipeline = None
+            self._bgl = None
             self._trip_breaker_locked("area_downsample init failed", exc, permanent=True)
             return False
 
@@ -209,6 +209,61 @@ class WgpuAreaDownsample:
             )
         return slot
 
+    def _dispatch_buf_locked(
+        self,
+        src_buf: Any,
+        src_w: int,
+        src_h: int,
+        dst_w: int,
+        dst_h: int,
+        *,
+        out_buf: Any | None = None,
+        readback: bool = False,
+    ) -> tuple[Any, np.ndarray | None] | None:
+        src_nbytes = src_w * src_h * 3 * 4
+        dst_nbytes = dst_w * dst_h * 3 * 4
+        dev = self._device
+        wgpu = self._wgpu
+        need_dst = out_buf is None
+        slot = self._get_slot_locked(src_w, src_h, dst_w, dst_h, need_src=False, need_dst=need_dst, need_read=readback)
+        target_buf = out_buf if out_buf is not None else slot["b_dst"]
+
+        dev.queue.write_buffer(self._params_buf, 0, _PARAMS_STRUCT.pack(src_w, src_h, dst_w, dst_h))
+        bg = dev.create_bind_group(
+            layout=self._bgl,
+            entries=[
+                {"binding": 0, "resource": {"buffer": self._params_buf, "offset": 0, "size": _PARAMS_STRUCT.size}},
+                {"binding": 1, "resource": {"buffer": src_buf, "offset": 0, "size": src_nbytes}},
+                {"binding": 2, "resource": {"buffer": target_buf, "offset": 0, "size": dst_nbytes}},
+            ],
+        )
+        enc = dev.create_command_encoder()
+        cp = enc.begin_compute_pass()
+        cp.set_pipeline(self._pipeline)
+        cp.set_bind_group(0, bg)
+        gx, gy = _dispatch_dims(dst_w, dst_h)
+        cp.dispatch_workgroups(gx, gy, 1)
+        cp.end()
+        if readback:
+            enc.copy_buffer_to_buffer(target_buf, 0, slot["b_read"], 0, dst_nbytes)
+        dev.queue.submit([enc.finish()])
+
+        arr: np.ndarray | None = None
+        if readback:
+            rbuf = slot["b_read"]
+            rbuf.map_sync(wgpu.MapMode.READ)
+            try:
+                mv = rbuf.read_mapped()
+                arr = np.frombuffer(mv, dtype=np.float32, count=dst_w * dst_h * 3).reshape((dst_h, dst_w, 3)).copy()
+            finally:
+                rbuf.unmap()
+            if not np.isfinite(arr).all():
+                log.warning("Non-finite GPU area downsample output; falling back to CPU")
+                return None
+
+        self._reset_errors_locked()
+        return target_buf, arr
+
     def dispatch_buf(
         self,
         src_buf: Any,
@@ -234,47 +289,15 @@ class WgpuAreaDownsample:
                 return None
             self._inflight += 1
             try:
-                dev = self._device
-                wgpu = self._wgpu
-                need_dst = out_buf is None
-                slot = self._get_slot_locked(src_w, src_h, dst_w, dst_h, need_src=False, need_dst=need_dst, need_read=readback)
-                target_buf = out_buf if out_buf is not None else slot["b_dst"]
-
-                dev.queue.write_buffer(self._params_buf, 0, _PARAMS_STRUCT.pack(src_w, src_h, dst_w, dst_h))
-                bg = dev.create_bind_group(
-                    layout=self._bgl,
-                    entries=[
-                        {"binding": 0, "resource": {"buffer": self._params_buf, "offset": 0, "size": _PARAMS_STRUCT.size}},
-                        {"binding": 1, "resource": {"buffer": src_buf, "offset": 0, "size": src_nbytes}},
-                        {"binding": 2, "resource": {"buffer": target_buf, "offset": 0, "size": dst_nbytes}},
-                    ],
+                return self._dispatch_buf_locked(
+                    src_buf,
+                    src_w,
+                    src_h,
+                    dst_w,
+                    dst_h,
+                    out_buf=out_buf,
+                    readback=readback,
                 )
-                enc = dev.create_command_encoder()
-                cp = enc.begin_compute_pass()
-                cp.set_pipeline(self._pipeline)
-                cp.set_bind_group(0, bg)
-                gx, gy = _dispatch_dims(dst_w, dst_h)
-                cp.dispatch_workgroups(gx, gy, 1)
-                cp.end()
-                if readback:
-                    enc.copy_buffer_to_buffer(target_buf, 0, slot["b_read"], 0, dst_nbytes)
-                dev.queue.submit([enc.finish()])
-
-                arr: np.ndarray | None = None
-                if readback:
-                    rbuf = slot["b_read"]
-                    rbuf.map_sync(wgpu.MapMode.READ)
-                    try:
-                        mv = rbuf.read_mapped()
-                        arr = np.frombuffer(mv, dtype=np.float32, count=dst_w * dst_h * 3).reshape((dst_h, dst_w, 3)).copy()
-                    finally:
-                        rbuf.unmap()
-                    if not np.isfinite(arr).all():
-                        log.warning("Non-finite GPU area downsample output; falling back to CPU")
-                        return None
-
-                self._reset_errors_locked()
-                return target_buf, arr
             except CancelledError:
                 raise
             except Exception as exc:
@@ -309,94 +332,52 @@ class WgpuAreaDownsample:
                 return None
             if src_nbytes > self._max_storage_bytes or dst_nbytes > self._max_storage_bytes:
                 return None
+            # Hold _lock and _inflight across upload + dispatch + readback so pooled
+            # b_src/b_dst cannot be evicted or destroyed before create_bind_group.
             self._inflight += 1
             try:
                 src_c = np.ascontiguousarray(src, dtype=np.float32)
                 slot = self._get_slot_locked(src_w, src_h, dst_w, dst_h, need_src=True, need_dst=True, need_read=True)
-                self._device.queue.write_buffer(slot["b_src"], 0, src_c.tobytes())
+                self._device.queue.write_buffer(slot["b_src"], 0, src_c)
+                res = self._dispatch_buf_locked(
+                    slot["b_src"],
+                    src_w,
+                    src_h,
+                    dst_w,
+                    dst_h,
+                    out_buf=slot["b_dst"],
+                    readback=True,
+                )
+                return None if res is None else res[1]
+            except CancelledError:
+                raise
             except Exception as exc:
-                self._inflight = max(0, self._inflight - 1)
-                self._trip_breaker_locked("area downsample upload failed", exc, permanent=False)
+                self._trip_breaker_locked(
+                    "GPU OOM during area downsample" if _OOM_RE.search(str(exc)) else "area downsample execution failed",
+                    exc,
+                    permanent=False,
+                )
                 return None
-            self._inflight = max(0, self._inflight - 1)
-            src_buf = slot["b_src"]
-            dst_buf = slot["b_dst"]
-
-        res = self.dispatch_buf(
-            src_buf,
-            src_w,
-            src_h,
-            dst_w,
-            dst_h,
-            out_buf=dst_buf,
-            readback=True,
-            cancel=cancel,
-        )
-        if res is None:
-            return None
-        return res[1]
+            finally:
+                self._inflight = max(0, self._inflight - 1)
 
 
-_SINGLETON_LOCK = threading.Lock()
-_SINGLETON: WgpuAreaDownsample | None = None
-_BACKEND_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, WgpuAreaDownsample]] = weakref.WeakKeyDictionary()
+_CACHE: BackendWeakCache[WgpuAreaDownsample] = BackendWeakCache(
+    lambda **kw: WgpuAreaDownsample(**kw)
+)
+_BACKEND_CACHE = _CACHE.backends
 
 
 def trim_gpu_downsample_pool(wgpu_backend: Any | None = None) -> int:
-    inst: WgpuAreaDownsample | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.get(wgpu_backend)
-            if entry is not None:
-                inst = entry[1]
-        else:
-            inst = _SINGLETON
-    return 0 if inst is None else inst.trim_pool()
+    return _CACHE.trim(wgpu_backend)
 
 
 def release_gpu_downsample(wgpu_backend: Any | None = None, *, _locked: bool = False) -> None:
-    global _SINGLETON
-    inst: WgpuAreaDownsample | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.pop(wgpu_backend, None)
-            if entry is not None:
-                inst = entry[1]
-        elif _SINGLETON is not None:
-            inst = _SINGLETON
-            _SINGLETON = None
-    if inst is not None:
-        inst.release(locked=_locked)
+    _CACHE.release(wgpu_backend, locked=_locked)
 
 
 def get_gpu_downsample(wgpu_backend: Any | None = None) -> WgpuAreaDownsample | None:
-    global _SINGLETON
-    if wgpu_backend is not None:
-        backend_lock = getattr(wgpu_backend, "_lock", None)
-        stale: WgpuAreaDownsample | None = None
-        result: WgpuAreaDownsample | None = None
-        lock_ctx = backend_lock if backend_lock is not None else contextlib.nullcontext()
-        with lock_ctx:
-            dev = getattr(wgpu_backend, "_device", None)
-            wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
-            with _SINGLETON_LOCK:
-                cached = _BACKEND_CACHE.get(wgpu_backend)
-                if dev is not None and wgpu_mod is not None:
-                    if cached is not None and cached[0] is dev:
-                        return cached[1]
-                    if cached is not None:
-                        stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-                    result = WgpuAreaDownsample(device=dev, wgpu_mod=wgpu_mod, shared_lock=backend_lock)
-                    _BACKEND_CACHE[wgpu_backend] = (dev, result)
-                elif cached is not None:
-                    stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-        if stale is not None:
-            stale.release()
-        return result
-    with _SINGLETON_LOCK:
-        if _SINGLETON is None:
-            _SINGLETON = WgpuAreaDownsample()
-        return _SINGLETON
+    return _CACHE.get(wgpu_backend)
 
 
 def try_area_downsample_gpu(

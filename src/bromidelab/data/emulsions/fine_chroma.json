@@ -4,7 +4,7 @@
   "display_name": "Fine Chroma",
   "family": "c41",
   "process": "c41_negative",
-  "tagline": "Ultra-vivid DIR primaries, cyan-blue skies, crisp firm contrast",
+  "tagline": "Punchy vivid color with deep blue skies and clean contrast",
   "category": "Vivid C-41",
   "swatches": [
     "#d94343",
@@ -25,7 +25,7 @@
     "paper_blend": 0.62,
     "paper_gamma": 1.03,
     "neg_gamma_scale": 1.04,
-    "dmin_shadow_floor": 0.004
+    "dmin_shadow_floor": 0.003
   },
   "halation": {
     "amount": 8.0,

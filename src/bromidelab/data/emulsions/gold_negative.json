@@ -4,7 +4,7 @@
   "display_name": "Gold Negative",
   "family": "c41",
   "process": "c41_negative",
-  "tagline": "Sunlit golden warmth, yellow-shifted foliage, classic consumer glow",
+  "tagline": "Sunny golden warmth with cozy yellows and nostalgic daylight color",
   "category": "Warm C-41",
   "swatches": [
     "#e7a739",
@@ -25,7 +25,7 @@
     "paper_blend": 0.68,
     "paper_gamma": 1.01,
     "neg_gamma_scale": 1.02,
-    "dmin_shadow_floor": 0.007
+    "dmin_shadow_floor": 0.004
   },
   "halation": {
     "amount": 12.0,

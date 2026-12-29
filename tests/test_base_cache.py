@@ -12,12 +12,13 @@ from unittest import mock
 import numpy as np
 
 from bromidelab.adapters.base_cache import BaseFrameDiskCache, compute_demosaic_tag
-from bromidelab.contracts import ComputeProfile, JobSpec, SceneTelemetry, SourceFingerprint
-from bromidelab.models import EditParams
-from bromidelab.pipeline.context import CancelToken, DecodedSource, FullFrameAnalysis
+from bromidelab.caches.state_store import ProjectStateStore
+from bromidelab.contracts import ComputeProfile, JobSpec, SourceFingerprint
+from bromidelab.pipeline.context import CancelToken, DecodedSource
 from bromidelab.workers.export_worker import ExportWorkerApp
 from bromidelab.workers.frame_cache import FrameCache
 from bromidelab.workers.live_worker import LiveWorkerApp
+from tests._helpers import make_analysis, make_job
 
 
 def _make_hdr_decoded(
@@ -49,30 +50,6 @@ def _make_hdr_decoded(
     )
 
 
-def _make_analysis(w: int = 32, h: int = 24) -> FullFrameAnalysis:
-    telemetry = SceneTelemetry(
-        width=w,
-        height=h,
-        p5_luma=0.05,
-        p50_luma=0.22,
-        p95_luma=0.72,
-        p99_luma=0.88,
-        mean_luma=0.25,
-        estimated_ev_from_midgray=0.0,
-        clipped_highlight_pct=0.0,
-        crushed_shadow_pct=0.0,
-        mean_a_star=0.0,
-        mean_b_star=0.0,
-        noise_sigma=0.004,
-    )
-    return FullFrameAnalysis(
-        telemetry=telemetry,
-        noise_sigma=0.004,
-        orig_w=w,
-        orig_h=h,
-    )
-
-
 def _make_job(
     *,
     kind: str = "preview",
@@ -85,27 +62,17 @@ def _make_job(
     force_reanalyze: bool = False,
     quality_edge: int = 2048,
 ) -> JobSpec:
-    return JobSpec(
-        job_id=f"job-{kind}-{photo_id}",
-        kind=kind,  # type: ignore[arg-type]
-        lane=lane,  # type: ignore[arg-type]
+    return make_job(
+        kind=kind,
+        lane=lane,
         project_id="proj1",
         photo_id=photo_id,
-        photo_name=Path(source_path).name,
         source_path=source_path,
-        source_fp=source_fp or SourceFingerprint(size_bytes=12345, mtime_ns=67890),
-        cache_key=f"ck-{kind}-{photo_id}",
-        artifact_path=artifact_path,
-        worker_epoch=1,
-        session_epoch=1,
-        photo_rev=1,
-        edits=EditParams(),
+        source_fp=source_fp,
+        artifact_path=artifact_path or "/tmp/out.png",
         quality_edge=quality_edge,
-        apply_crop=True,
-        compute=ComputeProfile(device="cpu", render_backend="cpu"),
-        export_mode=export_mode,  # type: ignore[arg-type]
+        export_mode=export_mode,
         force_reanalyze=force_reanalyze,
-        fmt="png",
     )
 
 
@@ -345,7 +312,7 @@ class TestWorkerBaseCacheIntegration(unittest.TestCase):
             cache = BaseFrameDiskCache(cache_dir=disk_dir, max_bytes=64 * 1024 * 1024)
             profile = ComputeProfile(device="cpu", render_backend="cpu")
             decoded = _make_hdr_decoded(w=32, h=24, seed=42)
-            analysis = _make_analysis(w=32, h=24)
+            analysis = make_analysis(w=32, h=24)
 
             def _make_worker() -> LiveWorkerApp:
                 w = LiveWorkerApp(
@@ -419,7 +386,7 @@ class TestWorkerBaseCacheIntegration(unittest.TestCase):
             )
             ew._emit_result = mock.Mock()
             ew._decode_image = mock.Mock(return_value=hq_decoded)
-            ew._analyze_full_frame = mock.Mock(return_value=_make_analysis(32, 24))
+            ew._analyze_full_frame = mock.Mock(return_value=make_analysis(32, 24))
             ew._render_pool = mock.Mock()
 
             job = _make_job(
@@ -466,7 +433,7 @@ class TestWorkerBaseCacheIntegration(unittest.TestCase):
             fake_backend.is_available.return_value = True
             ew._wgpu_backend = fake_backend
             ew._decode_image = mock.Mock(return_value=fallback_decoded)
-            ew._analyze_full_frame = mock.Mock(return_value=_make_analysis(32, 24))
+            ew._analyze_full_frame = mock.Mock(return_value=make_analysis(32, 24))
             ew._render_pool = mock.Mock()
 
             job = _make_job(
@@ -499,7 +466,7 @@ class TestWorkerBaseCacheIntegration(unittest.TestCase):
             cache = BaseFrameDiskCache(cache_dir=disk_dir, max_bytes=64 * 1024 * 1024)
             profile = ComputeProfile(device="cpu", render_backend="cpu")
             decoded = _make_hdr_decoded(w=32, h=24, seed=42)
-            analysis = _make_analysis(w=32, h=24)
+            analysis = make_analysis(w=32, h=24)
             oidn_l0 = _make_hdr_decoded(w=32, h=24, seed=77).linear_rec2020
             oidn_l0_fresh = _make_hdr_decoded(w=32, h=24, seed=88).linear_rec2020
 
@@ -585,6 +552,38 @@ class TestWorkerBaseCacheIntegration(unittest.TestCase):
             fc.stats(),
             {"entries": 0, "inflight": 0, "max_frames": 3, "max_half_frames": 5},
         )
+
+
+class TestStateStoreExportMark(unittest.TestCase):
+    def test_set_export_mark_persists_only_on_change(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = ProjectStateStore(Path(td), project_id="proj1")
+            with mock.patch.object(
+                store, "_persist_state_locked", wraps=store._persist_state_locked
+            ) as persist_spy:
+                st1 = store.set_export_mark("p1", True)
+                self.assertTrue(st1.marked_for_export)
+                self.assertEqual(persist_spy.call_count, 1)
+
+                # Repeating the same value must not trigger another write.
+                st2 = store.set_export_mark("p1", True)
+                self.assertTrue(st2.marked_for_export)
+                self.assertEqual(persist_spy.call_count, 1)
+
+                # Deferred write stays in memory until flush_state().
+                st3 = store.set_export_mark("p2", True, persist=False)
+                self.assertTrue(st3.marked_for_export)
+                self.assertEqual(persist_spy.call_count, 1)
+                store.flush_state()
+                self.assertEqual(persist_spy.call_count, 2)
+
+                st4 = store.set_export_mark("p1", False)
+                self.assertFalse(st4.marked_for_export)
+                self.assertEqual(persist_spy.call_count, 3)
+
+            reloaded = ProjectStateStore(Path(td), project_id="proj1")
+            self.assertFalse(reloaded.get_state("p1").marked_for_export)
+            self.assertTrue(reloaded.get_state("p2").marked_for_export)
 
 
 if __name__ == "__main__":

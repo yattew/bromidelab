@@ -4,7 +4,7 @@
   "display_name": "Fine Portrait",
   "family": "c41",
   "process": "c41_negative",
-  "tagline": "Luminous skin tones, wide +5.5 EV latitude, creamy soft highlights",
+  "tagline": "Bright warm skin tones with soft creamy highlights and wide tonal range",
   "category": "Portrait C-41",
   "swatches": [
     "#e8b895",
@@ -23,8 +23,8 @@
     "dir_strength": 0.3,
     "dir_green_to_red": 0.13,
     "paper_blend": 0.68,
-    "paper_gamma": 1.1,
-    "neg_gamma_scale": 1.09,
+    "paper_gamma": 1.0,
+    "neg_gamma_scale": 1.0,
     "dmin_shadow_floor": 0.003
   },
   "halation": {

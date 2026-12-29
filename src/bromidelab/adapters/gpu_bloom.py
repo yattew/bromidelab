@@ -11,19 +11,23 @@ non-finite output.
 from __future__ import annotations
 
 from collections import OrderedDict
-import contextlib
 import logging
-import math
 from pathlib import Path
 import re
 import struct
 import threading
 import time
 from typing import Any
-import weakref
 
 import numpy as np
 
+from bromidelab.adapters.gpu_common import (
+    BackendWeakCache,
+    destroy_pool_slot,
+    dispatch_dims,
+    gaussian_half_kernel,
+    safe_destroy as _safe_destroy,
+)
 from bromidelab.models import EditParams, FilmStockSpec
 from bromidelab.pipeline.context import CancelledError, CancelToken
 from bromidelab.pipeline.kernels import bloom_halation_active
@@ -80,53 +84,33 @@ _HAL_SCALES: tuple[tuple[float, tuple[float, float, float]], ...] = (
     (3.20, (_C_AMBER[0] * 0.30, _C_AMBER[1] * 0.30, _C_AMBER[2] * 0.30)),
 )
 
-_KERNEL_CACHE: dict[float, tuple[int, tuple[float, ...]]] = {}
 _ZEROS_KERNEL = (0.0,) * _KERNEL_SLOTS
+_POOL_KEYS = (
+    "b_in",
+    "b_out",
+    "b_stage",
+    "b_work",
+    "b_tmp_a",
+    "b_tmp_b",
+    "b_acc",
+    "b_y",
+)
 
 
 def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
-    return ((w + _WG_SIZE - 1) // _WG_SIZE, (h + _WG_SIZE - 1) // _WG_SIZE)
-
-
-def _safe_destroy(buf: Any) -> None:
-    if buf is None:
-        return
-    try:
-        buf.destroy()
-    except Exception:
-        pass
+    return dispatch_dims(w, h, _WG_SIZE)
 
 
 def _destroy_pool_slot(slot: dict[str, Any]) -> None:
-    for key in (
-        "b_in",
-        "b_out",
-        "b_stage",
-        "b_work",
-        "b_tmp_a",
-        "b_tmp_b",
-        "b_acc",
-        "b_y",
-    ):
-        _safe_destroy(slot.get(key))
+    destroy_pool_slot(slot, _POOL_KEYS)
 
 
 def _gaussian_half_kernel(sigma: float) -> tuple[int, tuple[float, ...]]:
-    key = round(float(sigma), 5)
-    cached = _KERNEL_CACHE.get(key)
-    if cached is not None:
-        return cached
-    s = max(float(sigma), 1e-4)
-    radius = min(_MAX_RADIUS, max(1, int(math.ceil(4.0 * s))))
-    inv_2s2 = 1.0 / (2.0 * s * s)
-    raw = [math.exp(-(k * k) * inv_2s2) for k in range(radius + 1)]
-    norm = raw[0] + 2.0 * sum(raw[1:])
-    weights = [w / norm for w in raw]
-    if len(weights) < _KERNEL_SLOTS:
-        weights.extend([0.0] * (_KERNEL_SLOTS - len(weights)))
-    result = (radius, tuple(weights[:_KERNEL_SLOTS]))
-    _KERNEL_CACHE[key] = result
-    return result
+    res = gaussian_half_kernel(
+        sigma, max_radius=_MAX_RADIUS, kernel_slots=_KERNEL_SLOTS, sigma_mult=4.0
+    )
+    assert res is not None
+    return res
 
 
 def _pack_params(
@@ -746,72 +730,25 @@ class WgpuBloomHalation:
                 self._inflight = max(0, self._inflight - 1)
 
 
-_SINGLETON_LOCK = threading.Lock()
-_SINGLETON: WgpuBloomHalation | None = None
-_BACKEND_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, WgpuBloomHalation]] = weakref.WeakKeyDictionary()
+_CACHE: BackendWeakCache[WgpuBloomHalation] = BackendWeakCache(
+    lambda **kw: WgpuBloomHalation(**kw)
+)
+_BACKEND_CACHE = _CACHE.backends
 
 
 def trim_gpu_bloom_pool(wgpu_backend: Any | None = None) -> int:
     """Release pooled bloom/halation buffers for wgpu_backend (or singleton if None) when idle."""
-    inst: WgpuBloomHalation | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.get(wgpu_backend)
-            if entry is not None:
-                inst = entry[1]
-        else:
-            inst = _SINGLETON
-    if inst is None:
-        return 0
-    return inst.trim_pool()
+    return _CACHE.trim(wgpu_backend)
 
 
 def release_gpu_bloom(wgpu_backend: Any | None = None, *, _locked: bool = False) -> None:
     """Pop and release cached WgpuBloomHalation for wgpu_backend (or singleton if None)."""
-    global _SINGLETON
-    inst: WgpuBloomHalation | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.pop(wgpu_backend, None)
-            if entry is not None:
-                inst = entry[1]
-        elif _SINGLETON is not None:
-            inst = _SINGLETON
-            _SINGLETON = None
-    if inst is not None:
-        inst.release(locked=_locked)
+    _CACHE.release(wgpu_backend, locked=_locked)
 
 
 def get_gpu_bloom(wgpu_backend: Any | None = None) -> WgpuBloomHalation | None:
     """Return a cached WgpuBloomHalation instance (reusing wgpu_backend device & lock safely)."""
-    global _SINGLETON
-    if wgpu_backend is not None:
-        backend_lock = getattr(wgpu_backend, "_lock", None)
-        stale: WgpuBloomHalation | None = None
-        result: WgpuBloomHalation | None = None
-        lock_ctx = backend_lock if backend_lock is not None else contextlib.nullcontext()
-        # Lock order must match WgpuRenderBackend._release_locked(): wb._lock -> _SINGLETON_LOCK.
-        with lock_ctx:
-            dev = getattr(wgpu_backend, "_device", None)
-            wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
-            with _SINGLETON_LOCK:
-                cached = _BACKEND_CACHE.get(wgpu_backend)
-                if dev is not None and wgpu_mod is not None:
-                    if cached is not None and cached[0] is dev:
-                        return cached[1]
-                    if cached is not None:
-                        stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-                    result = WgpuBloomHalation(device=dev, wgpu_mod=wgpu_mod, shared_lock=backend_lock)
-                    _BACKEND_CACHE[wgpu_backend] = (dev, result)
-                elif cached is not None:
-                    stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-        if stale is not None:
-            stale.release()
-        return result
-    with _SINGLETON_LOCK:
-        if _SINGLETON is None:
-            _SINGLETON = WgpuBloomHalation()
-        return _SINGLETON
+    return _CACHE.get(wgpu_backend)
 
 
 def try_compute_bloom_halation_delta_gpu(

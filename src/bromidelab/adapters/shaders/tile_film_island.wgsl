@@ -393,40 +393,6 @@ fn sharp_mask_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     b_m_out[idx] = clamp((s - thr) / (thr * 1.5), 0.0, 1.0);
 }
 
-@group(0) @binding(0) var<uniform> u_sharp_r: SharpParams;
-@group(0) @binding(1) var<storage, read> b_r_y: array<f32>;
-@group(0) @binding(2) var<storage, read> b_r_conv: array<f32>;
-@group(0) @binding(3) var<storage, read_write> b_r_rel: array<f32>;
-
-@compute @workgroup_size(16, 16)
-fn rl_ratio_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let sw = u_sharp_r.dims.x;
-    let sh = u_sharp_r.dims.y;
-    if (gid.x >= sw || gid.y >= sh) {
-        return;
-    }
-    let idx = gid.y * sw + gid.x;
-    b_r_rel[idx] = b_r_y[idx] / max(b_r_conv[idx], u_sharp_r.cfg0.y);
-}
-
-@group(0) @binding(0) var<uniform> u_sharp_u: SharpParams;
-@group(0) @binding(1) var<storage, read> b_u_err: array<f32>;
-@group(0) @binding(2) var<storage, read> b_u_mask: array<f32>;
-@group(0) @binding(3) var<storage, read_write> b_u_est: array<f32>;
-
-@compute @workgroup_size(16, 16)
-fn rl_update_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let sw = u_sharp_u.dims.x;
-    let sh = u_sharp_u.dims.y;
-    if (gid.x >= sw || gid.y >= sh) {
-        return;
-    }
-    let idx = gid.y * sw + gid.x;
-    let err = clamp(b_u_err[idx], 0.86, 1.16);
-    let factor = 1.0 + b_u_mask[idx] * (err - 1.0);
-    b_u_est[idx] = max(b_u_est[idx] * factor, 1e-5);
-}
-
 @group(0) @binding(0) var<uniform> u_rlvr: BlurParams;
 @group(0) @binding(1) var<storage, read> b_rlvr_tmp: array<f32>;
 @group(0) @binding(2) var<storage, read> b_rlvr_y: array<f32>;

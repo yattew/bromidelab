@@ -15,7 +15,7 @@
   "gamma_mult": 1.0,
   "shadow_floor_add": 0.0,
   "toe_depth": 0.004,
-  "shoulder_soft": 0.07,
+  "shoulder_soft": 0.03,
   "shadow_tint_ab": [
     0.0,
     0.0
@@ -25,8 +25,8 @@
     0.007
   ],
   "tone_shift_for_non_neg": {
-    "contrast": 0.03,
-    "black_lift": 0.002,
+    "contrast": 0.02,
+    "black_lift": 0.0,
     "warmth_b": 0.008
   }
 }

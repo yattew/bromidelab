@@ -79,16 +79,17 @@ if (Test-Path -LiteralPath (Join-Path $Root "electron\assets")) {
 # 4. Tiny resources\app bootstrap so double-clicking BromideLab.exe needs ZERO args or wrapper exe!
 $ResAppDir = Join-Path $PkgDir "resources\app"
 New-Item -ItemType Directory -Force -Path $ResAppDir | Out-Null
-@'
+$PkgVersion = if ($Version -match '^v?(\d+\.\d+)(-.*)?$') { "$($Matches[1]).0$($Matches[2])" } else { $Version.TrimStart("v") }
+@"
 {
   "name": "bromidelab-desktop",
-  "version": "0.1.0-beta",
+  "version": "$PkgVersion",
   "private": true,
   "main": "main.js"
 }
-'@ | Set-Content -LiteralPath (Join-Path $ResAppDir "package.json") -Encoding UTF8
+"@ | Set-Content -LiteralPath (Join-Path $ResAppDir "package.json") -Encoding UTF8
 
-@'
+(@'
 "use strict";
 
 const fs = require("fs");
@@ -115,7 +116,7 @@ if (!process.env.BROMIDELAB_CACHE_DIR) {
 try {
   process.env.BROMIDELAB_VERSION = fs.readFileSync(path.join(root, "VERSION"), "utf8").trim();
 } catch {
-  process.env.BROMIDELAB_VERSION = "v0.1-beta";
+  process.env.BROMIDELAB_VERSION = "__BROMIDELAB_VERSION__";
 }
 if (!process.env.BROMIDELAB_RENDER_BACKEND) {
   process.env.BROMIDELAB_RENDER_BACKEND = "wgpu";
@@ -123,7 +124,7 @@ if (!process.env.BROMIDELAB_RENDER_BACKEND) {
 
 delete process.env.ELECTRON_RUN_AS_NODE;
 require(path.join(root, "app", "electron", "main.js"));
-'@ | Set-Content -LiteralPath (Join-Path $ResAppDir "main.js") -Encoding UTF8
+'@).Replace("__BROMIDELAB_VERSION__", $Version) | Set-Content -LiteralPath (Join-Path $ResAppDir "main.js") -Encoding UTF8
 
 # 5. Bundle relocatable CPython base interpreter + locked site-packages
 $BasePrefix = (& $VenvPy -c "import sys; print(sys.base_prefix)").Trim()

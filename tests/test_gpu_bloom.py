@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import math
-import threading
 import unittest
 from unittest import mock
 
@@ -15,6 +13,7 @@ from bromidelab.pipeline.context import CancelledError, CancelToken
 from bromidelab.pipeline.export_gpu import _compute_coarse_bh_delta_for_patch
 from bromidelab.pipeline.kernels import apply_bloom_and_halation
 from bromidelab.pipeline.tile_engine import _get_or_compute_bh_delta
+from tests._helpers import FakeBackend, psnr
 
 
 def _has_wgpu() -> bool:
@@ -24,16 +23,6 @@ def _has_wgpu() -> bool:
         return wgpu.gpu.request_adapter_sync(power_preference="high-performance") is not None
     except Exception:
         return False
-
-
-def _psnr(a: np.ndarray, b: np.ndarray, peak: float | None = None) -> float:
-    diff = a.astype(np.float64) - b.astype(np.float64)
-    mse = float(np.mean(diff * diff))
-    if mse <= 0.0:
-        return float("inf")
-    if peak is None:
-        peak = max(1.0, float(np.max(np.abs(b))))
-    return 10.0 * math.log10((peak * peak) / mse)
 
 
 def _make_dark_frame(h: int, w: int) -> np.ndarray:
@@ -64,13 +53,6 @@ def _make_hdr_specular_frame(h: int, w: int) -> np.ndarray:
     img[:6, :12] = np.array([3.2, 2.8, 2.4], dtype=np.float32)
     img[-5:, -7:] = np.array([5.0, 4.0, 3.5], dtype=np.float32)
     return img
-
-
-class _FakeBackend:
-    def __init__(self, device: object, wgpu_mod: object) -> None:
-        self._lock = threading.Lock()
-        self._device = device
-        self._wgpu = wgpu_mod
 
 
 class TestGpuBloomUnitAndFallback(unittest.TestCase):
@@ -160,7 +142,7 @@ class TestGpuBloomUnitAndFallback(unittest.TestCase):
         img = _make_hdr_specular_frame(64, 80)
         wb_gains = np.ones(3, dtype=np.float32)
 
-        with mock.patch("bromidelab.pipeline.export_gpu.try_compute_bloom_halation_delta_gpu") as m_gpu:
+        with mock.patch("bromidelab.pipeline.tile_engine.try_compute_bloom_halation_delta_gpu") as m_gpu:
             delta = _compute_coarse_bh_delta_for_patch(
                 img,
                 edits=edits,
@@ -217,7 +199,7 @@ class TestGpuBloomParity(unittest.TestCase):
         cls.wgpu = wgpu
         adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
         cls.device = adapter.request_device_sync()
-        cls.backend = _FakeBackend(cls.device, wgpu)
+        cls.backend = FakeBackend(cls.device, wgpu)
 
     @classmethod
     def tearDownClass(cls) -> None:
@@ -253,9 +235,9 @@ class TestGpuBloomParity(unittest.TestCase):
         self.assertTrue(np.isfinite(gpu_delta).all())
 
         mae = float(np.mean(np.abs(gpu_delta - cpu_delta)))
-        psnr = _psnr(gpu_delta, cpu_delta)
-        self.assertLessEqual(mae, max_mae, f"MAE too high: {mae:.6f} (PSNR={psnr:.2f} dB)")
-        self.assertGreaterEqual(psnr, min_psnr, f"PSNR too low: {psnr:.2f} dB (MAE={mae:.6f})")
+        psnr_val = psnr(gpu_delta, cpu_delta, peak=None)
+        self.assertLessEqual(mae, max_mae, f"MAE too high: {mae:.6f} (PSNR={psnr_val:.2f} dB)")
+        self.assertGreaterEqual(psnr_val, min_psnr, f"PSNR too low: {psnr_val:.2f} dB (MAE={mae:.6f})")
 
     def test_bloom_only_parity_full_and_coarse_blur(self) -> None:
         img = _make_hdr_specular_frame(180, 240)

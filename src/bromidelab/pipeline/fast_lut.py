@@ -14,6 +14,8 @@ from bromidelab.models import (
     EditParams,
     FilmStockSpec,
     ScannerSpec,
+    get_curve_domain,
+    get_film_base_profile,
     get_scanner_spec,
     get_stock_spec,
     get_stocks_content_hash,
@@ -22,14 +24,26 @@ from bromidelab.models import (
 )
 from bromidelab.pipeline.kernels import (
     _oklab_to_srgb_display,
+    _smoothstep,
     _srgb_display_to_oklab,
     apply_color_and_grading,
     apply_display_tone_presence,
     apply_hd_tone_curve,
+    apply_stock_channel_mix,
+    effective_clarity,
+    film_base_weight,
+    rec2020_to_soft_srgb_linear,
     rec2020_to_srgb_with_mix,
 )
 
-__all__ = ["clear_lut_caches", "fast_film_sim", "get_float_luts"]
+__all__ = [
+    "apply_clarity_luma_blend",
+    "clear_lut_caches",
+    "compute_clarity_coarse_luma",
+    "fast_film_sim",
+    "get_float_luts",
+    "sample_physics_lut3d",
+]
 
 _LUT1D_SIZE = 4096
 _LUT3D_SIZE = 17
@@ -42,6 +56,7 @@ _CACHE_LOCK = threading.Lock()
 _LUT_CACHE: OrderedDict[tuple[Any, ...], tuple[np.ndarray, ImageFilter.Color3DLUT]] = OrderedDict()
 _FLOAT_LUT_CACHE: OrderedDict[tuple[Any, ...], tuple[np.ndarray, np.ndarray]] = OrderedDict()
 _PHYSICS_BASE_CACHE: OrderedDict[tuple[Any, ...], tuple[np.ndarray, np.ndarray]] = OrderedDict()
+_NEUTRAL_PHYSICS_CACHE: dict[tuple[str, str], np.ndarray] = {}
 
 
 def clear_lut_caches() -> None:
@@ -50,6 +65,7 @@ def clear_lut_caches() -> None:
         _LUT_CACHE.clear()
         _FLOAT_LUT_CACHE.clear()
         _PHYSICS_BASE_CACHE.clear()
+        _NEUTRAL_PHYSICS_CACHE.clear()
 
 
 register_reload_hook(clear_lut_caches)
@@ -96,11 +112,15 @@ def _make_cache_key(
         hsl_key,
         _q4(edits.grade_shadows_hue),
         _q4(edits.grade_shadows_sat),
+        _q4(edits.grade_shadows_lum),
         _q4(edits.grade_midtones_hue),
         _q4(edits.grade_midtones_sat),
+        _q4(edits.grade_midtones_lum),
         _q4(edits.grade_highlights_hue),
         _q4(edits.grade_highlights_sat),
+        _q4(edits.grade_highlights_lum),
         _q4(edits.grade_balance),
+        _q4(edits.grade_blending),
         bool(spec.is_monochrome),
     )
 
@@ -108,6 +128,60 @@ def _make_cache_key(
 def _linear_to_srgb_oetf(lin: np.ndarray) -> np.ndarray:
     x = np.clip(np.nan_to_num(lin, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1.0 / 2.4) - 0.055).astype(np.float32)
+
+
+def _linear_to_srgb_oetf_extended(lin: np.ndarray) -> np.ndarray:
+    x = np.maximum(np.nan_to_num(lin, nan=0.0, posinf=16.0, neginf=0.0), 0.0)
+    return np.where(
+        x <= 0.0031308,
+        x * 12.92,
+        1.055 * np.power(np.maximum(x, 1e-12), 1.0 / 2.4) - 0.055,
+    ).astype(np.float32)
+
+
+def _apply_film_base_shoulder(srgb: np.ndarray, knee: float) -> np.ndarray:
+    """Smoothly compress extended HDR sRGB values above knee into [0, 1] without hard clipping."""
+    k = np.float32(np.clip(knee, 0.25, 0.98))
+    span = np.float32(max(1.0 - float(k), 1e-4))
+    s = np.maximum(np.nan_to_num(srgb, nan=0.0, posinf=16.0, neginf=0.0), np.float32(0.0))
+    d = np.maximum(s - k, np.float32(0.0))
+    out = np.where(s > k, k + span * (d / (d + span)), s)
+    return np.clip(out, 0.0, 1.0).astype(np.float32)
+
+
+def _physics_rec2020_grid(n: int = _PHYSICS_LUT3D_SIZE) -> np.ndarray:
+    u = np.linspace(0.0, 1.0, n, dtype=np.float32)
+    u2 = u * u
+    denom = np.maximum(np.float32(1.0) - u2, np.float32(1e-7))
+    ax = np.minimum(_SHAPER_HALF * u2 / denom, _LUT_MAX_LIN)
+    r_g, g_g, b_g = np.meshgrid(ax, ax, ax, indexing="ij")
+    return np.stack([r_g, g_g, b_g], axis=-1).astype(np.float32)
+
+
+def _get_neutral_physics_grid(film_mode: str) -> np.ndarray:
+    """Return cached 33^3 neutral Rec.2020 -> sRGB grid (with smooth shoulder in film_base)."""
+    stocks_hash = get_stocks_content_hash()
+    key = (stocks_hash, film_mode)
+    with _CACHE_LOCK:
+        cached = _NEUTRAL_PHYSICS_CACHE.get(key)
+        if cached is not None:
+            return cached
+
+    n = _PHYSICS_LUT3D_SIZE
+    grid_rec = _physics_rec2020_grid(n)
+    neutral_spec = get_stock_spec("neutral")
+    neutral_lin = rec2020_to_srgb_with_mix(grid_rec.reshape(n, n * n, 3), neutral_spec, 0.0)
+    if film_mode == "film_base":
+        neutral_srgb = _apply_film_base_shoulder(
+            _linear_to_srgb_oetf_extended(neutral_lin),
+            get_curve_domain().fb_knee_srgb,
+        ).reshape(n, n, n, 3)
+    else:
+        neutral_srgb = _linear_to_srgb_oetf(neutral_lin).reshape(n, n, n, 3)
+    neutral_srgb.setflags(write=False)
+    with _CACHE_LOCK:
+        _NEUTRAL_PHYSICS_CACHE[key] = neutral_srgb
+    return neutral_srgb
 
 
 def _apply_scanner_finish(
@@ -184,28 +258,19 @@ def _get_physics_base_grid(
             _PHYSICS_BASE_CACHE.move_to_end(cache_key)
             return cached
 
-    from bromidelab.pipeline.physics_emulsion import EmulsionModel, PhysicsParams
-
     n = _PHYSICS_LUT3D_SIZE
-    u = np.linspace(0.0, 1.0, n, dtype=np.float32)
-    u2 = u * u
-    denom = np.maximum(np.float32(1.0) - u2, np.float32(1e-7))
-    ax = np.minimum(_SHAPER_HALF * u2 / denom, _LUT_MAX_LIN)
-    r_g, g_g, b_g = np.meshgrid(ax, ax, ax, indexing="ij")
-    grid_rec = np.stack([r_g, g_g, b_g], axis=-1).astype(np.float32)  # (33, 33, 33, 3)
-
-    neutral_spec = get_stock_spec("neutral")
-    neutral_lin = rec2020_to_srgb_with_mix(grid_rec.reshape(n, n * n, 3), neutral_spec, 0.0)
-    neutral_srgb = _linear_to_srgb_oetf(neutral_lin).reshape(n, n, n, 3)
+    grid_rec = _physics_rec2020_grid(n)
+    neutral_srgb = _get_neutral_physics_grid(film_mode)
 
     proc = spec.process or "c41_negative"
     sc = get_scanner_spec(scanner_id)
     pp = spec.physics_params or {}
 
-    is_flat = sc is not None and sc.mode == "film_base"
-    is_direct = sc is not None and sc.mode in ("direct", "direct_scan", "film_base")
+    is_direct = sc is not None and sc.mode in ("direct", "direct_scan")
     if is_direct:
         paper_blend = 0.0
+    elif sc is not None and sc.mode == "film_base":
+        paper_blend = float(sc.default_paper_blend)
     elif scanner_id == spec.default_scanner and "paper_blend" in pp:
         paper_blend = float(pp["paper_blend"])
     elif sc is not None:
@@ -226,6 +291,8 @@ def _get_physics_base_grid(
         tone_contrast += float(ts.get("contrast", 0.0))
         black_lift += float(ts.get("black_lift", 0.0))
         warmth_b += float(ts.get("warmth_b", 0.0))
+
+    from bromidelab.pipeline.physics_emulsion import EmulsionModel, PhysicsParams
 
     params = PhysicsParams(
         ev_offset=float(pp.get("ev_offset", 0.0)),
@@ -249,7 +316,7 @@ def _get_physics_base_grid(
         process=proc,  # type: ignore[arg-type]
         bw_config=spec.bw_config,
     )
-    use_film_base = (film_mode == "film_base") or is_flat
+    use_film_base = film_mode == "film_base"
     phys_srgb = model.apply_linear_rec2020(
         grid_rec.reshape(n, n * n, 3),
         params,
@@ -258,16 +325,20 @@ def _get_physics_base_grid(
         backend="auto",
         wgpu_backend=wgpu_backend,
     )
-    phys_srgb = np.clip(
-        np.nan_to_num(phys_srgb, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0
-    ).astype(np.float32).reshape(n, n, n, 3)
+    if use_film_base:
+        phys_srgb = _apply_film_base_shoulder(
+            phys_srgb, get_curve_domain().fb_knee_srgb
+        ).reshape(n, n, n, 3)
+    else:
+        phys_srgb = np.clip(
+            np.nan_to_num(phys_srgb, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0
+        ).astype(np.float32).reshape(n, n, n, 3)
     if sc is not None:
         phys_srgb = _apply_scanner_finish(
             phys_srgb, sc, process=proc, is_monochrome=bool(spec.is_monochrome)
         )
 
     phys_srgb.setflags(write=False)
-    neutral_srgb.setflags(write=False)
     pair = (phys_srgb, neutral_srgb)
     with _CACHE_LOCK:
         _PHYSICS_BASE_CACHE[cache_key] = pair
@@ -286,13 +357,19 @@ def _bake_physics_float_luts(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Bake 33^3 direct Rec.2020 -> sRGB float32 LUT (BGR-major) for physics emulsions."""
     del film_base_w
-    scanner_id = resolve_scanner_id(spec, edits.scanner_id)
-    phys_srgb, neutral_srgb = _get_physics_base_grid(
-        spec, scanner_id, str(edits.film_mode), wgpu_backend=wgpu_backend
-    )
+    from bromidelab.pipeline.physics_emulsion import EmulsionModel, PhysicsParams
+
     n = _PHYSICS_LUT3D_SIZE
     strength = np.float32(np.clip(edits.stock_strength, 0.0, 1.0))
-    mixed = neutral_srgb + (phys_srgb - neutral_srgb) * strength
+    film_mode = str(edits.film_mode)
+    if float(strength) <= 1e-6:
+        mixed = _get_neutral_physics_grid(film_mode)
+    else:
+        scanner_id = resolve_scanner_id(spec, edits.scanner_id)
+        phys_srgb, neutral_srgb = _get_physics_base_grid(
+            spec, scanner_id, film_mode, wgpu_backend=wgpu_backend
+        )
+        mixed = neutral_srgb + (phys_srgb - neutral_srgb) * strength
 
     # Compose user edits ONLY using neutral_spec (avoid double-grading with legacy stock curves).
     neutral_spec = get_stock_spec("neutral")
@@ -545,6 +622,82 @@ def _trilinear_sample_bgr(lut3d_bgr: np.ndarray, u_rgb: np.ndarray) -> np.ndarra
     return c0 + (c1 - c0) * fb
 
 
+def sample_physics_lut3d(lin_rec2020: np.ndarray, lut3d_f32: np.ndarray) -> np.ndarray:
+    """Apply sqrt-shaper and trilinear sample a BGR-major 3D LUT on linear Rec.2020."""
+    pos = np.clip(
+        np.nan_to_num(lin_rec2020, nan=0.0, posinf=32.0, neginf=0.0),
+        np.float32(0.0),
+        _LUT_MAX_LIN,
+    )
+    u = np.sqrt(pos / (pos + _SHAPER_HALF))
+    return _trilinear_sample_bgr(lut3d_f32, u)
+
+
+def compute_clarity_coarse_luma(
+    coarse_lin_in: np.ndarray,
+    spec: FilmStockSpec,
+    edits: EditParams,
+    film_base_w: float,
+    *,
+    wgpu_backend: Any | None = None,
+) -> np.ndarray:
+    """Compute pre-clarity coarse display luminance matching the active stock engine."""
+    if spec.engine == "physics":
+        _, lut3d_f32 = get_float_luts(spec, edits, film_base_w, wgpu_backend=wgpu_backend)
+        coarse_toned = sample_physics_lut3d(coarse_lin_in, lut3d_f32)
+    else:
+        sc = get_scanner_spec(resolve_scanner_id(spec, edits.scanner_id))
+        coarse_lin = apply_stock_channel_mix(
+            rec2020_to_soft_srgb_linear(coarse_lin_in), spec, edits.stock_strength
+        )
+        coarse_curve = apply_legacy_scanner_curve(coarse_lin, spec, edits, film_base_w, sc)
+        coarse_toned = apply_display_tone_presence(
+            coarse_curve,
+            edits,
+            clarity_coarse=None,
+            skip_clarity=True,
+            spec=spec,
+        )
+        coarse_toned = apply_legacy_scanner_tone(coarse_toned, sc)
+    return (
+        np.float32(0.2126) * coarse_toned[..., 0]
+        + np.float32(0.7152) * coarse_toned[..., 1]
+        + np.float32(0.0722) * coarse_toned[..., 2]
+    ).astype(np.float32)
+
+
+def apply_clarity_luma_blend(
+    img_srgb: np.ndarray,
+    luma_blur: np.ndarray,
+    edits: EditParams,
+    spec: FilmStockSpec,
+    *,
+    film_base_w: float | None = None,
+) -> np.ndarray:
+    """Apply display-domain midtone Clarity using a pre-sampled low-pass luma grid."""
+    eff_clar = effective_clarity(edits, spec)
+    if abs(eff_clar) < 1e-3:
+        return img_srgb
+    fb_w = float(film_base_weight(edits, spec) if film_base_w is None else film_base_w)
+    luma = (
+        np.float32(0.2126) * img_srgb[..., 0]
+        + np.float32(0.7152) * img_srgb[..., 1]
+        + np.float32(0.0722) * img_srgb[..., 2]
+    )
+    w_mid = np.float32(4.0) * luma * (np.float32(1.0) - luma)
+    if fb_w > 1e-4 and edits.clarity >= 0.0:
+        fb = get_film_base_profile(spec)
+        w_mid = w_mid * (
+            np.float32(1.0 - fb_w)
+            + np.float32(fb_w)
+            * _smoothstep(fb.clarity_shadow_edge0, fb.clarity_shadow_edge1, luma)
+        )
+    clarity_amt = np.float32(eff_clar / 100.0 * 0.55)
+    luma_out = np.clip(luma + clarity_amt * w_mid * (luma - luma_blur), 0.0, 1.0)
+    ratio = luma_out / np.maximum(luma, np.float32(1e-4))
+    return np.clip(img_srgb * ratio[..., None], 0.0, 1.0)
+
+
 def fast_film_sim(
     patch_lin: np.ndarray,
     spec: FilmStockSpec,
@@ -559,13 +712,7 @@ def fast_film_sim(
     """
     if spec.engine == "physics":
         _, lut3d_f32 = get_float_luts(spec, edits, film_base_w)
-        pos = np.clip(
-            np.nan_to_num(patch_lin, nan=0.0, posinf=32.0, neginf=0.0),
-            np.float32(0.0),
-            _LUT_MAX_LIN,
-        )
-        u = np.sqrt(pos / (pos + _SHAPER_HALF))
-        out = _trilinear_sample_bgr(lut3d_f32, u)
+        out = sample_physics_lut3d(patch_lin, lut3d_f32)
         return np.ascontiguousarray(
             np.clip(out * np.float32(255.0) + np.float32(0.5), 0.0, 255.0),
             dtype=np.uint8,

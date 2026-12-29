@@ -2,28 +2,18 @@
 
 from __future__ import annotations
 
-import io
-import math
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
-from PIL import Image
 
 from bromidelab.adapters.base_cache import BaseFrameDiskCache
 from bromidelab.adapters.codec import PillowCodec
 from bromidelab.adapters.denoiser import NoopDenoiser
 from bromidelab.adapters.wgpu_backend import WgpuRenderBackend
-from bromidelab.contracts import (
-    ComputeProfile,
-    JobSpec,
-    RoiSpec,
-    SceneTelemetry,
-    SourceFingerprint,
-    TileSpec,
-)
+from bromidelab.contracts import ComputeProfile, JobSpec, RoiSpec, SourceFingerprint, TileSpec
 from bromidelab.hardware import compute_hardware_profile
 from bromidelab.models import EditParams, get_stock_spec
 from bromidelab.pipeline.context import DecodedSource, FullFrameAnalysis
@@ -31,30 +21,11 @@ from bromidelab.pipeline.dag import FrameRef, TileCtx
 from bromidelab.pipeline.engines import WaveletNREngine
 from bromidelab.pipeline.runner import decode_source, render_job
 from bromidelab.workers.live_worker import LiveWorkerApp, _rss_mb
-
-
-def _make_synthetic_frame(w: int, h: int) -> np.ndarray:
-    rng = np.random.default_rng(7)
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    nx = xx / float(max(1, w - 1))
-    ny = yy / float(max(1, h - 1))
-    base = 0.05 + 0.65 * (0.6 * nx + 0.4 * ny)
-    checker = (((xx // 20).astype(np.int32) + (yy // 20).astype(np.int32)) & 1).astype(np.float32)
-    fine = 0.05 * (checker - 0.5) + 0.08 * np.sin(nx * 24.0) * np.cos(ny * 18.0)
-    img = np.stack(
-        [
-            np.clip(base * 1.1 + fine, 0.005, 1.8),
-            np.clip(base * 0.96 + fine * 0.8, 0.005, 1.8),
-            np.clip(base * 0.84 - fine * 0.4 + 0.1 * ny, 0.005, 1.8),
-        ],
-        axis=-1,
-    ).astype(np.float32)
-    img += rng.normal(0.0, 0.002, size=img.shape).astype(np.float32)
-    return np.clip(img, 0.001, 2.0)
+from tests._helpers import decode_rgb, make_analysis, make_job, make_synthetic_frame, psnr
 
 
 def _make_decoded_and_analysis(w: int = 384, h: int = 256) -> tuple[DecodedSource, FullFrameAnalysis]:
-    arr = _make_synthetic_frame(w, h)
+    arr = make_synthetic_frame(w, h)
     decoded = DecodedSource(
         linear_rec2020=arr,
         width=w,
@@ -64,28 +35,12 @@ def _make_decoded_and_analysis(w: int = 384, h: int = 256) -> tuple[DecodedSourc
         exif_bytes=None,
         exif_summary="test",
     )
-    telemetry = SceneTelemetry(
-        width=w,
-        height=h,
-        p5_luma=0.05,
-        p50_luma=0.22,
-        p95_luma=0.72,
-        p99_luma=0.88,
-        mean_luma=0.25,
-        estimated_ev_from_midgray=0.0,
-        clipped_highlight_pct=0.0,
-        crushed_shadow_pct=0.0,
-        mean_a_star=0.0,
-        mean_b_star=0.0,
-        noise_sigma=0.004,
-    )
-    analysis = FullFrameAnalysis(
-        telemetry=telemetry,
+    analysis = make_analysis(
+        w,
+        h,
         noise_sigma=0.004,
         dehaze_veil=np.full((32, 48), 0.01, dtype=np.float32),
         dehaze_t_coarse=np.full((32, 48), 0.95, dtype=np.float32),
-        orig_w=w,
-        orig_h=h,
     )
     return decoded, analysis
 
@@ -102,21 +57,17 @@ def _make_job(
     tile: TileSpec | None = None,
     photo_id: str = "p1",
 ) -> JobSpec:
-    return JobSpec(
+    return make_job(
         job_id=f"job-{kind}",
-        kind=kind,  # type: ignore[arg-type]
+        kind=kind,
         lane="interactive",
         project_id="proj1",
         photo_id=photo_id,
-        photo_name="test.dng",
         source_path="/tmp/test.dng",
         source_fp=SourceFingerprint(size_bytes=123, mtime_ns=456),
         cache_key=f"ck-{kind}",
         artifact_path="/tmp/out.jpg",
-        worker_epoch=1,
-        session_epoch=1,
-        photo_rev=1,
-        edits=edits or EditParams(),
+        edits=edits,
         quality_edge=quality_edge,
         max_edge=max_edge,
         apply_crop=apply_crop,
@@ -125,19 +76,6 @@ def _make_job(
         compute=compute or ComputeProfile(device="auto", render_backend="auto"),
         fmt="png",
     )
-
-
-def _decode_rgb(data: bytes) -> np.ndarray:
-    with Image.open(io.BytesIO(data)) as im:
-        return np.asarray(im.convert("RGB"), dtype=np.uint8)
-
-
-def _psnr(a: np.ndarray, b: np.ndarray) -> float:
-    diff = a.astype(np.float64) - b.astype(np.float64)
-    mse = float(np.mean(diff * diff))
-    if mse <= 1e-12:
-        return float("inf")
-    return 10.0 * math.log10((255.0 * 255.0) / mse)
 
 
 class TestHardwareBudget(unittest.TestCase):
@@ -374,9 +312,9 @@ class TestRunnerAutoPromotion(unittest.TestCase):
                     wgpu_backend=backend,
                 )
                 self.assertEqual((gpu_out.width, gpu_out.height), (cpu_out.width, cpu_out.height), name)
-                psnr = _psnr(_decode_rgb(cpu_out.encoded_bytes), _decode_rgb(gpu_out.encoded_bytes))
-                print(f"[parity] {name}: {psnr:.2f} dB ({gpu_out.width}x{gpu_out.height})")
-                self.assertGreaterEqual(psnr, 40.0, f"{name} PSNR too low: {psnr:.2f} dB")
+                psnr_val = psnr(decode_rgb(cpu_out.encoded_bytes), decode_rgb(gpu_out.encoded_bytes))
+                print(f"[parity] {name}: {psnr_val:.2f} dB ({gpu_out.width}x{gpu_out.height})")
+                self.assertGreaterEqual(psnr_val, 40.0, f"{name} PSNR too low: {psnr_val:.2f} dB")
         finally:
             backend.release_device()
 

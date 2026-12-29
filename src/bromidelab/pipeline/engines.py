@@ -7,13 +7,12 @@ import time
 import numpy as np
 
 from bromidelab.models import EditParams
-from bromidelab.pipeline.context import CancelToken
+from bromidelab.pipeline.context import check_cancel as _check_cancel, emit_progress
 from bromidelab.pipeline.dag import BackendName, CheckpointName, FrameRef, RenderEngine, TileCtx
 from bromidelab.pipeline.fast_lut import fast_film_sim
 from bromidelab.pipeline.kernels import (
     apply_color_and_grading,
     apply_display_tone_presence,
-    apply_hd_tone_curve,
     apply_linear_capture_sharpen,
     apply_linear_tone_recovery_and_dehaze,
     apply_stock_channel_mix,
@@ -36,17 +35,8 @@ __all__ = [
 ]
 
 
-def _check_cancel(cancel: CancelToken | None, stage: str) -> None:
-    if cancel is not None:
-        cancel.raise_if_cancelled(stage)
-
-
 def _emit_progress(ctx: TileCtx, pct: float, stage: str) -> None:
-    if ctx.on_progress is not None:
-        try:
-            ctx.on_progress(float(pct), stage)
-        except Exception:
-            pass
+    emit_progress(ctx.on_progress, pct, stage)
 
 
 def _add_stage_ms(ctx: TileCtx, domain: str, elapsed_ms: float) -> None:
@@ -349,7 +339,7 @@ class SharpenEngine:
                 edits.sharpening,
                 is_proxy=ctx.is_proxy,
                 film_base_w=ctx.mod_w,
-                noise_sigma=ctx.noise_sigma,
+                noise_sigma=ctx.noise_sigma * max(1.0, float(np.mean(ctx.wb_gains))),
                 fast_mode=True,
                 spec=ctx.spec,
             )
@@ -445,8 +435,11 @@ class FilmSimEngine:
             tile_u8 = fast_film_sim(lin_core, ctx.spec, edits, film_base_w=ctx.mod_w)
         elif ctx.spec.engine == "physics":
             # Match tile_film_island.wgsl direct Rec.2020 33^3 physics LUT + post-LUT clarity.
-            from bromidelab.pipeline.fast_lut import _LUT_MAX_LIN, _SHAPER_HALF, _trilinear_sample_bgr, get_float_luts
-            from bromidelab.pipeline.kernels import _smoothstep, compute_film_base_gpu_params
+            from bromidelab.pipeline.fast_lut import (
+                apply_clarity_luma_blend,
+                get_float_luts,
+                sample_physics_lut3d,
+            )
             from bromidelab.pipeline.tile_engine import _sample_clarity_coarse_tile
 
             tile = ctx.job.tile
@@ -468,34 +461,14 @@ class FilmSimEngine:
                 x1=ctx.x1,
                 y1=ctx.y1,
                 tile_cache=ctx.tile_cache,
+                wgpu_backend=ctx.render_backend,
+                cancel=ctx.cancel,
             )
             _, lut3d_f32 = get_float_luts(ctx.spec, edits, ctx.mod_w)
-            pos = np.clip(
-                np.nan_to_num(lin_core, nan=0.0, posinf=32.0, neginf=0.0),
-                np.float32(0.0),
-                _LUT_MAX_LIN,
+            graded = sample_physics_lut3d(lin_core, lut3d_f32)
+            graded = apply_clarity_luma_blend(
+                graded, luma_blur, edits, ctx.spec, film_base_w=ctx.mod_w
             )
-            u = np.sqrt(pos / (pos + _SHAPER_HALF))
-            graded = _trilinear_sample_bgr(lut3d_f32, u)
-            luma = (
-                np.float32(0.2126) * graded[..., 0]
-                + np.float32(0.7152) * graded[..., 1]
-                + np.float32(0.0722) * graded[..., 2]
-            )
-            w_mid = np.float32(4.0) * luma * (np.float32(1.0) - luma)
-            if ctx.mod_w > 1e-4 and edits.clarity >= 0.0:
-                fb = compute_film_base_gpu_params(
-                    ctx.spec, edits, film_base_w=ctx.mod_w, noise_sigma=ctx.noise_sigma
-                )
-                w_mid = w_mid * (
-                    np.float32(1.0 - ctx.mod_w)
-                    + np.float32(ctx.mod_w)
-                    * _smoothstep(fb["clarity_shadow_edge0"], fb["clarity_shadow_edge1"], luma)
-                )
-            clarity_amt = np.float32(eff_clar / 100.0 * 0.55)
-            luma_out = np.clip(luma + clarity_amt * w_mid * (luma - luma_blur), 0.0, 1.0)
-            ratio = luma_out / np.maximum(luma, np.float32(1e-4))
-            graded = np.clip(graded * ratio[..., None], 0.0, 1.0)
             tile_u8 = np.ascontiguousarray(
                 np.clip(graded * np.float32(255.0) + np.float32(0.5), 0.0, 255.0),
                 dtype=np.uint8,
@@ -505,7 +478,7 @@ class FilmSimEngine:
 
             tile = ctx.job.tile
             assert tile is not None
-            clarity_coarse = _sample_clarity_coarse_tile(
+            luma_blur, clar_h, clar_w = _sample_clarity_coarse_tile(
                 ctx.frame,
                 photo_id=ctx.job.photo_id,
                 src_fp_token=ctx.src_fp_token,
@@ -522,9 +495,12 @@ class FilmSimEngine:
                 x1=ctx.x1,
                 y1=ctx.y1,
                 tile_cache=ctx.tile_cache,
+                wgpu_backend=ctx.render_backend,
+                cancel=ctx.cancel,
             )
             from bromidelab.models import get_scanner_spec, resolve_scanner_id
             from bromidelab.pipeline.fast_lut import (
+                apply_clarity_luma_blend,
                 apply_legacy_scanner_curve,
                 apply_legacy_scanner_tint,
                 apply_legacy_scanner_tone,
@@ -535,13 +511,19 @@ class FilmSimEngine:
                 rec2020_to_soft_srgb_linear(lin_core), ctx.spec, edits.stock_strength
             )
             srgb_curve = apply_legacy_scanner_curve(srgb_lin, ctx.spec, edits, ctx.mod_w, sc)
+            exact_clarity = luma_blur.shape == (ctx.th, ctx.tw)
             srgb_toned = apply_display_tone_presence(
                 srgb_curve,
                 edits,
-                clarity_coarse=clarity_coarse,
+                clarity_coarse=None if exact_clarity else (luma_blur, clar_h, clar_w),
                 strip_y0=0,
+                skip_clarity=exact_clarity,
                 spec=ctx.spec,
             )
+            if exact_clarity:
+                srgb_toned = apply_clarity_luma_blend(
+                    srgb_toned, luma_blur, edits, ctx.spec, film_base_w=ctx.mod_w
+                )
             srgb_toned = apply_legacy_scanner_tone(srgb_toned, sc)
             srgb_graded = apply_color_and_grading(srgb_toned, ctx.spec, edits)
             srgb_graded = apply_legacy_scanner_tint(srgb_graded, sc, ctx.spec.is_monochrome)

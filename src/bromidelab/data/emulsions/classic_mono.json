@@ -4,7 +4,7 @@
   "display_name": "Classic Mono",
   "family": "bw",
   "process": "bw_panchromatic",
-  "tagline": "Bold cubic-grain contrast, deep blacks and sparkling highlights",
+  "tagline": "Crisp high-contrast black and white with deep blacks and bright highlights",
   "category": "B&W Classic",
   "swatches": [
     "#e4e0d8",
@@ -22,7 +22,7 @@
       0.34,
       0.39
     ],
-    "gamma": 1.12,
+    "gamma": 0.92,
     "toe_softness": 0.18,
     "shoulder_knee": 0.72,
     "dmax": 2.45,
@@ -41,9 +41,9 @@
     "dir_green_to_red": 0.0,
     "paper_blend": 0.0,
     "paper_gamma": 1.0,
-    "neg_gamma_scale": 1.06,
+    "neg_gamma_scale": 0.95,
     "dmin_shadow_floor": 0.0015,
-    "tone_contrast": 0.13,
+    "tone_contrast": 0.0,
     "black_lift": 0.0,
     "warmth_b": 0.0
   },

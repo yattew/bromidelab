@@ -2,26 +2,18 @@
 
 from __future__ import annotations
 
-import io
-import math
 import time
 import unittest
 
 import numpy as np
-from PIL import Image
 
 from bromidelab.adapters.codec import PillowCodec
 from bromidelab.adapters.wgpu_backend import WgpuRenderBackend
-from bromidelab.contracts import (
-    ComputeProfile,
-    JobSpec,
-    SceneTelemetry,
-    SourceFingerprint,
-    TileSpec,
-)
+from bromidelab.contracts import ComputeProfile, JobSpec, SourceFingerprint, TileSpec
 from bromidelab.models import EditParams
 from bromidelab.pipeline.context import DecodedSource, FullFrameAnalysis
 from bromidelab.pipeline.tile_engine import TileIntermediateCache, render_tile
+from tests._helpers import decode_rgb, make_analysis, make_job, make_synthetic_frame, psnr
 
 
 class _SpyWgpuBackend:
@@ -78,39 +70,9 @@ class _SpyWgpuBackend:
         self._inner.invalidate_photo(photo_id)
 
 
-def _make_synthetic_frame(w: int, h: int) -> np.ndarray:
-    """Create a structured linear Rec.2020 test frame with gradients, edges, and midtones."""
-    rng = np.random.default_rng(42)
-    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    nx = xx / float(max(1, w - 1))
-    ny = yy / float(max(1, h - 1))
-
-    base = 0.04 + 0.72 * (0.65 * nx + 0.35 * ny)
-    checker = (((xx // 24).astype(np.int32) + (yy // 24).astype(np.int32)) & 1).astype(np.float32)
-    waves = 0.10 * np.sin(nx * 28.0) * np.cos(ny * 20.0)
-    fine = 0.06 * (checker - 0.5) + waves
-
-    r = np.clip(base * 1.12 + fine, 0.005, 1.8)
-    g = np.clip(base * 0.96 + fine * 0.85, 0.005, 1.8)
-    b = np.clip(base * 0.82 - fine * 0.45 + 0.12 * ny, 0.005, 1.8)
-    img = np.stack([r, g, b], axis=-1).astype(np.float32)
-    img += rng.normal(0.0, 0.003, size=img.shape).astype(np.float32)
-    return np.clip(img, 0.001, 2.0)
-
-
-def _decode_rgb(encoded_bytes: bytes) -> np.ndarray:
-    with Image.open(io.BytesIO(encoded_bytes)) as im:
-        return np.asarray(im.convert("RGB"), dtype=np.uint8)
-
-
 def _psnr_and_max_diff(a: np.ndarray, b: np.ndarray) -> tuple[float, int]:
-    diff = np.abs(a.astype(np.float64) - b.astype(np.float64))
-    max_diff = int(np.max(diff))
-    mse = float(np.mean(diff * diff))
-    if mse <= 1e-12:
-        return float("inf"), max_diff
-    psnr = 10.0 * math.log10((255.0 * 255.0) / mse)
-    return psnr, max_diff
+    max_diff = int(np.max(np.abs(a.astype(np.float64) - b.astype(np.float64))))
+    return psnr(a, b, peak=255.0), max_diff
 
 
 def _make_job(
@@ -126,48 +88,18 @@ def _make_job(
     w: int = 1024,
     h: int = 1024,
 ) -> JobSpec:
-    return JobSpec(
+    return make_job(
         job_id=f"test-{photo_id}-L{level}-{tx}-{ty}",
         kind="tile",
         lane="interactive",
-        project_id="proj-test",
         photo_id=photo_id,
-        photo_name="synthetic.dng",
-        source_path="/tmp/synthetic.dng",
         source_fp=SourceFingerprint(size_bytes=w * h, mtime_ns=123456789),
         cache_key=f"ck-{photo_id}-L{level}-{tx}-{ty}-{edits.film_mode}-{edits.clarity}",
         artifact_path="/tmp/out.bin",
-        worker_epoch=1,
-        session_epoch=1,
-        photo_rev=1,
         edits=edits,
         tile=TileSpec(level=level, tx=tx, ty=ty, tile_size=tile_size),
         fmt=fmt,
-        fmt_quality=92,
         compute=ComputeProfile(render_backend=backend_mode),
-    )
-
-
-def _make_analysis(w: int, h: int) -> FullFrameAnalysis:
-    return FullFrameAnalysis(
-        telemetry=SceneTelemetry(
-            width=w,
-            height=h,
-            p5_luma=0.05,
-            p50_luma=0.22,
-            p95_luma=0.72,
-            p99_luma=0.88,
-            mean_luma=0.25,
-            estimated_ev_from_midgray=0.0,
-            clipped_highlight_pct=0.0,
-            crushed_shadow_pct=0.0,
-            mean_a_star=0.0,
-            mean_b_star=0.0,
-            noise_sigma=0.002,
-        ),
-        noise_sigma=0.002,
-        orig_w=w,
-        orig_h=h,
     )
 
 
@@ -180,11 +112,11 @@ class TestLiveClarityWgpu(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.decoded_1k = DecodedSource(
-            linear_rec2020=_make_synthetic_frame(1024, 1024),
+            linear_rec2020=make_synthetic_frame(1024, 1024, seed=42),
             width=1024,
             height=1024,
         )
-        cls.analysis_1k = _make_analysis(1024, 1024)
+        cls.analysis_1k = make_analysis(1024, 1024, noise_sigma=0.002)
         backend = WgpuRenderBackend()
         if not backend.is_available():
             raise unittest.SkipTest("wgpu backend unavailable on this host")
@@ -263,8 +195,8 @@ class TestLiveClarityWgpu(unittest.TestCase):
                 f"{name} L{level}: expected non-None clarity_grid",
             )
 
-            rgb_gpu = _decode_rgb(out_gpu.encoded_bytes)
-            rgb_cpu = _decode_rgb(out_cpu.encoded_bytes)
+            rgb_gpu = decode_rgb(out_gpu.encoded_bytes)
+            rgb_cpu = decode_rgb(out_cpu.encoded_bytes)
             psnr, max_diff = _psnr_and_max_diff(rgb_gpu, rgb_cpu)
             print(f"[PARITY] {name:24s} L{level} tx={tx} ty={ty} | PSNR={psnr:.2f} dB | max_diff={max_diff}")
             self.assertGreaterEqual(
@@ -323,7 +255,7 @@ class TestLiveClarityWgpu(unittest.TestCase):
                     tile_cache=cache,
                     render_backend=self.spy,
                 )
-                outs.append(_decode_rgb(out.encoded_bytes))
+                outs.append(decode_rgb(out.encoded_bytes))
 
             self.assertEqual(self.spy.bgra_hits, 4)
             # First edit (film_sim, clarity=0) has no clarity key; remaining 3 do.
@@ -344,11 +276,11 @@ class TestLiveClarityWgpu(unittest.TestCase):
         assert self.spy is not None
         w, h = 3072, 2048  # 6 x 4 = 24 tiles of 512x512
         decoded = DecodedSource(
-            linear_rec2020=_make_synthetic_frame(w, h),
+            linear_rec2020=make_synthetic_frame(w, h, seed=42),
             width=w,
             height=h,
         )
-        analysis = _make_analysis(w, h)
+        analysis = make_analysis(w, h, noise_sigma=0.002)
         codec = PillowCodec()
         edits = EditParams(stock_id="neutral", film_mode="film_base", clarity=0.0)
         photo_id = "bench-24"
@@ -418,11 +350,11 @@ class TestLiveClarityWgpu(unittest.TestCase):
         assert self.spy is not None
         w, h = 1024, 1024
         decoded = DecodedSource(
-            linear_rec2020=_make_synthetic_frame(w, h),
+            linear_rec2020=make_synthetic_frame(w, h, seed=42),
             width=w,
             height=h,
         )
-        analysis = _make_analysis(w, h)
+        analysis = make_analysis(w, h, noise_sigma=0.002)
         codec = PillowCodec()
         photo_id = "phys-clar"
         gpu_cache = TileIntermediateCache()
@@ -438,9 +370,9 @@ class TestLiveClarityWgpu(unittest.TestCase):
                 )
                 out_g = render_tile(j_gpu, decoded=decoded, analysis=analysis, codec=codec, tile_cache=gpu_cache, render_backend=self.spy)
                 out_c = render_tile(j_cpu, decoded=decoded, analysis=analysis, codec=codec, tile_cache=cpu_cache, render_backend=None)
-                psnr, max_diff = _psnr_and_max_diff(_decode_rgb(out_g.encoded_bytes), _decode_rgb(out_c.encoded_bytes))
-                self.assertLessEqual(max_diff, 2, f"physics clarity={clar}: max_diff={max_diff} psnr={psnr:.2f}")
-                self.assertGreaterEqual(psnr, 50.0)
+                psnr_val, max_diff = _psnr_and_max_diff(decode_rgb(out_g.encoded_bytes), decode_rgb(out_c.encoded_bytes))
+                self.assertLessEqual(max_diff, 2, f"physics clarity={clar}: max_diff={max_diff} psnr={psnr_val:.2f}")
+                self.assertGreaterEqual(psnr_val, 50.0)
         finally:
             self.spy.invalidate_photo(photo_id)
             gpu_cache.clear()

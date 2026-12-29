@@ -16,7 +16,7 @@ from scipy.ndimage import gaussian_filter
 
 from bromidelab.adapters.codec import CodecPort, PillowCodec
 from bromidelab.adapters.compute import apply_thread_cap
-from bromidelab.adapters.denoiser import DenoiserPort, make_denoiser
+from bromidelab.adapters.denoiser import DenoiserPort
 from bromidelab.adapters.gpu_bloom import try_compute_bloom_halation_delta_gpu
 from bromidelab.contracts import JobSpec, oriented_dimensions
 from bromidelab.hardware import get_hardware_profile
@@ -26,20 +26,21 @@ from bromidelab.pipeline.context import (
     DecodedSource,
     FullFrameAnalysis,
     StageOutput,
+    check_cancel as _check_cancel,
+    emit_progress as _emit_progress,
+    get_default_denoiser as _get_default_denoiser,
+    norm_rot90 as _norm_rot90,
 )
 from bromidelab.pipeline.dag import CheckpointName, FrameRef, GraphCompiler, TileCtx
 from bromidelab.pipeline.engines import build_tile_dag
 from bromidelab.pipeline.kernels import (
     apply_bloom_and_halation,
-    apply_display_tone_presence,
-    apply_hd_tone_curve,
+    apply_film_grain,
     apply_linear_tone_recovery_and_dehaze,
-    apply_stock_channel_mix,
     bloom_halation_active,
     compute_wb_exposure_gains,
     effective_clarity,
     film_base_weight,
-    rec2020_to_soft_srgb_linear,
 )
 from bromidelab.pipeline.runner import _orient_2d_or_3d, _sample_coarse_extent
 
@@ -57,41 +58,9 @@ SHARP_HALO = 16
 COARSE_BH_SCALE = 8
 
 _DEFAULT_FULL_OIDN_MAX = 4
-_DEFAULT_LIN_CORE_MAX_BYTES = 256 * 1024 * 1024
-_DEFAULT_POST_OPTICS_MAX_BYTES = 256 * 1024 * 1024
 
-_DEFAULT_DENOISER_LOCK = threading.Lock()
-_DEFAULT_DENOISER: DenoiserPort | None = None
 _DEFAULT_CODEC = PillowCodec()
 _TILE_COMPILER = GraphCompiler(build_tile_dag())
-
-
-def _norm_rot90(rotate_90: int | float) -> int:
-    return (int(round(float(rotate_90) / 90.0)) * 90) % 360
-
-
-def _get_default_denoiser() -> DenoiserPort:
-    global _DEFAULT_DENOISER
-    if _DEFAULT_DENOISER is None:
-        with _DEFAULT_DENOISER_LOCK:
-            if _DEFAULT_DENOISER is None:
-                _DEFAULT_DENOISER = make_denoiser("oidn_subgrid")
-    return _DEFAULT_DENOISER
-
-
-def _check_cancel(cancel: CancelToken | None, stage: str) -> None:
-    if cancel is not None:
-        cancel.raise_if_cancelled(stage)
-
-
-def _emit_progress(
-    on_progress: Callable[[float, str], None] | None, pct: float, stage: str
-) -> None:
-    if on_progress is not None:
-        try:
-            on_progress(float(pct), stage)
-        except Exception:
-            pass
 
 
 def _make_readonly_f32(arr: np.ndarray) -> np.ndarray:
@@ -335,24 +304,6 @@ class TileIntermediateCache:
                     inflight.pop(key, None)
                     evt.set()
 
-    def get_bh(self, key: tuple[Any, ...]) -> tuple[np.ndarray, int] | None:
-        with self._lock:
-            val = self._bh.get(key)
-            if val is not None:
-                self._bh.move_to_end(key)
-            return val
-
-    def put_bh(
-        self, key: tuple[Any, ...], bh_delta: np.ndarray, coarse_scale: int
-    ) -> tuple[np.ndarray, int]:
-        entry = (_make_readonly_f32(bh_delta), int(coarse_scale))
-        with self._lock:
-            self._bh[key] = entry
-            self._bh.move_to_end(key)
-            while len(self._bh) > self._bh_max_entries:
-                self._bh.popitem(last=False)
-        return entry
-
     def get_or_compute_bh(
         self,
         key: tuple[Any, ...],
@@ -366,24 +317,6 @@ class TileIntermediateCache:
             compute_fn,
             lambda raw: (_make_readonly_f32(raw[0]), int(raw[1])),
         )
-
-    def get_clarity(self, key: tuple[Any, ...]) -> tuple[np.ndarray, int, int] | None:
-        with self._lock:
-            val = self._clarity.get(key)
-            if val is not None:
-                self._clarity.move_to_end(key)
-            return val
-
-    def put_clarity(
-        self, key: tuple[Any, ...], luma_blur_c: np.ndarray, full_h: int, full_w: int
-    ) -> tuple[np.ndarray, int, int]:
-        entry = (_make_readonly_f32(luma_blur_c), int(full_h), int(full_w))
-        with self._lock:
-            self._clarity[key] = entry
-            self._clarity.move_to_end(key)
-            while len(self._clarity) > self._clarity_max_entries:
-                self._clarity.popitem(last=False)
-        return entry
 
     def get_or_compute_clarity(
         self,
@@ -640,6 +573,186 @@ def _get_level_frame(
     return _orient_2d_or_3d(down, flip_h, norm_rot90), is_proxy
 
 
+_BH_TARGET_LONG_EDGE = 720
+
+
+def _compute_coarse_bh_dims(
+    w: int,
+    h: int,
+    target_long_edge: int = _BH_TARGET_LONG_EDGE,
+) -> tuple[int, int, int]:
+    """Compute continuous coarse bloom/halation dimensions and effective scale."""
+    long_edge = max(w, h)
+    if long_edge <= target_long_edge:
+        return w, h, 1
+    ratio = float(target_long_edge) / float(long_edge)
+    cw = max(1, min(w, max(16, int(round(float(w) * ratio)))))
+    ch = max(1, min(h, max(16, int(round(float(h) * ratio)))))
+    scale = max(1, int(round(float(long_edge) / float(max(cw, ch)))))
+    return cw, ch, scale
+
+
+def compute_coarse_bh_delta(
+    frame: np.ndarray,
+    *,
+    edits: Any,
+    spec: Any,
+    wb_gains: np.ndarray,
+    veil_oriented: np.ndarray | None,
+    t_oriented: np.ndarray | None,
+    veil_scale: float,
+    ref_width: int | None = None,
+    sample_coarse_fn: Callable[..., np.ndarray | None] = _sample_coarse_extent,
+    wgpu_backend: Any | None = None,
+    cancel: CancelToken | None = None,
+) -> tuple[np.ndarray, int]:
+    """Compute coarse bloom/halation delta and effective scale for a frame or patch."""
+    h, w = int(frame.shape[0]), int(frame.shape[1])
+    cw, ch, scale = _compute_coarse_bh_dims(w, h)
+    src = (
+        frame
+        if (frame.flags.c_contiguous and frame.dtype == np.float32)
+        else np.ascontiguousarray(frame, dtype=np.float32)
+    )
+    if cw == w and ch == h:
+        coarse = src
+    else:
+        coarse_gpu: np.ndarray | None = None
+        if wgpu_backend is not None:
+            from bromidelab.adapters.gpu_downsample import try_area_downsample_gpu
+
+            coarse_gpu = try_area_downsample_gpu(
+                src, cw, ch, wgpu_backend=wgpu_backend, cancel=cancel
+            )
+        coarse = (
+            coarse_gpu
+            if coarse_gpu is not None
+            else cv2.resize(src, (cw, ch), interpolation=cv2.INTER_AREA)
+        )
+        if coarse.dtype != np.float32 or not coarse.flags.c_contiguous:
+            coarse = np.ascontiguousarray(coarse, dtype=np.float32)
+    ch, cw = int(coarse.shape[0]), int(coarse.shape[1])
+    coarse_wb = coarse * wb_gains
+    full_box = (0.0, 0.0, 1.0, 1.0)
+    veil_c = sample_coarse_fn(veil_oriented, norm_box=full_box, target_h=ch, target_w=cw)
+    t_c = sample_coarse_fn(t_oriented, norm_box=full_box, target_h=ch, target_w=cw)
+    coarse_toned = apply_linear_tone_recovery_and_dehaze(
+        coarse_wb,
+        edits,
+        spec=spec,
+        veil_patch=veil_c,
+        t_patch=t_c,
+        veil_scale=veil_scale,
+    )
+    bh_ref_width = (
+        cw
+        if ref_width is None
+        else max(1, int(round(float(ref_width) * float(cw) / float(max(1, w)))))
+    )
+    bh_delta: np.ndarray | None = None
+    if wgpu_backend is not None and bloom_halation_active(edits):
+        bh_delta = try_compute_bloom_halation_delta_gpu(
+            coarse_toned,
+            spec,
+            edits,
+            ref_width=bh_ref_width,
+            wgpu_backend=wgpu_backend,
+            cancel=cancel,
+        )
+    if bh_delta is None:
+        bh_out = apply_bloom_and_halation(
+            coarse_toned, spec, edits, ref_width=bh_ref_width
+        )
+        bh_delta = np.ascontiguousarray(bh_out - coarse_toned, dtype=np.float32)
+    return bh_delta, scale
+
+
+def compute_coarse_clarity_grid(
+    frame: np.ndarray,
+    *,
+    edits: Any,
+    spec: Any,
+    mod_w: float,
+    wb_gains: np.ndarray,
+    veil_oriented: np.ndarray | None,
+    t_oriented: np.ndarray | None,
+    veil_scale: float,
+    ref_width: int | None = None,
+    downsample_mode: str = "stride",
+    sample_coarse_fn: Callable[..., np.ndarray | None] = _sample_coarse_extent,
+    bh_delta: np.ndarray | None = None,
+    bh_delta_fn: Callable[[], np.ndarray] | None = None,
+    wgpu_backend: Any | None = None,
+    cancel: CancelToken | None = None,
+) -> np.ndarray:
+    """Compute coarse low-pass luminance blur grid for midtone Clarity."""
+    h, w = int(frame.shape[0]), int(frame.shape[1])
+    ref_w = float(ref_width) if ref_width else float(w)
+    sigma_clar = max(3.5, 0.016 * ref_w)
+    step = max(1, int(sigma_clar // 2.5))
+    if downsample_mode == "area":
+        cw = max(1, w // step)
+        ch = max(1, h // step)
+        if cw == w and ch == h:
+            coarse_frame = (
+                frame
+                if (frame.flags.c_contiguous and frame.dtype == np.float32)
+                else np.ascontiguousarray(frame, dtype=np.float32)
+            )
+        else:
+            coarse_frame = np.ascontiguousarray(
+                cv2.resize(frame, (cw, ch), interpolation=cv2.INTER_AREA),
+                dtype=np.float32,
+            )
+        ch_s, cw_s = int(coarse_frame.shape[0]), int(coarse_frame.shape[1])
+        sigma_eff = sigma_clar * (float(cw_s) / float(max(1, w)))
+    else:
+        coarse_frame = np.ascontiguousarray(frame[::step, ::step], dtype=np.float32)
+        ch_s, cw_s = int(coarse_frame.shape[0]), int(coarse_frame.shape[1])
+        sigma_eff = sigma_clar / float(step)
+
+    full_box = (0.0, 0.0, 1.0, 1.0)
+    veil_c = sample_coarse_fn(veil_oriented, norm_box=full_box, target_h=ch_s, target_w=cw_s)
+    t_c = sample_coarse_fn(t_oriented, norm_box=full_box, target_h=ch_s, target_w=cw_s)
+    coarse_lin_in = apply_linear_tone_recovery_and_dehaze(
+        coarse_frame * wb_gains,
+        edits,
+        spec=spec,
+        veil_patch=veil_c,
+        t_patch=t_c,
+        veil_scale=veil_scale,
+    )
+    resolved_bh = bh_delta
+    if resolved_bh is None and bh_delta_fn is not None and bloom_halation_active(edits):
+        resolved_bh = bh_delta_fn()
+    if resolved_bh is not None:
+        bh_c = cv2.resize(resolved_bh, (cw_s, ch_s), interpolation=cv2.INTER_LINEAR)
+        coarse_lin_in = np.maximum(coarse_lin_in + bh_c, np.float32(0.0))
+
+    from bromidelab.pipeline.fast_lut import compute_clarity_coarse_luma
+
+    luma_c = compute_clarity_coarse_luma(
+        coarse_lin_in,
+        spec,
+        edits,
+        mod_w,
+        wgpu_backend=wgpu_backend,
+    )
+    luma_blur_c = None
+    if wgpu_backend is not None:
+        from bromidelab.adapters.gpu_clarity import try_clarity_gaussian_gpu
+
+        luma_blur_c = try_clarity_gaussian_gpu(
+            luma_c,
+            sigma_eff,
+            wgpu_backend=wgpu_backend,
+            cancel=cancel,
+        )
+    if luma_blur_c is None:
+        luma_blur_c = gaussian_filter(luma_c, sigma=sigma_eff, mode="reflect")
+    return np.ascontiguousarray(luma_blur_c, dtype=np.float32)
+
+
 def _get_or_compute_bh_delta(
     frame: np.ndarray,
     *,
@@ -657,7 +770,6 @@ def _get_or_compute_bh_delta(
     cancel: CancelToken | None = None,
 ) -> np.ndarray:
     """Compute or retrieve 1/COARSE_BH_SCALE global bloom/halation delta for the level frame."""
-    h, w = int(frame.shape[0]), int(frame.shape[1])
     bh_key = _make_bh_key(
         photo_id=photo_id,
         src_fp_token=src_fp_token,
@@ -668,60 +780,19 @@ def _get_or_compute_bh_delta(
     )
 
     def _compute_bh() -> tuple[np.ndarray, int]:
-        long_edge = max(w, h)
-        scale = 8 if long_edge >= 3500 else (4 if long_edge >= 1800 else (2 if long_edge >= 900 else 1))
-        cw = max(1, min(w, max(16, w // scale)))
-        ch = max(1, min(h, max(16, h // scale)))
-        if scale == 1:
-            coarse = frame if (frame.flags.c_contiguous and frame.dtype == np.float32) else np.ascontiguousarray(frame, dtype=np.float32)
-        else:
-            src = (
-                frame
-                if (frame.flags.c_contiguous and frame.dtype == np.float32)
-                else np.ascontiguousarray(frame, dtype=np.float32)
-            )
-            coarse: np.ndarray | None = None
-            if wgpu_backend is not None:
-                from bromidelab.adapters.gpu_downsample import try_area_downsample_gpu
-
-                coarse = try_area_downsample_gpu(
-                    src, cw, ch, wgpu_backend=wgpu_backend, cancel=cancel
-                )
-            if coarse is None:
-                coarse = cv2.resize(src, (cw, ch), interpolation=cv2.INTER_AREA)
-            if coarse.dtype != np.float32 or not coarse.flags.c_contiguous:
-                coarse = np.ascontiguousarray(coarse, dtype=np.float32)
-        ch, cw = int(coarse.shape[0]), int(coarse.shape[1])
-        coarse_wb = coarse * wb_gains
-        full_box = (0.0, 0.0, 1.0, 1.0)
-        veil_c = _sample_coarse_extent(
-            veil_oriented, norm_box=full_box, target_h=ch, target_w=cw
-        )
-        t_c = _sample_coarse_extent(
-            t_oriented, norm_box=full_box, target_h=ch, target_w=cw
-        )
-        coarse_toned = apply_linear_tone_recovery_and_dehaze(
-            coarse_wb,
-            edits,
+        return compute_coarse_bh_delta(
+            frame,
+            edits=edits,
             spec=spec,
-            veil_patch=veil_c,
-            t_patch=t_c,
+            wb_gains=wb_gains,
+            veil_oriented=veil_oriented,
+            t_oriented=t_oriented,
             veil_scale=veil_scale,
+            ref_width=None,
+            sample_coarse_fn=_sample_coarse_extent,
+            wgpu_backend=wgpu_backend,
+            cancel=cancel,
         )
-        bh_delta: np.ndarray | None = None
-        if wgpu_backend is not None and bloom_halation_active(edits):
-            bh_delta = try_compute_bloom_halation_delta_gpu(
-                coarse_toned,
-                spec,
-                edits,
-                ref_width=cw,
-                wgpu_backend=wgpu_backend,
-                cancel=cancel,
-            )
-        if bh_delta is None:
-            bh_out = apply_bloom_and_halation(coarse_toned, spec, edits, ref_width=cw)
-            bh_delta = np.ascontiguousarray(bh_out - coarse_toned, dtype=np.float32)
-        return bh_delta, scale
 
     if tile_cache is not None:
         bh_delta, _ = tile_cache.get_or_compute_bh(bh_key, _compute_bh)
@@ -812,27 +883,19 @@ def _get_or_compute_clarity_grid(
 
     def _compute_clarity() -> tuple[np.ndarray, int, int]:
         # Match kernels.precompute_clarity_coarse exactly on full-frame oriented level data.
-        sigma_clar = max(3.5, 0.016 * float(w))
-        step = max(1, int(sigma_clar // 2.5))
-        coarse_frame = np.ascontiguousarray(frame[::step, ::step], dtype=np.float32)
-        ch_s, cw_s = int(coarse_frame.shape[0]), int(coarse_frame.shape[1])
-        full_box = (0.0, 0.0, 1.0, 1.0)
-        veil_c = _sample_coarse_extent(
-            veil_oriented, norm_box=full_box, target_h=ch_s, target_w=cw_s
-        )
-        t_c = _sample_coarse_extent(
-            t_oriented, norm_box=full_box, target_h=ch_s, target_w=cw_s
-        )
-        coarse_lin_in = apply_linear_tone_recovery_and_dehaze(
-            coarse_frame * wb_gains,
-            edits,
+        luma_blur_c = compute_coarse_clarity_grid(
+            frame,
+            edits=edits,
             spec=spec,
-            veil_patch=veil_c,
-            t_patch=t_c,
+            mod_w=mod_w,
+            wb_gains=wb_gains,
+            veil_oriented=veil_oriented,
+            t_oriented=t_oriented,
             veil_scale=veil_scale,
-        )
-        if bloom_halation_active(edits):
-            bh_delta = _get_or_compute_bh_delta(
+            ref_width=None,
+            downsample_mode="stride",
+            sample_coarse_fn=_sample_coarse_extent,
+            bh_delta_fn=lambda: _get_or_compute_bh_delta(
                 frame,
                 photo_id=photo_id,
                 src_fp_token=src_fp_token,
@@ -846,41 +909,10 @@ def _get_or_compute_clarity_grid(
                 tile_cache=tile_cache,
                 wgpu_backend=wgpu_backend,
                 cancel=cancel,
-            )
-            bh_c = cv2.resize(bh_delta, (cw_s, ch_s), interpolation=cv2.INTER_LINEAR)
-            coarse_lin_in = np.maximum(coarse_lin_in + bh_c, np.float32(0.0))
-
-        coarse_lin = apply_stock_channel_mix(
-            rec2020_to_soft_srgb_linear(coarse_lin_in), spec, edits.stock_strength
+            ),
+            wgpu_backend=wgpu_backend,
+            cancel=cancel,
         )
-        coarse_curve = apply_hd_tone_curve(coarse_lin, spec, edits.stock_strength, film_base_w=mod_w)
-        coarse_toned = apply_display_tone_presence(
-            coarse_curve,
-            edits,
-            clarity_coarse=None,
-            skip_clarity=True,
-            spec=spec,
-        )
-        luma_c = (
-            np.float32(0.2126) * coarse_toned[..., 0]
-            + np.float32(0.7152) * coarse_toned[..., 1]
-            + np.float32(0.0722) * coarse_toned[..., 2]
-        )
-        sigma_eff = sigma_clar / float(step)
-        luma_blur_c = None
-        if wgpu_backend is not None:
-            from bromidelab.adapters.gpu_clarity import try_clarity_gaussian_gpu
-
-            luma_blur_c = try_clarity_gaussian_gpu(
-                luma_c,
-                sigma_eff,
-                wgpu_backend=wgpu_backend,
-                cancel=cancel,
-            )
-        if luma_blur_c is None:
-            luma_blur_c = gaussian_filter(luma_c, sigma=sigma_eff, mode="reflect").astype(
-                np.float32
-            )
         return luma_blur_c, h, w
 
     if tile_cache is not None:
@@ -906,6 +938,8 @@ def _sample_clarity_coarse_tile(
     x1: int,
     y1: int,
     tile_cache: TileIntermediateCache | None,
+    wgpu_backend: Any | None = None,
+    cancel: CancelToken | None = None,
 ) -> tuple[np.ndarray, int, int]:
     """Compute or retrieve full-frame coarse clarity blur grid and sample tile [x0:x1, y0:y1]."""
     luma_blur_c, full_h, full_w = _get_or_compute_clarity_grid(
@@ -921,6 +955,8 @@ def _sample_clarity_coarse_tile(
         t_oriented=t_oriented,
         veil_scale=veil_scale,
         tile_cache=tile_cache,
+        wgpu_backend=wgpu_backend,
+        cancel=cancel,
     )
 
     ch, cw = luma_blur_c.shape
@@ -1246,7 +1282,7 @@ def render_tile(
             spec=spec,
             edits=edits,
             mod_w=mod_w,
-            noise_sigma=noise_sigma,
+            noise_sigma=noise_sigma * max(1.0, float(np.mean(wb_gains))),
             is_proxy=is_proxy,
             wb_gains=wb_gains,
             veil_oriented=veil_oriented,
@@ -1307,11 +1343,13 @@ def render_tile(
                 t_enc = time.perf_counter()
                 _check_cancel(cancel, "encode")
                 _emit_progress(on_progress, 0.94, "encode")
-                enc_res = encode_bgra_fn(bgra, quality=job.fmt_quality)
+                enc_res = None if float(getattr(edits, "grain_density", 0.0) or 0.0) > 1e-4 else encode_bgra_fn(bgra, quality=job.fmt_quality)
                 if enc_res is not None:
                     encoded_bytes, mime, enc_w, enc_h = enc_res
                 else:
                     tile_rgb = cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB)
+                    if float(getattr(edits, "grain_density", 0.0) or 0.0) > 1e-4:
+                        tile_rgb = apply_film_grain(tile_rgb, edits, uv_box=actual_roi_box, full_dims=(native_w, native_h))
                     encoded_bytes, mime, enc_w, enc_h = active_codec.encode(
                         tile_rgb,
                         fmt=job.fmt,
@@ -1341,6 +1379,8 @@ def render_tile(
                 t_enc = time.perf_counter()
                 _check_cancel(cancel, "encode")
                 _emit_progress(on_progress, 0.94, "encode")
+                if float(getattr(edits, "grain_density", 0.0) or 0.0) > 1e-4:
+                    tile_u8 = apply_film_grain(tile_u8, edits, uv_box=actual_roi_box, full_dims=(native_w, native_h))
                 encoded_bytes, mime, enc_w, enc_h = active_codec.encode(
                     tile_u8,
                     fmt=job.fmt,

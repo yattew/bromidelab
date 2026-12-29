@@ -164,6 +164,25 @@ def _smoothstep(edge0: float, edge1: float, x: np.ndarray) -> np.ndarray:
     return t * t * (np.float32(3.0) - np.float32(2.0) * t)
 
 
+def hh1_sigma(plane: np.ndarray) -> float:
+    """Estimate high-frequency noise std of a 2D plane via Haar HH1 wavelet MAD."""
+    h2, w2 = (plane.shape[0] // 2) * 2, (plane.shape[1] // 2) * 2
+    if h2 < 4 or w2 < 4:
+        return 0.0025
+    hh = (
+        plane[:h2:2, :w2:2]
+        - plane[:h2:2, 1:w2:2]
+        - plane[1:h2:2, :w2:2]
+        + plane[1:h2:2, 1:w2:2]
+    ) * np.float32(0.5)
+    return float(np.median(np.abs(hh)) / 0.6745)
+
+
+def effective_chroma_strength(chroma_s: float) -> float:
+    """Ramp normalized chroma NR smoothly past 1.0 (0->0, 0.62->1.0, 1.0->2.0)."""
+    return float(chroma_s * (1.0 + chroma_s))
+
+
 def _resize_float_2d(arr: np.ndarray, target_h: int, target_w: int, *, down: bool = False) -> np.ndarray:
     interp = cv2.INTER_AREA if down else cv2.INTER_LINEAR
     return np.ascontiguousarray(cv2.resize(arr, (target_w, target_h), interpolation=interp), dtype=np.float32)
@@ -256,7 +275,11 @@ def estimate_noise_sigma(img: np.ndarray) -> float:
         - guide[1::2, 0:-1:2]
         + guide[1::2, 1::2]
     ) * np.float32(0.5)
-    return float(np.median(np.abs(hh - np.median(hh)))) / 0.6745
+    hh = hh[np.isfinite(hh)]
+    if hh.size == 0:
+        return 0.002
+    sig = float(np.median(np.abs(hh - np.median(hh)))) / 0.6745
+    return sig if math.isfinite(sig) else 0.002
 
 
 def _xyz_to_lab_d65(xyz: np.ndarray) -> np.ndarray:
@@ -295,6 +318,9 @@ def compute_scene_telemetry(
     exif_summary: str = "unavailable",
     proxy: np.ndarray | None = None,
     noise_sigma: float | None = None,
+    as_shot_kelvin: int | None = None,
+    capture_timestamp: str = "",
+    location_label: str = "",
 ) -> SceneTelemetry:
     """Compute linear tonal percentiles, clipping, noise floor, and CIELab color stats."""
     work_proxy = proxy if proxy is not None else downsample_proxy(linear_rec2020, max_edge=1024)
@@ -328,6 +354,9 @@ def compute_scene_telemetry(
         mean_b_star=round(float(np.mean(lab[..., 2])), 2),
         noise_sigma=round(sig, 5),
         exif_summary=exif_summary or "unavailable",
+        as_shot_kelvin=int(as_shot_kelvin) if as_shot_kelvin is not None and as_shot_kelvin > 0 else None,
+        capture_timestamp=str(capture_timestamp or ""),
+        location_label=str(location_label or ""),
     )
 
 
@@ -370,10 +399,10 @@ def compute_film_base_gpu_params(
     if not math.isfinite(sig_ans) or sig_ans < 0.0:
         sig_ans = 0.002
     damp_f = max(0.008, sig_ans * 1.6)
-    noise_mult = 1.40 + fb.sharp_noise_mult_add * fb_w
+    noise_mult = 2.40 + fb.sharp_noise_mult_add * fb_w
     thr = max(0.0055 + fb.sharp_thr_add * fb_w, sig_ans * noise_mult)
     iso_clean = 1.0 / (1.0 + (sig_ans / 0.008) ** 2)
-    acuity_scale = sharp_s * (0.55 + fb.sharp_acuity_add * fb_w) * (0.35 + 0.65 * iso_clean)
+    acuity_scale = sharp_s * (0.55 + fb.sharp_acuity_add * fb_w) * iso_clean
     out_blend = min(1.5, sharp_s * 1.32)
 
     return {
@@ -543,7 +572,7 @@ def apply_linear_capture_sharpen(
         b1 = cv2.GaussianBlur(guide_s, (0, 0), 1.0 if is_proxy else 1.4, borderType=cv2.BORDER_REFLECT)
         b2 = cv2.GaussianBlur(guide_s, (0, 0), 2.5 if is_proxy else 3.6, borderType=cv2.BORDER_REFLECT)
         struct = np.abs(b1 - b2)
-        noise_mult = 1.40 + fb.sharp_noise_mult_add * film_base_w
+        noise_mult = 2.40 + fb.sharp_noise_mult_add * film_base_w
         thr = max(0.0055 + fb.sharp_thr_add * film_base_w, sig_ans * noise_mult)
         mask = np.clip((struct - np.float32(thr)) / np.float32(thr * 1.5), 0.0, 1.0)
         mask = cv2.GaussianBlur(mask, (0, 0), 0.9, borderType=cv2.BORDER_REFLECT)
@@ -568,7 +597,7 @@ def apply_linear_capture_sharpen(
         est_g = np.sqrt(est + np.float32(0.0018))
         fine = est_g - cv2.GaussianBlur(est_g, (0, 0), 1.05 if is_proxy else 1.45, borderType=cv2.BORDER_REFLECT)
         acuity = np.clip(
-            fine * mask * np.float32(sharp_s * (0.55 + fb.sharp_acuity_add * film_base_w) * (0.35 + 0.65 * iso_clean)),
+            fine * mask * np.float32(sharp_s * (0.55 + fb.sharp_acuity_add * film_base_w) * iso_clean),
             np.float32(-0.07),
             np.float32(0.065),
         )
@@ -603,14 +632,15 @@ def apply_bloom_and_halation(
 
     bloom_amt = edits.bloom / 100.0
     if bloom_amt > 1e-3:
+        out_pos = np.maximum(out, np.float32(0.0))
         y = (
-            np.float32(0.2627) * out[..., 0]
-            + np.float32(0.6780) * out[..., 1]
-            + np.float32(0.0593) * out[..., 2]
+            np.float32(0.2627) * out_pos[..., 0]
+            + np.float32(0.6780) * out_pos[..., 1]
+            + np.float32(0.0593) * out_pos[..., 2]
         )
         w_bloom = np.clip((y - np.float32(0.26)) / np.float32(0.75), 0.0, 1.0)
         w_bloom = w_bloom * w_bloom * (np.float32(3.0) - np.float32(2.0) * w_bloom)
-        src_b = out * w_bloom[..., None]
+        src_b = out_pos * w_bloom[..., None]
 
         r_norm = edits.bloom_radius / 100.0
         base_r = max(1.0, (0.004 + 0.028 * r_norm) * ref_w)
@@ -624,15 +654,16 @@ def apply_bloom_and_halation(
         b_tmp *= np.float32(0.22)
         veil += b_tmp
         del b_tmp
-        roll = np.float32(1.0) / (np.float32(1.0) + np.float32(0.35) * out)
+        roll = np.float32(1.0) / np.maximum(np.float32(1.0) + np.float32(0.35) * out_pos, np.float32(1e-4))
         out = out + veil * np.float32(bloom_amt * 0.72) * roll
 
     hal_amt = edits.halation / 100.0
     if hal_amt > 1e-3:
+        out_pos = np.maximum(out, np.float32(0.0))
         y2 = (
-            np.float32(0.2627) * out[..., 0]
-            + np.float32(0.6780) * out[..., 1]
-            + np.float32(0.0593) * out[..., 2]
+            np.float32(0.2627) * out_pos[..., 0]
+            + np.float32(0.6780) * out_pos[..., 1]
+            + np.float32(0.0593) * out_pos[..., 2]
         )
         t_norm = edits.halation_threshold / 100.0
         t_low = 0.28 + t_norm * 1.15
@@ -644,7 +675,7 @@ def apply_bloom_and_halation(
                 np.sqrt(gx * gx + gy * gy) * np.float32(1.8), 0.0, 1.0
             )
             energy = (excess * edge_boost)[..., None] * (
-                out / np.maximum(y2[..., None], np.float32(0.05))
+                out_pos / np.maximum(y2[..., None], np.float32(0.05))
             )
 
             sp_norm = edits.halation_spread / 100.0
@@ -852,8 +883,15 @@ def precompute_clarity_coarse(
     fb_w = film_base_weight(edits, spec)
     sigma_clar = max(3.5, 0.016 * ref_w)
     step = max(1, int(sigma_clar // 2.5))
+    cw = max(1, w // step)
+    ch = max(1, h // step)
+    coarse_src = (
+        img
+        if step == 1
+        else cv2.resize(np.ascontiguousarray(img, dtype=np.float32), (cw, ch), interpolation=cv2.INTER_AREA)
+    )
     coarse_lin = apply_stock_channel_mix(
-        rec2020_to_soft_srgb_linear(img[::step, ::step]), spec, edits.stock_strength
+        rec2020_to_soft_srgb_linear(coarse_src), spec, edits.stock_strength
     )
     coarse_curve = apply_hd_tone_curve(coarse_lin, spec, edits.stock_strength, film_base_w=fb_w)
     coarse_toned = apply_display_tone_presence(
@@ -1112,9 +1150,11 @@ def apply_color_and_grading(
 
     bal = np.float32(edits.grade_balance / 100.0 * 0.22)
     L_bal = np.clip(L + bal * np.float32(4.0) * L * (np.float32(1.0) - L), 0.0, 1.0)
-    w_shad = (np.float32(1.0) - L_bal) ** np.float32(2.2)
+    # Blending (default 50 -> exact exponent 2.2 preserving legacy parity)
+    blend_exp = np.float32(max(0.7, min(4.2, 2.2 + (50.0 - float(edits.grade_blending)) * 0.028)))
+    w_shad = (np.float32(1.0) - L_bal) ** blend_exp
     w_mid = np.float32(4.0) * L_bal * (np.float32(1.0) - L_bal)
-    w_high = L_bal ** np.float32(2.2)
+    w_high = L_bal ** blend_exp
 
     sh_tint_scale = strength * (1.0 - fb.tint_damp_shadows * fb_w)
     mid_tint_scale = strength * (1.0 - fb.tint_damp_midtones * fb_w)
@@ -1130,6 +1170,11 @@ def apply_color_and_grading(
 
     a = a + w_shad * (sa + usa) + w_mid * (ma + uma) + w_high * (ha + uha)
     b = b + w_shad * (sb + usb) + w_mid * (mb + umb) + w_high * (hb + uhb)
+    sh_lum = np.float32(edits.grade_shadows_lum / 100.0 * 0.14)
+    mid_lum = np.float32(edits.grade_midtones_lum / 100.0 * 0.14)
+    hi_lum = np.float32(edits.grade_highlights_lum / 100.0 * 0.14)
+    if abs(float(sh_lum)) > 1e-5 or abs(float(mid_lum)) > 1e-5 or abs(float(hi_lum)) > 1e-5:
+        L = np.clip(L + w_shad * sh_lum + w_mid * mid_lum + w_high * hi_lum, 0.0, 1.0)
 
     return _oklab_to_srgb_display(np.stack([L, a, b], axis=-1))
 
@@ -1159,3 +1204,147 @@ def apply_vignette(
         gain = np.maximum(np.float32(0.08), np.float32(1.0) + amt * mask)
         return np.clip(img * gain[..., None], 0.0, 1.0)
     return np.clip(img + amt * mask[..., None] * (np.float32(1.0) - img), 0.0, 1.0)
+
+
+def _hash2d_signed(ix: np.ndarray, iy: np.ndarray, seed: int) -> np.ndarray:
+    """Deterministic uint32 splitmix-style 2D hash returning float32 in [-1, 1]."""
+    with np.errstate(over="ignore"):
+        h = (ix.astype(np.uint32) * np.uint32(0x9E3779B1)) ^ (iy.astype(np.uint32) * np.uint32(0x85EBCA77)) ^ np.uint32(seed)
+        h ^= h >> np.uint32(16)
+        h *= np.uint32(0x7FEB352D)
+        h ^= h >> np.uint32(15)
+        h *= np.uint32(0x846CA68B)
+        h ^= h >> np.uint32(16)
+    return (h.astype(np.float32) * np.float32(1.0 / 2147483647.5)) - np.float32(1.0)
+
+
+def _sample_value_noise(gx: np.ndarray, gy: np.ndarray, seed: int) -> np.ndarray:
+    ix0 = np.floor(gx).astype(np.int32)
+    iy0 = np.floor(gy).astype(np.int32)
+    fx = (gx - ix0.astype(np.float32))
+    fy = (gy - iy0.astype(np.float32))
+    ux = fx * fx * (np.float32(3.0) - np.float32(2.0) * fx)
+    uy = fy * fy * (np.float32(3.0) - np.float32(2.0) * fy)
+    v00 = _hash2d_signed(ix0, iy0, seed)
+    v10 = _hash2d_signed(ix0 + 1, iy0, seed)
+    v01 = _hash2d_signed(ix0, iy0 + 1, seed)
+    v11 = _hash2d_signed(ix0 + 1, iy0 + 1, seed)
+    a = v00 + (v10 - v00) * ux
+    b = v01 + (v11 - v01) * ux
+    return a + (b - a) * uy
+
+
+def _eval_monotone_curve(pts: list[tuple[float, float]] | tuple[tuple[float, float], ...], xs: np.ndarray) -> np.ndarray:
+    """Evaluate monotone cubic Hermite curve matching frontend evaluateMonotoneCurve()."""
+    if not pts:
+        return np.full_like(xs, 0.5, dtype=np.float32)
+    if len(pts) == 1:
+        return np.full_like(xs, float(pts[0][1]), dtype=np.float32)
+    n = len(pts)
+    px = [float(p[0]) for p in pts]
+    py = [float(p[1]) for p in pts]
+    slopes = [0.0] * n
+    slopes[0] = (py[1] - py[0]) / max(1e-5, px[1] - px[0])
+    slopes[n - 1] = (py[n - 1] - py[n - 2]) / max(1e-5, px[n - 1] - px[n - 2])
+    for i in range(1, n - 1):
+        s_l = (py[i] - py[i - 1]) / max(1e-5, px[i] - px[i - 1])
+        s_r = (py[i + 1] - py[i]) / max(1e-5, px[i + 1] - px[i])
+        slopes[i] = 0.0 if (s_l * s_r <= 0.0) else (s_l + s_r) * 0.5
+
+    out = np.empty_like(xs, dtype=np.float32)
+    out[xs <= px[0]] = py[0]
+    out[xs >= px[-1]] = py[-1]
+    for i in range(n - 1):
+        x0, y0 = px[i], py[i]
+        x1, y1 = px[i + 1], py[i + 1]
+        h = max(1e-5, x1 - x0)
+        mask = (xs >= x0) & (xs <= x1)
+        if not np.any(mask):
+            continue
+        t = (xs[mask] - np.float32(x0)) / np.float32(h)
+        t2 = t * t
+        t3 = t2 * t
+        m0 = np.float32(slopes[i])
+        m1 = np.float32(slopes[i + 1])
+        val = (
+            (np.float32(2.0) * t3 - np.float32(3.0) * t2 + np.float32(1.0)) * np.float32(y0)
+            + (t3 - np.float32(2.0) * t2 + t) * np.float32(h) * m0
+            + (np.float32(-2.0) * t3 + np.float32(3.0) * t2) * np.float32(y1)
+            + (t3 - t2) * np.float32(h) * m1
+        )
+        out[mask] = np.clip(val, 0.0, 1.0)
+    return out
+
+
+def apply_film_grain(
+    rgb_u8: np.ndarray,
+    edits: EditParams,
+    *,
+    uv_box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0),
+    full_dims: tuple[int, int] | None = None,
+) -> np.ndarray:
+    """Apply coordinate-seeded, tile-invariant, resolution-independent film grain.
+
+    Every sample is keyed strictly by normalized full-image coordinates (u, v) in [0, 1]
+    mapped onto a canonical grain lattice so Fit preview, 512x512 tiles, and full-res
+    Export match seamlessly with zero boundary artifacts.
+    """
+    density = float(getattr(edits, "grain_density", 0.0) or 0.0)
+    if density <= 1e-4:
+        return rgb_u8
+    h, w = int(rgb_u8.shape[0]), int(rgb_u8.shape[1])
+    if h <= 0 or w <= 0:
+        return rgb_u8
+
+    raw_size = getattr(edits, "grain_size", 35.0)
+    size = max(0.0, min(100.0, 35.0 if raw_size is None else float(raw_size)))
+    raw_rough = getattr(edits, "grain_roughness", 50.0)
+    rough = max(0.0, min(100.0, 50.0 if raw_rough is None else float(raw_rough))) / 100.0
+
+    # Canonical lattice sized relative to normalized image short side so grain size
+    # stays physically constant across preview, tile, and full-res export resolutions.
+    if full_dims is not None and full_dims[0] > 0 and full_dims[1] > 0:
+        fw, fh = float(full_dims[0]), float(full_dims[1])
+        short_aspect = min(fw, fh)
+        lat_w = (fw / short_aspect)
+        lat_h = (fh / short_aspect)
+    else:
+        lat_w, lat_h = (float(w) / max(1.0, min(w, h))), (float(h) / max(1.0, min(w, h)))
+
+    # Base frequency in lattice cells per image short edge:
+    # At size=35, fine=1.45x (~1.1px crisp sand on 853px preview short edge),
+    # coarse=0.38x (~4px organic clumps) so roughness visibly changes grain structure.
+    base_freq = 900.0 / (0.65 + (size / 100.0) * 2.8)
+    vx0, vy0, vx1, vy1 = uv_box
+    du = (vx1 - vx0) / float(w)
+    dv = (vy1 - vy0) / float(h)
+    us = (vx0 + (np.arange(w, dtype=np.float32) + np.float32(0.5)) * np.float32(du))[None, :]
+    vs = (vy0 + (np.arange(h, dtype=np.float32) + np.float32(0.5)) * np.float32(dv))[:, None]
+
+    gx = us * np.float32(lat_w * base_freq)
+    gy = vs * np.float32(lat_h * base_freq)
+    # Higher roughness mixes irregular low-frequency clumping into uniform fine crystal grain.
+    # RMS-normalize weights so changing roughness alters texture/clumpiness, not perceived strength.
+    fine = _sample_value_noise(gx * np.float32(1.45), gy * np.float32(1.45), 0xC8013EA4)
+    coarse = _sample_value_noise(gx * np.float32(0.38), gy * np.float32(0.38), 0xA341316C)
+    w_fine = 1.0 - 0.65 * rough
+    w_coarse = 0.85 * rough
+    rms_inv = 1.0 / math.sqrt(w_fine * w_fine + w_coarse * w_coarse)
+    raw_noise = (fine * np.float32(w_fine) + coarse * np.float32(w_coarse)) * np.float32(rms_inv)
+
+    # Exposure-mapped grain weight curve (default flat = 1.0 everywhere)
+    rgb_f = rgb_u8.astype(np.float32)
+    luma = (
+        np.float32(0.2126) * rgb_f[..., 0]
+        + np.float32(0.7152) * rgb_f[..., 1]
+        + np.float32(0.0722) * rgb_f[..., 2]
+    ) * np.float32(1.0 / 255.0)
+    pts = list(getattr(edits, "grain_curve", ()) or ((0.0, 0.5), (0.5, 0.5), (1.0, 0.5)))
+    lut_x = np.linspace(0.0, 1.0, 256, dtype=np.float32)
+    lut_y = _eval_monotone_curve(pts, lut_x)
+    luma_idx = np.clip((luma * np.float32(255.0) + np.float32(0.5)).astype(np.int32), 0, 255)
+    # 0.5 on the Grain Exposure Map represents 1.0x nominal density (0.0=off, 1.0=2.0x boost)
+    curve_w = lut_y[luma_idx] * np.float32(2.0)
+    amp = np.float32((density / 100.0) * 42.0)
+    delta = raw_noise * curve_w * amp
+    return np.clip(rgb_f + delta[..., None], 0.0, 255.0).astype(np.uint8)

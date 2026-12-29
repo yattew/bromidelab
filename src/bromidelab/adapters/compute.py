@@ -120,20 +120,6 @@ def detect_devices() -> list[str]:
     return devices
 
 
-def probe_wgpu_adapter() -> str | None:
-    """Safely probe for a usable WebGPU adapter without retaining a device."""
-    try:
-        import wgpu  # type: ignore[import-not-found]
-
-        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
-        if adapter is None:
-            return None
-        info = dict(adapter.info) if getattr(adapter, "info", None) else {}
-        return str(info.get("device") or info.get("backend_type") or "wgpu")
-    except Exception:
-        return None
-
-
 def probe_gpu_profile(*, register: bool = True) -> GpuProfile:
     """Probe WGPU adapter capabilities and OIDN devices into a GpuProfile.
 

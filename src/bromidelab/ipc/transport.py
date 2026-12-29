@@ -16,9 +16,7 @@ import json
 import os
 from pathlib import Path
 import secrets
-import socket
 import struct
-from typing import Protocol
 
 from pydantic import ValidationError
 
@@ -61,9 +59,12 @@ async def read_frame(reader: asyncio.StreamReader) -> IpcEnvelope | None:
         raise TransportError("Malformed IPC frame") from exc
 
 
-class TransportConnection(Protocol):
-    async def send(self, envelope: IpcEnvelope) -> None: ...
-    async def close(self) -> None: ...
+async def _close_writer(writer: asyncio.StreamWriter) -> None:
+    try:
+        writer.close()
+        await writer.wait_closed()
+    except OSError:
+        pass
 
 
 class UdsConnection:
@@ -88,10 +89,19 @@ class UdsConnection:
                 raise TransportError("IPC connection closed")
             try:
                 self.writer.write(frame)
-                await self.writer.drain()
-            except (ConnectionResetError, BrokenPipeError, OSError) as exc:
+                await asyncio.wait_for(self.writer.drain(), timeout=10.0)
+            except (asyncio.TimeoutError, ConnectionResetError, BrokenPipeError, OSError) as exc:
                 self._closed = True
-                raise TransportError("IPC send failed") from exc
+                try:
+                    self.writer.close()
+                except OSError:
+                    pass
+                msg = (
+                    "IPC send drain timed out"
+                    if isinstance(exc, asyncio.TimeoutError)
+                    else "IPC send failed"
+                )
+                raise TransportError(msg) from exc
 
     async def recv(self) -> IpcEnvelope | None:
         return await read_frame(self.reader)
@@ -100,11 +110,7 @@ class UdsConnection:
         if self._closed:
             return
         self._closed = True
-        try:
-            self.writer.close()
-            await self.writer.wait_closed()
-        except OSError:
-            pass
+        await _close_writer(self.writer)
 
 
 class LocalUdsServer:
@@ -123,7 +129,6 @@ class LocalUdsServer:
         self._conn: UdsConnection | None = None
         self._auth_token: str | None = None
         self._connected_event = asyncio.Event()
-        self._serve_task: asyncio.Task[None] | None = None
 
     @property
     def connection(self) -> UdsConnection | None:
@@ -173,31 +178,19 @@ class LocalUdsServer:
 
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         if self._conn is not None and not self._conn.closed:
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except OSError:
-                pass
+            await _close_writer(writer)
             return
         if self._auth_token is not None:
             try:
                 raw_line = await asyncio.wait_for(reader.readline(), timeout=5.0)
                 token = raw_line.decode("utf-8").strip()
-            except (asyncio.TimeoutError, UnicodeDecodeError, OSError):
+            except (asyncio.TimeoutError, asyncio.LimitOverrunError, UnicodeDecodeError, OSError):
                 token = ""
             if not token or not hmac.compare_digest(token, self._auth_token):
-                writer.close()
-                try:
-                    await writer.wait_closed()
-                except OSError:
-                    pass
+                await _close_writer(writer)
                 return
             if self._conn is not None and not self._conn.closed:
-                writer.close()
-                try:
-                    await writer.wait_closed()
-                except OSError:
-                    pass
+                await _close_writer(writer)
                 return
         conn = UdsConnection(reader, writer)
         self._conn = conn
@@ -256,11 +249,7 @@ async def connect_uds(socket_path: str, *, retries: int = 40, delay_s: float = 0
                     writer.write((token + "\n").encode("utf-8"))
                     await writer.drain()
                 except OSError:
-                    writer.close()
-                    try:
-                        await writer.wait_closed()
-                    except OSError:
-                        pass
+                    await _close_writer(writer)
                     raise
             else:
                 reader, writer = await asyncio.open_unix_connection(
@@ -272,11 +261,6 @@ async def connect_uds(socket_path: str, *, retries: int = 40, delay_s: float = 0
             last_err = exc
             await asyncio.sleep(delay_s)
     raise TransportError(f"Failed to connect to IPC socket {socket_path}: {last_err}")
-
-
-def send_sync_frame(sock: socket.socket, envelope: IpcEnvelope) -> None:
-    """Minimal blocking helper for synchronous smoke tests or tools."""
-    sock.sendall(encode_frame(envelope))
 
 
 def make_envelope(

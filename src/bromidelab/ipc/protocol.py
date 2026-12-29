@@ -17,7 +17,6 @@ class MsgType(StrEnum):
     KILL_JOB = "KILL_JOB"
     SET_COMPUTE_PROFILE = "SET_COMPUTE_PROFILE"
     SHUTDOWN = "SHUTDOWN"
-    PING = "PING"
 
     # Worker -> Orchestrator
     READY = "READY"

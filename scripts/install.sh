@@ -7,7 +7,7 @@ set -euo pipefail
 #   2) As a 1-line remote installer:             curl -fsSL https://raw.githubusercontent.com/yattew/bromidelab/main/scripts/install.sh | bash
 
 REPO="yattew/bromidelab"
-DEFAULT_VERSION="v0.1-beta"
+DEFAULT_VERSION="v0.2-beta"
 INSTALL_ROOT="${HOME}/Applications/.bromidelab-runtime"
 APP_BUNDLE="${HOME}/Applications/BromideLab.app"
 BIN_DIR="${HOME}/.local/bin"

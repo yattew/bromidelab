@@ -5,10 +5,52 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import threading
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from bromidelab.contracts import SceneTelemetry
+
+if TYPE_CHECKING:
+    from bromidelab.adapters.denoiser import DenoiserPort
+
+
+_DEFAULT_DENOISER_LOCK = threading.Lock()
+_DEFAULT_DENOISER: DenoiserPort | None = None
+
+
+def get_default_denoiser() -> DenoiserPort:
+    """Return the process-wide default OIDN subgrid denoiser singleton."""
+    global _DEFAULT_DENOISER
+    if _DEFAULT_DENOISER is None:
+        with _DEFAULT_DENOISER_LOCK:
+            if _DEFAULT_DENOISER is None:
+                from bromidelab.adapters.denoiser import make_denoiser
+
+                _DEFAULT_DENOISER = make_denoiser("oidn_subgrid")
+    return _DEFAULT_DENOISER
+
+
+def check_cancel(cancel: CancelToken | None, stage: str) -> None:
+    """Raise CancelledError when cancel has been triggered for stage."""
+    if cancel is not None:
+        cancel.raise_if_cancelled(stage)
+
+
+def emit_progress(
+    on_progress: Callable[[float, str], None] | None, pct: float, stage: str
+) -> None:
+    """Invoke progress callback if set, swallowing callback errors."""
+    if on_progress is not None:
+        try:
+            on_progress(float(pct), stage)
+        except Exception:
+            pass
+
+
+def norm_rot90(rotate_90: int | float) -> int:
+    """Normalize a 90-degree rotation angle into {0, 90, 180, 270}."""
+    return (int(round(float(rotate_90) / 90.0)) * 90) % 360
 
 
 class CancelledError(Exception):
@@ -55,6 +97,7 @@ class DecodedSource:
     native_width: int = 0
     native_height: int = 0
     demosaic_used: str = ""
+    as_shot_kelvin: int | None = None
 
     def __post_init__(self) -> None:
         arr = np.asarray(self.linear_rec2020, dtype=np.float32)

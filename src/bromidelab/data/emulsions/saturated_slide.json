@@ -4,7 +4,7 @@
   "display_name": "Saturated Slide",
   "family": "slide",
   "process": "e6_reversal",
-  "tagline": "Deep obsidian blacks, electric landscapes, vivid indigo skies",
+  "tagline": "Bold dramatic color with deep blacks and rich indigo skies",
   "category": "Slide E-6",
   "swatches": [
     "#8e3564",
@@ -24,9 +24,9 @@
     "dir_green_to_red": 0.12,
     "paper_blend": 0.0,
     "paper_gamma": 1.0,
-    "neg_gamma_scale": 1.04,
+    "neg_gamma_scale": 0.84,
     "dmin_shadow_floor": 0.002,
-    "tone_contrast": 0.085,
+    "tone_contrast": -0.04,
     "black_lift": 0.0,
     "warmth_b": 0.005
   },

@@ -100,10 +100,13 @@ fn bloom_extract_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let idx = gid.y * w + gid.x;
     let base = idx * 3u;
-    let rgb = vec3<f32>(
-        sanitize_finite(be_in[base + 0u]),
-        sanitize_finite(be_in[base + 1u]),
-        sanitize_finite(be_in[base + 2u]),
+    let rgb = max(
+        vec3<f32>(
+            sanitize_finite(be_in[base + 0u]),
+            sanitize_finite(be_in[base + 1u]),
+            sanitize_finite(be_in[base + 2u]),
+        ),
+        vec3<f32>(0.0),
     );
     let y = luma_rec2020(rgb);
     let t = clamp((y - 0.26) / 0.75, 0.0, 1.0);
@@ -286,10 +289,13 @@ fn bloom_finalize_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let idx = gid.y * w + gid.x;
     let base = idx * 3u;
-    let rgb = vec3<f32>(
-        sanitize_finite(bf_in[base + 0u]),
-        sanitize_finite(bf_in[base + 1u]),
-        sanitize_finite(bf_in[base + 2u]),
+    let rgb = max(
+        vec3<f32>(
+            sanitize_finite(bf_in[base + 0u]),
+            sanitize_finite(bf_in[base + 1u]),
+            sanitize_finite(bf_in[base + 2u]),
+        ),
+        vec3<f32>(0.0),
     );
     let veil = bf_acc[idx].xyz;
     let roll = vec3<f32>(1.0) / max(vec3<f32>(1.0) + 0.35 * rgb, vec3<f32>(1e-4));
@@ -383,10 +389,13 @@ fn hal_extract_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let excess = max(0.0, y2 - params.p0.y);
 
     let base = idx * 3u;
-    let rgb = vec3<f32>(
-        sanitize_finite(he_in[base + 0u]) + he_out[base + 0u],
-        sanitize_finite(he_in[base + 1u]) + he_out[base + 1u],
-        sanitize_finite(he_in[base + 2u]) + he_out[base + 2u],
+    let rgb = max(
+        vec3<f32>(
+            sanitize_finite(he_in[base + 0u]) + he_out[base + 0u],
+            sanitize_finite(he_in[base + 1u]) + he_out[base + 1u],
+            sanitize_finite(he_in[base + 2u]) + he_out[base + 2u],
+        ),
+        vec3<f32>(0.0),
     );
     let energy = (excess * edge_boost) * (rgb / max(y2, 0.05));
     he_work[idx] = vec4<f32>(energy, 0.0);

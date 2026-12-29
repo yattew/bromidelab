@@ -16,11 +16,15 @@ import struct
 import threading
 import time
 from typing import Any
-import weakref
 
 import cv2
 import numpy as np
 
+from bromidelab.adapters.gpu_common import (
+    BackendWeakCache,
+    dispatch_dims,
+    safe_destroy as _safe_destroy,
+)
 from bromidelab.models import EditParams
 
 log = logging.getLogger("bromidelab.gpu_stage8")
@@ -35,16 +39,7 @@ _BREAKER_COOLDOWN_S = 30.0
 
 
 def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
-    return ((w + _WG_SIZE - 1) // _WG_SIZE, (h + _WG_SIZE - 1) // _WG_SIZE)
-
-
-def _safe_destroy(buf: Any) -> None:
-    if buf is None:
-        return
-    try:
-        buf.destroy()
-    except Exception:
-        pass
+    return dispatch_dims(w, h, _WG_SIZE)
 
 
 class WgpuStage8:
@@ -252,8 +247,18 @@ class WgpuStage8:
         full_src_bytes = ((in_w * in_h * 3 + 3) // 4) * 4
         if full_src_bytes > max_bytes and max_strip_rows is None:
             bytes_per_in_row = in_w * 3
-            est_rows = max(1, (max_bytes - 16 * bytes_per_in_row) // max(1, bytes_per_in_row))
-            strip_h = min(strip_h, max(64, est_rows))
+            max_in_rows = max(1, (max_bytes - 4) // max(1, bytes_per_in_row))
+            if is_exact_slice:
+                strip_h = min(strip_h, max(1, max_in_rows - 2))
+            else:
+                avail_y = float(max_in_rows - 7) - abs(m10) * float(max(0, out_w - 1))
+                if avail_y < 0.0:
+                    return None
+                if abs(m11) > 1e-6:
+                    max_strip_for_in = int(math.floor(avail_y / abs(m11))) + 1
+                    if max_strip_for_in < 1:
+                        return None
+                    strip_h = min(strip_h, max_strip_for_in)
 
         out_rgb = np.empty((out_h, out_w, 3), dtype=np.uint8)
 
@@ -357,57 +362,22 @@ class WgpuStage8:
                 return None
 
 
-_SINGLETON_LOCK = threading.Lock()
-_BACKEND_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, WgpuStage8]] = weakref.WeakKeyDictionary()
+_CACHE: BackendWeakCache[WgpuStage8] = BackendWeakCache(
+    lambda **kw: WgpuStage8(**kw), supports_singleton=False
+)
+_BACKEND_CACHE = _CACHE.backends
 
 
 def get_gpu_stage8(wgpu_backend: Any | None) -> WgpuStage8 | None:
-    if wgpu_backend is None:
-        return None
-    backend_lock = getattr(wgpu_backend, "_lock", None)
-    stale: WgpuStage8 | None = None
-    result: WgpuStage8 | None = None
-    lock_ctx = backend_lock if backend_lock is not None else contextlib.nullcontext()
-    with lock_ctx:
-        dev = getattr(wgpu_backend, "_device", None)
-        wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
-        with _SINGLETON_LOCK:
-            cached = _BACKEND_CACHE.get(wgpu_backend)
-            if dev is not None and wgpu_mod is not None:
-                if cached is not None and cached[0] is dev:
-                    return cached[1]
-                if cached is not None:
-                    stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-                result = WgpuStage8(device=dev, wgpu_mod=wgpu_mod, shared_lock=backend_lock)
-                _BACKEND_CACHE[wgpu_backend] = (dev, result)
-            elif cached is not None:
-                stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-    if stale is not None:
-        stale.release()
-    return result
+    return _CACHE.get(wgpu_backend)
 
 
 def trim_gpu_stage8_pool(wgpu_backend: Any | None = None) -> int:
-    inst: WgpuStage8 | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.get(wgpu_backend)
-            if entry is not None:
-                inst = entry[1]
-    if inst is None:
-        return 0
-    return inst.trim_pool()
+    return _CACHE.trim(wgpu_backend)
 
 
 def release_gpu_stage8(wgpu_backend: Any | None = None, *, _locked: bool = False) -> None:
-    inst: WgpuStage8 | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.pop(wgpu_backend, None)
-            if entry is not None:
-                inst = entry[1]
-    if inst is not None:
-        inst.release(locked=_locked)
+    _CACHE.release(wgpu_backend, locked=_locked)
 
 
 def try_apply_stage8_gpu(

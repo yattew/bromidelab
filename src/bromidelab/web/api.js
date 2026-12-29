@@ -1,9 +1,9 @@
 /**
- * BromideLab v5 Control & Media API client.
+ * BromideLab Control & Media API client.
  * Zero Date.now() cache-busting on immutable versioned media URLs.
  */
 
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(message, { status = 0, payload = null } = {}) {
     super(message);
     this.name = "ApiError";
@@ -81,7 +81,7 @@ export function fastPreviewUrl(photoId) {
   return `/api/photos/${encodeURIComponent(photoId)}/fast-preview`;
 }
 
-export function photoMediaUrl(photoId, kind, { rev = null, uncropped = false, match = false, prefetch = false } = {}) {
+function photoMediaUrl(photoId, kind, { rev = null, uncropped = false, match = false, prefetch = false } = {}) {
   const base = `/api/photos/${encodeURIComponent(photoId)}/media/${encodeURIComponent(kind)}`;
   const params = new URLSearchParams();
   if (Number.isFinite(rev) && rev >= 0) params.set("rev", String(rev));
@@ -152,13 +152,11 @@ export const getRuntime = (signal) => requestJson("/api/runtime", { signal });
 export const claimSession = (payload = {}) =>
   requestJson("/api/session/claim", { method: "POST", body: payload });
 
-export const getSettings = () => requestJson("/api/settings");
 export const saveSettings = (settings) =>
   requestJson("/api/settings", { method: "POST", body: settings });
 export const resetSettings = () =>
   requestJson("/api/settings/reset", { method: "POST" });
 
-export const getThemes = () => requestJson("/api/themes");
 export const reloadThemes = () =>
   requestJson("/api/themes/reload", { method: "POST" });
 
@@ -253,7 +251,6 @@ export const resetAll = (sessionToken = "") =>
     method: "POST",
     body: sessionToken ? { session_token: sessionToken } : undefined,
   });
-export const warmProject = () => requestJson("/api/projects/warm", { method: "POST" });
 export const warmThumbWindow = (photoIds, { maxJobs = 240, signal = undefined } = {}) =>
   requestJson("/api/projects/warm-window", {
     method: "POST",
@@ -262,8 +259,6 @@ export const warmThumbWindow = (photoIds, { maxJobs = 240, signal = undefined } 
   });
 export const warmPhoto = (photoId) =>
   requestJson(`/api/photos/${encodeURIComponent(photoId)}/warm`, { method: "POST" });
-export const cancelJob = (jobId) =>
-  requestJson(`/api/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
 
 export const startExport = (payload) =>
   requestJson("/api/exports", { method: "POST", body: payload });
@@ -271,6 +266,8 @@ export const getExportStatus = (exportId) =>
   requestJson(`/api/exports/${encodeURIComponent(exportId)}`);
 export const cancelExport = (exportId) =>
   requestJson(`/api/exports/${encodeURIComponent(exportId)}/cancel`, { method: "POST" });
+export const getCacheInfo = () => requestJson("/api/cache/info");
+export const clearUnusedCache = () => requestJson("/api/cache/clear-unused", { method: "POST" });
 
 export async function fetchRoi(
   photoId,

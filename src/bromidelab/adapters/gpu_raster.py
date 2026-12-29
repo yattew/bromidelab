@@ -7,7 +7,6 @@ Supports strip tiling when input or output exceeds `max_storage_buffer_binding_s
 from __future__ import annotations
 
 from collections import OrderedDict
-import contextlib
 import logging
 from pathlib import Path
 import re
@@ -15,10 +14,15 @@ import struct
 import threading
 import time
 from typing import Any
-import weakref
 
 import numpy as np
 
+from bromidelab.adapters.gpu_common import (
+    BackendWeakCache,
+    destroy_pool_slot,
+    dispatch_dims,
+    safe_destroy as _safe_destroy,
+)
 from bromidelab.pipeline.context import CancelledError, CancelToken
 
 log = logging.getLogger("bromidelab.gpu_raster")
@@ -32,20 +36,11 @@ _OOM_RE = re.compile(r"\b(?:out[\s_-]?of[\s_-]?memory|outofmemory|oom)\b", re.IG
 
 
 def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
-    return ((w + _WG_SIZE - 1) // _WG_SIZE, (h + _WG_SIZE - 1) // _WG_SIZE)
+    return dispatch_dims(w, h, _WG_SIZE)
 
 
 def _align_up_4(n: int) -> int:
     return (n + 3) & ~3
-
-
-def _safe_destroy(buf: Any) -> None:
-    if buf is None:
-        return
-    try:
-        buf.destroy()
-    except Exception:
-        pass
 
 
 class WgpuRasterLinearize:
@@ -83,6 +78,8 @@ class WgpuRasterLinearize:
         self._retry_after_mono = 0.0
 
     def _trip_breaker_locked(self, msg: str, exc: Exception, *, permanent: bool = False) -> None:
+        if permanent or _OOM_RE.search(str(exc)):
+            self._clear_pool_locked()
         if permanent:
             self._disabled_reason = f"{msg}: {exc}"
             log.warning("Disabling GPU raster linearize permanently: %s", self._disabled_reason)
@@ -104,8 +101,7 @@ class WgpuRasterLinearize:
         count = len(self._pool)
         while self._pool:
             _, slot = self._pool.popitem(last=False)
-            for k in ("b_src", "b_dst", "b_read"):
-                _safe_destroy(slot.get(k))
+            destroy_pool_slot(slot, ("b_src", "b_dst", "b_read"))
         return count
 
     def trim_pool(self) -> int:
@@ -173,6 +169,10 @@ class WgpuRasterLinearize:
             )
             return True
         except Exception as exc:
+            _safe_destroy(self._params_buf)
+            self._params_buf = None
+            self._pipeline = None
+            self._bgl = None
             self._trip_breaker_locked("raster_linearize init failed", exc, permanent=True)
             return False
 
@@ -182,23 +182,28 @@ class WgpuRasterLinearize:
         if slot is None:
             wgpu = self._wgpu
             dev = self._device
-            slot = {
-                "b_src": dev.create_buffer(
+            created: dict[str, Any] = {}
+            try:
+                created["b_src"] = dev.create_buffer(
                     size=src_nbytes_aligned,
                     usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
                     label=f"rl_src_{w}x{h}",
-                ),
-                "b_dst": dev.create_buffer(
+                )
+                created["b_dst"] = dev.create_buffer(
                     size=dst_nbytes,
                     usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC,
                     label=f"rl_dst_{w}x{h}",
-                ),
-                "b_read": dev.create_buffer(
+                )
+                created["b_read"] = dev.create_buffer(
                     size=dst_nbytes,
                     usage=wgpu.BufferUsage.MAP_READ | wgpu.BufferUsage.COPY_DST,
                     label=f"rl_read_{w}x{h}",
-                ),
-            }
+                )
+            except Exception:
+                for buf in created.values():
+                    _safe_destroy(buf)
+                raise
+            slot = created
             self._pool[key] = slot
             while len(self._pool) > 4:
                 _, old = self._pool.popitem(last=False)
@@ -243,14 +248,16 @@ class WgpuRasterLinearize:
                         cancel.raise_if_cancelled("gpu_raster_linearize")
                     sh = min(strip_h, h - y0)
                     strip = rgb_c[y0 : y0 + sh]
-                    raw_bytes = strip.tobytes()
-                    src_nbytes_aligned = _align_up_4(len(raw_bytes))
-                    if src_nbytes_aligned != len(raw_bytes):
-                        raw_bytes = raw_bytes + b"\x00" * (src_nbytes_aligned - len(raw_bytes))
+                    nbytes = strip.nbytes
+                    src_nbytes_aligned = _align_up_4(nbytes)
+                    if (nbytes & 3) == 0:
+                        src_upload: Any = strip
+                    else:
+                        src_upload = strip.tobytes() + b"\x00" * (src_nbytes_aligned - nbytes)
                     dst_nbytes = w * sh * 3 * 4
 
                     slot = self._get_slot_locked(w, sh, src_nbytes_aligned, dst_nbytes)
-                    dev.queue.write_buffer(slot["b_src"], 0, raw_bytes)
+                    dev.queue.write_buffer(slot["b_src"], 0, src_upload)
                     dev.queue.write_buffer(self._params_buf, 0, _PARAMS_STRUCT.pack(w, sh, 0, 0))
                     bg = dev.create_bind_group(
                         layout=self._bgl,
@@ -296,66 +303,22 @@ class WgpuRasterLinearize:
                 self._inflight = max(0, self._inflight - 1)
 
 
-_SINGLETON_LOCK = threading.Lock()
-_SINGLETON: WgpuRasterLinearize | None = None
-_BACKEND_CACHE: weakref.WeakKeyDictionary[Any, tuple[Any, WgpuRasterLinearize]] = weakref.WeakKeyDictionary()
+_CACHE: BackendWeakCache[WgpuRasterLinearize] = BackendWeakCache(
+    lambda **kw: WgpuRasterLinearize(**kw)
+)
+_BACKEND_CACHE = _CACHE.backends
 
 
 def trim_gpu_raster_pool(wgpu_backend: Any | None = None) -> int:
-    inst: WgpuRasterLinearize | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.get(wgpu_backend)
-            if entry is not None:
-                inst = entry[1]
-        else:
-            inst = _SINGLETON
-    return 0 if inst is None else inst.trim_pool()
+    return _CACHE.trim(wgpu_backend)
 
 
 def release_gpu_raster(wgpu_backend: Any | None = None, *, _locked: bool = False) -> None:
-    global _SINGLETON
-    inst: WgpuRasterLinearize | None = None
-    with _SINGLETON_LOCK:
-        if wgpu_backend is not None:
-            entry = _BACKEND_CACHE.pop(wgpu_backend, None)
-            if entry is not None:
-                inst = entry[1]
-        elif _SINGLETON is not None:
-            inst = _SINGLETON
-            _SINGLETON = None
-    if inst is not None:
-        inst.release(locked=_locked)
+    _CACHE.release(wgpu_backend, locked=_locked)
 
 
 def get_gpu_raster(wgpu_backend: Any | None = None) -> WgpuRasterLinearize | None:
-    global _SINGLETON
-    if wgpu_backend is not None:
-        backend_lock = getattr(wgpu_backend, "_lock", None)
-        stale: WgpuRasterLinearize | None = None
-        result: WgpuRasterLinearize | None = None
-        lock_ctx = backend_lock if backend_lock is not None else contextlib.nullcontext()
-        with lock_ctx:
-            dev = getattr(wgpu_backend, "_device", None)
-            wgpu_mod = getattr(wgpu_backend, "_wgpu", None)
-            with _SINGLETON_LOCK:
-                cached = _BACKEND_CACHE.get(wgpu_backend)
-                if dev is not None and wgpu_mod is not None:
-                    if cached is not None and cached[0] is dev:
-                        return cached[1]
-                    if cached is not None:
-                        stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-                    result = WgpuRasterLinearize(device=dev, wgpu_mod=wgpu_mod, shared_lock=backend_lock)
-                    _BACKEND_CACHE[wgpu_backend] = (dev, result)
-                elif cached is not None:
-                    stale = _BACKEND_CACHE.pop(wgpu_backend)[1]
-        if stale is not None:
-            stale.release()
-        return result
-    with _SINGLETON_LOCK:
-        if _SINGLETON is None:
-            _SINGLETON = WgpuRasterLinearize()
-        return _SINGLETON
+    return _CACHE.get(wgpu_backend)
 
 
 def try_linearize_srgb_to_rec2020_gpu(

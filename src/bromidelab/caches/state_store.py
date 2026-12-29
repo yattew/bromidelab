@@ -11,10 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 import logging
-import os
 from pathlib import Path
 import re
-import secrets
 import shutil
 import threading
 import time
@@ -26,6 +24,7 @@ from bromidelab.contracts import (
     SceneTelemetry,
     canonicalize_edits,
 )
+from bromidelab.fs_utils import atomic_write_json as _fs_atomic_write_json
 
 logger = logging.getLogger("bromidelab.state_store")
 
@@ -41,25 +40,20 @@ def _validate_id(raw: str, label: str) -> str:
 
 
 def _atomic_write_json(dest: Path, obj: Any) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    nonce = secrets.token_hex(6)
-    tmp = dest.parent / f"{dest.name}.tmp.{os.getpid()}.{threading.get_ident()}.{nonce}"
-    payload = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    _fs_atomic_write_json(dest, obj, indent=None, hidden_tmp=False)
+
+
+def _load_json_or_quarantine(path: Path) -> Any | None:
     try:
-        with open(tmp, "wb") as fh:
-            fh.write(payload)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        os.replace(tmp, dest)
-    except BaseException:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
+        logger.warning("Corrupt state file %s (%s); renaming to %s", path, exc, backup)
         try:
-            tmp.unlink(missing_ok=True)
+            path.replace(backup)
         except OSError:
             pass
-        raise
+        return None
 
 
 def _sanitize_edits(edits: EditParams | dict[str, Any]) -> EditParams:
@@ -129,13 +123,6 @@ class ProjectStateStore:
         with self._lock:
             return self._project_id
 
-    def set_project(self, project_id: str) -> None:
-        """Switch active project and lazily hydrate its state from <root>/<project_id>/."""
-        pid = _validate_id(project_id, "project_id")
-        with self._lock:
-            self._project_id = pid
-            self._get_bucket_locked(pid)
-
     def apply_edit(
         self,
         photo_id: str,
@@ -168,10 +155,7 @@ class ProjectStateStore:
             changed = prev_canon != next_canon
             history_dirty = False
 
-            if gesture_id == "__auto_init__":
-                # Initial auto-defaults (e.g. Simple-mode auto ISO NR) must not create an Undo step.
-                history_dirty = False
-            elif gesture_id:
+            if gesture_id:
                 if rec.active_gesture_id != gesture_id:
                     if changed:
                         # Snapshot pre_gesture_edits on the FIRST changing frame of a new
@@ -202,7 +186,7 @@ class ProjectStateStore:
             if seq > 0:
                 rec.applied_client_seq = seq
 
-            if persist:
+            if persist and changed:
                 self._persist_state_locked(bucket)
             if history_dirty:
                 self._persist_history_locked(bucket, pid, rec)
@@ -302,6 +286,23 @@ class ProjectStateStore:
                 self._load_history_locked(bucket, pid, rec)
             return bool(rec.undo_stack), bool(rec.redo_stack)
 
+    def undo_redo_labels(self, photo_id: str) -> tuple[str | None, str | None]:
+        """Return human labels describing the top undo and redo steps via snapshot diff."""
+        pid = _validate_id(photo_id, "photo_id")
+        with self._lock:
+            bucket = self._get_bucket_locked()
+            rec = bucket.photos.get(pid)
+            if rec is None:
+                if not self._history_path(bucket, pid).is_file():
+                    return None, None
+                rec = self._get_record_locked(bucket, pid, load_history=True)
+            elif not rec.history_loaded:
+                self._load_history_locked(bucket, pid, rec)
+            cur = rec.state.edits
+            u_lbl = _diff_edits_label(rec.undo_stack[-1], cur) if rec.undo_stack else None
+            r_lbl = _diff_edits_label(cur, rec.redo_stack[-1]) if rec.redo_stack else None
+            return u_lbl, r_lbl
+
     def save_telemetry(self, photo_id: str, telemetry: SceneTelemetry) -> None:
         pid = _validate_id(photo_id, "photo_id")
         with self._lock:
@@ -323,8 +324,10 @@ class ProjectStateStore:
         with self._lock:
             bucket = self._get_bucket_locked()
             rec = self._get_record_locked(bucket, pid)
-            rec.state.marked_for_export = bool(marked)
-            if persist:
+            flag = bool(marked)
+            changed = rec.state.marked_for_export != flag
+            rec.state.marked_for_export = flag
+            if persist and changed:
                 self._persist_state_locked(bucket)
             return rec.state.model_copy(deep=True)
 
@@ -342,13 +345,14 @@ class ProjectStateStore:
             self._persist_state_locked(bucket)
             return rec.state.model_copy(deep=True)
 
-    def set_last_render_ms(self, photo_id: str, elapsed_ms: float) -> None:
+    def set_last_render_ms(self, photo_id: str, elapsed_ms: float, *, persist: bool = False) -> None:
         pid = _validate_id(photo_id, "photo_id")
         with self._lock:
             bucket = self._get_bucket_locked()
             rec = self._get_record_locked(bucket, pid)
             rec.state.last_render_ms = float(elapsed_ms)
-            self._persist_state_locked(bucket)
+            if persist:
+                self._persist_state_locked(bucket)
 
     def list_marked_photos(self) -> list[str]:
         with self._lock:
@@ -394,19 +398,6 @@ class ProjectStateStore:
             self._persist_state_locked(bucket)
             return rec.crash_count
 
-    def record_crash(self, photo_id: str, reason: str = "", *, max_crashes: int = 2) -> tuple[int, bool]:
-        """Increment crash count and quarantine once count >= max_crashes."""
-        pid = _validate_id(photo_id, "photo_id")
-        with self._lock:
-            bucket = self._get_bucket_locked()
-            rec = self._get_record_locked(bucket, pid)
-            rec.crash_count += 1
-            rec.last_error = str(reason)
-            if rec.crash_count >= max(1, int(max_crashes)):
-                rec.quarantined = True
-            self._persist_state_locked(bucket)
-            return rec.crash_count, rec.quarantined
-
     def is_quarantined(self, photo_id: str) -> bool:
         pid = _validate_id(photo_id, "photo_id")
         with self._lock:
@@ -449,28 +440,12 @@ class ProjectStateStore:
             rec = bucket.photos.get(pid)
             return rec.photo_rev if rec is not None else 0
 
-    def get_applied_client_seq(self, photo_id: str) -> int:
-        pid = _validate_id(photo_id, "photo_id")
-        with self._lock:
-            bucket = self._get_bucket_locked()
-            rec = bucket.photos.get(pid)
-            return rec.applied_client_seq if rec is not None else 0
-
     def reset_client_seqs(self) -> None:
         """Zero all in-memory per-photo applied_client_seq counters on session claim/takeover."""
         with self._lock:
             for bucket in self._projects.values():
                 for rec in bucket.photos.values():
                     rec.applied_client_seq = 0
-
-    def bump_rev(self, photo_id: str) -> int:
-        pid = _validate_id(photo_id, "photo_id")
-        with self._lock:
-            bucket = self._get_bucket_locked()
-            rec = self._get_record_locked(bucket, pid)
-            rec.photo_rev += 1
-            self._persist_state_locked(bucket)
-            return rec.photo_rev
 
     # --- Internal helpers ---
 
@@ -518,15 +493,8 @@ class ProjectStateStore:
         path = self._state_path(bucket)
         if not path.is_file():
             return
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
-            logger.warning("Corrupt state file %s (%s); renaming to %s", path, exc, backup)
-            try:
-                path.replace(backup)
-            except OSError:
-                pass
+        raw = _load_json_or_quarantine(path)
+        if raw is None:
             return
         photos_raw = raw.get("photos") if isinstance(raw, dict) else None
         if not isinstance(photos_raw, dict):
@@ -557,16 +525,7 @@ class ProjectStateStore:
         path = self._telemetry_path(bucket)
         if not path.is_file():
             return
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
-            logger.warning("Corrupt state file %s (%s); renaming to %s", path, exc, backup)
-            try:
-                path.replace(backup)
-            except OSError:
-                pass
-            return
+        raw = _load_json_or_quarantine(path)
         if not isinstance(raw, dict):
             return
         for photo_id, entry in raw.items():
@@ -589,16 +548,7 @@ class ProjectStateStore:
         path = self._history_path(bucket, photo_id)
         if not path.is_file():
             return
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            backup = path.with_name(f"{path.name}.corrupt.{int(time.time())}")
-            logger.warning("Corrupt state file %s (%s); renaming to %s", path, exc, backup)
-            try:
-                path.replace(backup)
-            except OSError:
-                pass
-            return
+        raw = _load_json_or_quarantine(path)
         if not isinstance(raw, dict):
             return
         for target, key in ((rec.undo_stack, "undo"), (rec.redo_stack, "redo")):
@@ -648,3 +598,100 @@ class ProjectStateStore:
         rec: _PhotoRecord,
     ) -> None:
         _atomic_write_json(self._history_path(bucket, photo_id), rec.to_history_dict())
+
+
+_EDIT_FIELD_LABELS = {
+    "stock_id": "Emulsion",
+    "scanner_id": "Finish",
+    "stock_strength": "Strength",
+    "film_mode": "Film Mode",
+    "exposure_ev": "Exposure",
+    "contrast": "Contrast",
+    "highlights": "Highlights",
+    "shadows": "Shadows",
+    "whites": "Whites",
+    "blacks": "Blacks",
+    "wb_temp_k": "White Balance",
+    "wb_tint": "Tint",
+    "vibrance": "Vibrance",
+    "saturation": "Saturation",
+    "clarity": "Clarity",
+    "dehaze": "Dehaze",
+    "vignette": "Vignette",
+    "vignette_midpoint": "Vignette Midpoint",
+    "sharpening": "Sharpen",
+    "chroma_nr": "Color Noise Reduction",
+    "luma_nr": "Noise Reduction",
+    "bloom": "Lens Bloom",
+    "bloom_radius": "Bloom Spread",
+    "halation": "Halation",
+    "halation_threshold": "Halation Threshold",
+    "halation_spread": "Halation Spread",
+    "hsl": "HSL Mixer",
+    "grade_shadows_hue": "Color Grading",
+    "grade_shadows_sat": "Color Grading",
+    "grade_midtones_hue": "Color Grading",
+    "grade_midtones_sat": "Color Grading",
+    "grade_highlights_hue": "Color Grading",
+    "grade_highlights_sat": "Color Grading",
+    "grade_shadows_lum": "Color Grading",
+    "grade_midtones_lum": "Color Grading",
+    "grade_highlights_lum": "Color Grading",
+    "grade_balance": "Color Grading",
+    "grade_blending": "Color Grading",
+    "border_width_pct": "Border",
+    "border_top_pct": "Border Top",
+    "border_right_pct": "Border Right",
+    "border_bottom_pct": "Border Bottom",
+    "border_left_pct": "Border Left",
+    "border_linked": "Border Link",
+    "border_color": "Border Color",
+    "border_stamp_enabled": "Border Stamp",
+    "border_stamp_timestamp": "Border Stamp",
+    "border_stamp_location": "Border Stamp",
+    "border_stamp_camera": "Border Stamp",
+    "border_stamp_emulsion": "Border Stamp",
+    "border_stamp_filename": "Border Stamp",
+    "border_stamp_custom": "Border Stamp Text",
+    "border_stamp_position": "Border Stamp Position",
+    "border_stamp_size": "Border Stamp Size",
+    "border_stamp_color": "Border Stamp Color",
+    "border_stamp_font": "Border Stamp Font",
+    "border_stamp_style": "Border Stamp Style",
+    "border_stamp_tracking": "Border Stamp Spacing",
+    "grain_density": "Film Grain",
+    "grain_size": "Grain Size",
+    "grain_roughness": "Grain Roughness",
+    "grain_curve": "Grain Curve",
+    "curve_points": "Tone Curve",
+    "curve_points_r": "Tone Curve (R)",
+    "curve_points_g": "Tone Curve (G)",
+    "curve_points_b": "Tone Curve (B)",
+    "rotate_deg": "Straighten",
+    "rotate_90": "Rotate 90°",
+    "flip_h": "Flip",
+    "crop_x": "Crop",
+    "crop_y": "Crop",
+    "crop_w": "Crop",
+    "crop_h": "Crop",
+    "crop_aspect": "Crop Aspect",
+}
+
+
+def _diff_edits_label(before: EditParams, after: EditParams) -> str | None:
+    b = before.model_dump()
+    a = after.model_dump()
+    labels: list[str] = []
+    for key in a:
+        if b.get(key) == a.get(key):
+            continue
+        lbl = _EDIT_FIELD_LABELS.get(key, key.replace("_", " ").title())
+        if lbl not in labels:
+            labels.append(lbl)
+    if not labels:
+        return None
+    if len(labels) == 1:
+        return labels[0]
+    if len(labels) == 2:
+        return f"{labels[0]}, {labels[1]}"
+    return f"{labels[0]} + {len(labels) - 1} more"

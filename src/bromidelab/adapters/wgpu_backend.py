@@ -12,7 +12,6 @@ from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 import logging
-import math
 from pathlib import Path
 import queue
 import re
@@ -24,7 +23,11 @@ from typing import Any
 import cv2
 import numpy as np
 
-from bromidelab.hardware import LOW_RAM_THRESHOLD_GB, get_hardware_profile, is_low_ram_host
+from bromidelab.adapters.gpu_common import (
+    dispatch_dims,
+    safe_destroy as _safe_destroy,
+)
+from bromidelab.hardware import get_hardware_profile, is_low_ram_host
 from bromidelab.models import EditParams, FilmStockSpec
 from bromidelab.pipeline.context import CancelledError
 from bromidelab.pipeline.fast_lut import _make_cache_key as _make_lut_cache_key
@@ -79,7 +82,7 @@ _UNIFORM_SIZES: tuple[tuple[str, int], ...] = (
 
 
 def _dispatch_dims(w: int, h: int) -> tuple[int, int]:
-    return ((w + _WG_SIZE - 1) // _WG_SIZE, (h + _WG_SIZE - 1) // _WG_SIZE)
+    return dispatch_dims(w, h, _WG_SIZE)
 
 
 def _dispatch_dims_h(w: int, h: int) -> tuple[int, int]:
@@ -138,15 +141,6 @@ def _default_batch_budgets() -> tuple[int, int]:
     except Exception:
         return _BATCH_STAGING_MAX_LOW_RAM, _BATCH_SCRATCH_MAX_LOW_RAM
     return _BATCH_STAGING_MAX_HIGH_RAM, _BATCH_SCRATCH_MAX_HIGH_RAM
-
-
-def _safe_destroy(buf: Any) -> None:
-    if buf is None:
-        return
-    try:
-        buf.destroy()
-    except Exception:
-        pass
 
 
 class _GpuBufferLRU:
@@ -716,7 +710,7 @@ class WgpuRenderBackend:
             self._lut_pairs.move_to_end(lut_key)
             return cached
         if luts is None:
-            lut1d_f32, lut3d_f32 = get_float_luts(spec, edits, film_base_w, wgpu_backend=self)
+            lut1d_f32, lut3d_f32 = get_float_luts(spec, edits, film_base_w, wgpu_backend=None)
         else:
             lut1d_f32, lut3d_f32 = luts
         wgpu = self._wgpu
@@ -1012,6 +1006,7 @@ class WgpuRenderBackend:
                 "mod_w": mod_w,
                 "noise_sigma": noise_sigma,
                 "is_proxy": bool(req["is_proxy"]),
+                "fast_mode": bool(req.get("fast_mode", True)),
                 "wb_gains": wb_gains,
                 "veil_oriented": veil_oriented,
                 "t_oriented": t_oriented,
@@ -1103,6 +1098,7 @@ class WgpuRenderBackend:
         mod_w = item["mod_w"]
         noise_sigma = item["noise_sigma"]
         is_proxy = item["is_proxy"]
+        fast_mode = bool(item.get("fast_mode", True))
         wb_gains = item["wb_gains"]
         veil_oriented = item["veil_oriented"]
         t_oriented = item["t_oriented"]
@@ -1320,7 +1316,8 @@ class WgpuRenderBackend:
                     },
                 )
             rbg = tile_slot.rl_bgs[1]
-            for _ in range(4):
+            n_iters = 4 if fast_mode else (5 if is_proxy else 7)
+            for _ in range(n_iters):
                 pass_enc.set_pipeline(self._pipelines["sep_blur_h_pass"])
                 pass_enc.set_bind_group(0, rbg["psf_h"])
                 pass_enc.dispatch_workgroups(shx, shy, 1)
@@ -1884,6 +1881,7 @@ class WgpuRenderBackend:
         clarity_grid_fn: Any = None,
         cache_checkpoints: bool = True,
         dn_s_fn: Callable[[], np.ndarray | None] | None = None,
+        fast_mode: bool = True,
     ) -> Any:
         if tw <= 0 or th <= 0:
             return None
@@ -2011,336 +2009,90 @@ class WgpuRenderBackend:
                         inflight_count_added = True
                         core_bytes = tw * th * 16
                         halo_bytes = sw * sh * 16
-
-                        veil_buf = self._dummy_f32
-                        tmap_buf = self._dummy_f32
-                        vw = vh = 1
-                        if need_dehaze_upload and veil_oriented is not None and t_oriented is not None:
-                            vh, vw = int(veil_oriented.shape[0]), int(veil_oriented.shape[1])
-                            veil_buf, _ = self._get_or_upload_f32_locked(
-                                self._dehaze_bufs,
-                                orient_key,
-                                cached_veil_src if cached_veil_src is not None else veil_oriented,
-                                already_contiguous=cached_veil_src is not None,
-                                temp_bufs=temp_bufs,
-                            )
-                            tmap_buf, _ = self._get_or_upload_f32_locked(
-                                self._dehaze_bufs,
-                                t_key,
-                                cached_tmap_src if cached_tmap_src is not None else t_oriented,
-                                already_contiguous=cached_tmap_src is not None,
-                                temp_bufs=temp_bufs,
-                            )
-
-                        bh_buf = self._dummy_f32
-                        bh_w = bh_h = 1
-                        if need_optics and bh_key is not None:
-                            existing_bh = self._bh_bufs.get(bh_key)
-                            if existing_bh is not None:
-                                meta_bh = self._bh_shapes.get(bh_key)
-                                if meta_bh is not None:
-                                    bh_buf = existing_bh
-                                    bh_h, bh_w = meta_bh
-                                elif cached_bh_delta is not None and getattr(cached_bh_delta, "size", 0) > 0:
-                                    bh_buf = existing_bh
-                                    bh_h, bh_w = int(cached_bh_delta.shape[0]), int(cached_bh_delta.shape[1])
-                                    self._bh_shapes[bh_key] = (bh_h, bh_w)
-                            elif cached_bh_delta is not None and getattr(cached_bh_delta, "size", 0) > 0:
-                                bh_h, bh_w = int(cached_bh_delta.shape[0]), int(cached_bh_delta.shape[1])
-                                if cache_checkpoints:
-                                    bh_buf, bh_cached = self._get_or_upload_f32_locked(
-                                        self._bh_bufs,
-                                        bh_key,
-                                        cached_bh_delta,
-                                        already_contiguous=True,
-                                        shapes=self._bh_shapes,
-                                        temp_bufs=temp_bufs,
-                                    )
-                                    if bh_cached:
-                                        self._bh_shapes[bh_key] = (bh_h, bh_w)
-                                else:
-                                    bh_buf = dev.create_buffer_with_data(
-                                        data=cached_bh_delta,
-                                        usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
-                                    )
-                                    temp_bufs.append(bh_buf)
-
-                        lut1d_buf, lut3d_buf = self._get_lut_pair_locked(
-                            spec, edits, mod_w, key=lut_key, luts=cached_luts
-                        )
-                        out_rgba_buf = slot.get_scratch(dev, wgpu, "out_rgba", out_rgba_bytes)
                         staging_buf = slot.get_staging_read(dev, wgpu, out_rgba_bytes)
 
-                        fb_params = compute_film_base_gpu_params(
-                            spec, edits, film_base_w=mod_w, noise_sigma=noise_sigma
-                        )
-                        if need_tone and cached_in_src is not None:
-                            in_rgb_buf = slot.get_scratch(dev, wgpu, "in_rgb", int(cached_in_src.nbytes))
-                            q.write_buffer(in_rgb_buf, 0, cached_in_src)
-
-                            eff_hi = fb_params["eff_hi"]
-                            eff_sh = fb_params["eff_sh"]
-                            eff_wh = fb_params["eff_wh"]
-                            sh_upper = fb_params["sh_upper"]
-                            flags = 0
-                            if abs(eff_hi) > 1e-3:
-                                flags |= 1
-                            if abs(eff_sh) > 1e-3:
-                                flags |= 2
-                            if abs(eff_wh) > 1e-3:
-                                flags |= 4
-                            d_val = float(edits.dehaze) / 100.0
-                            d_coeff = 0.0
-                            if has_dehaze and (
-                                d_val <= 0.0
-                                or (veil_oriented is not None and t_oriented is not None)
-                            ):
-                                flags |= 8
-                                d_coeff = min(0.82, 0.72 * d_val) if d_val > 0.0 else (-d_val * 0.16)
-
-                            out_tone_w, out_tone_h = (sw, sh) if has_sharp else (tw, th)
-                            trim_x, trim_y = (0, 0) if has_sharp else (cx0, cy0)
-                            q.write_buffer(
-                                slot.uniforms["tone"],
-                                0,
-                                _TONE_STRUCT.pack(
-                                    float(wb_gains[0]), float(wb_gains[1]), float(wb_gains[2]), float(veil_scale),
-                                    eff_hi / 100.0 * 1.40, eff_sh / 100.0 * 1.25, eff_wh / 100.0 * 0.95, sh_upper,
-                                    d_val, d_coeff, float(flags), 0.0,
-                                    out_tone_w, out_tone_h, sw, sh,
-                                    trim_x, trim_y, sx0, sy0,
-                                    full_w, full_h, vw, vh,
-                                ),
-                            )
-                            if has_sharp:
-                                tone_out_buf = slot.get_scratch(dev, wgpu, "tone_halo", halo_bytes)
-                            else:
-                                lin_core_buf = dev.create_buffer(
-                                    size=core_bytes,
-                                    usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.COPY_SRC,
-                                )
-                                pending_lin_core = lin_core_buf
-                                tone_out_buf = lin_core_buf
-
-                        if need_tone and has_sharp:
-                            thr = fb_params["thr"]
-                            damp_f = fb_params["damp_f"]
-                            acuity_scale = fb_params["acuity_scale"]
-                            out_blend = fb_params["out_blend"]
-                            sp = _SHARP_STRUCT.pack(thr, damp_f, acuity_scale, out_blend, sw, sh, tw, th, cx0, cy0, 0, 0)
-                            for nm in ("sharp_i", "sharp_m", "sharp_r", "sharp_u", "sharp_s", "sharp_f"):
-                                q.write_buffer(slot.uniforms[nm], 0, sp)
-                            lin_core_buf = dev.create_buffer(
-                                size=core_bytes,
-                                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.COPY_SRC,
-                            )
-                            pending_lin_core = lin_core_buf
-
-                        if need_optics:
-                            q.write_buffer(
-                                slot.uniforms["opt"],
-                                0,
-                                _OPTICS_STRUCT.pack(tw, th, x0, y0, full_w, full_h, bh_w, bh_h),
-                            )
-                            post_opt_buf = dev.create_buffer(
-                                size=core_bytes,
-                                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST | wgpu.BufferUsage.COPY_SRC,
-                            )
-                            pending_post_opt = post_opt_buf
-
-                        has_mix = 1 if (spec.channel_mix_matrix is not None and edits.stock_strength > 1e-4) else 0
-                        if has_mix:
-                            w_m = min(float(edits.stock_strength), 1.0)
-                            target = np.array(spec.channel_mix_matrix, dtype=np.float32)
-                            mat = np.eye(3, dtype=np.float32) * np.float32(1.0 - w_m) + target * np.float32(w_m)
-                            mr, mg, mb = mat[0], mat[1], mat[2]
-                        else:
-                            mr = (1.0, 0.0, 0.0)
-                            mg = (0.0, 1.0, 0.0)
-                            mb = (0.0, 0.0, 1.0)
-                        clarity_buf = self._dummy_clarity_buf
-                        clarity_amt = 0.0
-                        clarity_cw = clarity_ch = 1
-                        if abs(eff_clar) > 1e-3 and clarity_key is not None and callable(clarity_grid_fn):
-                            existing_clar = self._clarity_bufs.get(clarity_key)
-                            if existing_clar is not None:
-                                clarity_buf = existing_clar
-                                if cached_clarity_arr is not None:
-                                    clarity_ch, clarity_cw = (
-                                        int(cached_clarity_arr.shape[0]),
-                                        int(cached_clarity_arr.shape[1]),
-                                    )
-                                    clarity_amt = eff_clar / 100.0 * 0.55
-                                else:
-                                    meta = self._clarity_shapes.get(clarity_key)
-                                    if meta is not None:
-                                        clarity_ch, clarity_cw = meta
-                                        clarity_amt = eff_clar / 100.0 * 0.55
-                            elif cached_clarity_arr is not None:
-                                clarity_ch, clarity_cw = (
-                                    int(cached_clarity_arr.shape[0]),
-                                    int(cached_clarity_arr.shape[1]),
-                                )
-                                if cache_checkpoints:
-                                    clarity_buf, clarity_cached = self._get_or_upload_f32_locked(
-                                        self._clarity_bufs,
-                                        clarity_key,
-                                        cached_clarity_arr,
-                                        already_contiguous=True,
-                                        shapes=self._clarity_shapes,
-                                        temp_bufs=temp_bufs,
-                                    )
-                                    if clarity_cached:
-                                        self._clarity_shapes[clarity_key] = (clarity_ch, clarity_cw)
-                                else:
-                                    clarity_buf = dev.create_buffer_with_data(
-                                        data=cached_clarity_arr,
-                                        usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
-                                    )
-                                    temp_bufs.append(clarity_buf)
-                                clarity_amt = eff_clar / 100.0 * 0.55
-                        is_phys = getattr(spec, "engine", "legacy") == "physics"
-                        lut3d_size = 33 if is_phys else 17
-                        direct_rec_flag = 1.0 if is_phys else 0.0
-                        q.write_buffer(
-                            slot.uniforms["film"],
-                            0,
-                            _FILM_STRUCT.pack(
-                                float(mr[0]), float(mr[1]), float(mr[2]), 0.0,
-                                float(mg[0]), float(mg[1]), float(mg[2]), 0.0,
-                                float(mb[0]), float(mb[1]), float(mb[2]), 0.0,
-                                tw, th, has_mix, lut3d_size,
-                                float(clarity_amt), float(mod_w), 1.0 if edits.clarity >= 0.0 else 0.0, direct_rec_flag,
-                                int(x0), int(y0), int(full_w), int(full_h),
-                                int(clarity_cw), int(clarity_ch), 0, 0,
-                                float(fb_params["clarity_shadow_edge0"]), float(fb_params["clarity_shadow_edge1"]), 0.0, 0.0,
-                            ),
-                        )
-
+                        item = {
+                            "tw": tw,
+                            "th": th,
+                            "sw": sw,
+                            "sh": sh,
+                            "sx0": sx0,
+                            "sy0": sy0,
+                            "x0": x0,
+                            "y0": y0,
+                            "cx0": cx0,
+                            "cy0": cy0,
+                            "full_w": full_w,
+                            "full_h": full_h,
+                            "core_bytes": core_bytes,
+                            "halo_bytes": halo_bytes,
+                            "out_rgba_bytes": out_rgba_bytes,
+                            "has_bh": has_bh,
+                            "has_sharp": has_sharp,
+                            "has_dehaze": has_dehaze,
+                            "eff_clar": eff_clar,
+                            "spec": spec,
+                            "edits": edits,
+                            "mod_w": mod_w,
+                            "noise_sigma": noise_sigma,
+                            "is_proxy": is_proxy,
+                            "fast_mode": fast_mode,
+                            "wb_gains": wb_gains,
+                            "veil_oriented": veil_oriented,
+                            "t_oriented": t_oriented,
+                            "veil_scale": veil_scale,
+                            "bh_key": bh_key,
+                            "clarity_key": clarity_key,
+                            "clarity_grid_fn": clarity_grid_fn,
+                            "cache_checkpoints": cache_checkpoints,
+                            "orient_key": orient_key,
+                            "t_key": t_key,
+                            "lut_key": lut_key,
+                            "lin_core_key": lin_core_key,
+                            "post_optics_key": post_optics_key,
+                            "cached_in_src": cached_in_src,
+                            "cached_veil_src": cached_veil_src,
+                            "cached_tmap_src": cached_tmap_src,
+                            "cached_bh_delta": cached_bh_delta,
+                            "cached_luts": cached_luts,
+                            "cached_clarity_arr": cached_clarity_arr,
+                        }
                         enc = dev.create_command_encoder(label="tile_island_c")
                         p = enc.begin_compute_pass(label="island_c")
-
-                        if need_tone:
-                            gx, gy = _dispatch_dims(out_tone_w, out_tone_h)
-                            p.set_pipeline(self._pipelines["tone_dehaze_pass"])
-                            p.set_bind_group(
-                                0,
-                                self._bg(
-                                    "tone_dehaze_pass",
-                                    [slot.uniforms["tone"], in_rgb_buf, veil_buf, tmap_buf, tone_out_buf],
-                                ),
-                            )
-                            p.dispatch_workgroups(gx, gy, 1)
-
-                        if need_tone and has_sharp:
-                            f32_bytes = sw * sh * 4
-                            b_y = slot.get_scratch(dev, wgpu, "sh_y", f32_bytes)
-                            b_guide = slot.get_scratch(dev, wgpu, "sh_guide", f32_bytes)
-                            b_tmp = slot.get_scratch(dev, wgpu, "sh_tmp", f32_bytes)
-                            b_b1 = slot.get_scratch(dev, wgpu, "sh_b1", f32_bytes)
-                            b_b2 = slot.get_scratch(dev, wgpu, "sh_b2", f32_bytes)
-                            b_mask = slot.get_scratch(dev, wgpu, "sh_mask", f32_bytes)
-                            b_mask2 = slot.get_scratch(dev, wgpu, "sh_mask2", f32_bytes)
-                            b_est = slot.get_scratch(dev, wgpu, "sh_est", f32_bytes)
-                            b_rel = slot.get_scratch(dev, wgpu, "sh_rel", f32_bytes)
-                            b_estg = slot.get_scratch(dev, wgpu, "sh_estg", f32_bytes)
-                            b_estgb = slot.get_scratch(dev, wgpu, "sh_estgb", f32_bytes)
-
-                            sgx, sgy = _dispatch_dims(sw, sh)
-                            shx, shy = _dispatch_dims_h(sw, sh)
-                            p.set_pipeline(self._pipelines["sharp_init_pass"])
-                            p.set_bind_group(
-                                0,
-                                self._bg("sharp_init_pass", [slot.uniforms["sharp_i"], tone_out_buf, b_y, b_guide, b_est]),
-                            )
-                            p.dispatch_workgroups(sgx, sgy, 1)
-
-                            r1, w1 = _pack_gaussian_weights(1.0 if is_proxy else 1.4)
-                            r2, w2 = _pack_gaussian_weights(2.5 if is_proxy else 3.6)
-                            rm, wm = _pack_gaussian_weights(0.9)
-                            rp, wp = _pack_fixed_gaussian_weights(5, 0.60 if is_proxy else 0.85)
-                            re, we = _pack_gaussian_weights(1.05 if is_proxy else 1.45)
-
-                            self._encode_sep_blur_locked(slot, p, "blur_b1", b_guide, b_tmp, b_b1, sw, sh, r1, w1)
-                            self._encode_sep_blur_locked(slot, p, "blur_b2", b_guide, b_tmp, b_b2, sw, sh, r2, w2)
-
-                            p.set_pipeline(self._pipelines["sharp_mask_pass"])
-                            p.set_bind_group(0, self._bg("sharp_mask_pass", [slot.uniforms["sharp_m"], b_b1, b_b2, b_mask]))
-                            p.dispatch_workgroups(sgx, sgy, 1)
-                            self._encode_sep_blur_locked(slot, p, "blur_mask", b_mask, b_tmp, b_mask2, sw, sh, rm, wm)
-
-                            q.write_buffer(slot.uniforms["blur_psf"], 0, _BLUR_STRUCT.pack(sw, sh, rp, 0, *wp))
-                            if slot.rl_bgs is None or slot.rl_bgs[0] != (sw, sh):
-                                slot.rl_bgs = (
-                                    (sw, sh),
-                                    {
-                                        "psf_h": self._bg("sep_blur_h_pass", [slot.uniforms["blur_psf"], b_est, b_tmp]),
-                                        "v_ratio": self._bg("rl_v_ratio_pass", [slot.uniforms["blur_psf"], b_tmp, b_y, b_rel, slot.uniforms["sharp_r"]]),
-                                        "rel_h": self._bg("sep_blur_h_pass", [slot.uniforms["blur_psf"], b_rel, b_tmp]),
-                                        "v_update": self._bg("rl_v_update_pass", [slot.uniforms["blur_psf"], b_tmp, b_mask2, b_est]),
-                                    },
-                                )
-                            rbg = slot.rl_bgs[1]
-
-                            for _ in range(4):
-                                p.set_pipeline(self._pipelines["sep_blur_h_pass"])
-                                p.set_bind_group(0, rbg["psf_h"])
-                                p.dispatch_workgroups(shx, shy, 1)
-                                p.set_pipeline(self._pipelines["rl_v_ratio_pass"])
-                                p.set_bind_group(0, rbg["v_ratio"])
-                                p.dispatch_workgroups(sgx, sgy, 1)
-                                p.set_pipeline(self._pipelines["sep_blur_h_pass"])
-                                p.set_bind_group(0, rbg["rel_h"])
-                                p.dispatch_workgroups(shx, shy, 1)
-                                p.set_pipeline(self._pipelines["rl_v_update_pass"])
-                                p.set_bind_group(0, rbg["v_update"])
-                                p.dispatch_workgroups(sgx, sgy, 1)
-
-                            p.set_pipeline(self._pipelines["sharp_est_sqrt_pass"])
-                            p.set_bind_group(0, self._bg("sharp_est_sqrt_pass", [slot.uniforms["sharp_s"], b_est, b_estg]))
-                            p.dispatch_workgroups(sgx, sgy, 1)
-                            self._encode_sep_blur_locked(slot, p, "blur_estg", b_estg, b_tmp, b_estgb, sw, sh, re, we)
-
-                            cgx, cgy = _dispatch_dims(tw, th)
-                            p.set_pipeline(self._pipelines["sharp_finish_pass"])
-                            p.set_bind_group(
-                                0,
-                                self._bg("sharp_finish_pass", [slot.uniforms["sharp_f"], tone_out_buf, b_y, b_mask2, b_estg, b_estgb, lin_core_buf]),
-                            )
-                            p.dispatch_workgroups(cgx, cgy, 1)
-
-                        cgx, cgy = _dispatch_dims(tw, th)
-                        if need_optics:
-                            p.set_pipeline(self._pipelines["optics_apply_pass"])
-                            p.set_bind_group(0, self._bg("optics_apply_pass", [slot.uniforms["opt"], lin_core_buf, bh_buf, post_opt_buf]))
-                            p.dispatch_workgroups(cgx, cgy, 1)
-
-                        film_in_buf = post_opt_buf if has_bh else lin_core_buf
-                        p.set_pipeline(self._pipelines["film_lut_pack_pass"])
-                        p.set_bind_group(
-                            0,
-                            self._bg(
-                                "film_lut_pack_pass",
-                                [slot.uniforms["film"], film_in_buf, lut1d_buf, lut3d_buf, out_rgba_buf, clarity_buf],
-                            ),
+                        out_rgba_buf, created_lc, created_po = self._encode_tile_passes_locked(
+                            dev,
+                            wgpu,
+                            q,
+                            slot,
+                            p,
+                            item,
+                            post_opt_buf=post_opt_buf,
+                            lin_core_buf=lin_core_buf,
+                            need_tone=need_tone,
+                            need_optics=need_optics,
+                            need_dehaze_upload=need_dehaze_upload,
+                            temp_bufs=temp_bufs,
+                            batch_lin_core={},
+                            batch_post_opt={},
                         )
-                        p.dispatch_workgroups(cgx, cgy, 1)
+                        pending_lin_core = created_lc
+                        pending_post_opt = created_po
                         p.end()
 
                         enc.copy_buffer_to_buffer(out_rgba_buf, 0, staging_buf, 0, out_rgba_bytes)
                         q.submit([enc.finish()])
 
-                        if need_tone and lin_core_buf is not None:
+                        if created_lc is not None:
                             if not cache_checkpoints or not self._put_lru_locked(
-                                self._lin_core, lin_core_key, lin_core_buf, core_bytes
+                                self._lin_core, lin_core_key, created_lc, core_bytes
                             ):
-                                temp_bufs.append(lin_core_buf)
+                                temp_bufs.append(created_lc)
                             pending_lin_core = None
-                        if need_optics and post_opt_buf is not None:
+                        if created_po is not None:
                             if not cache_checkpoints or not self._put_lru_locked(
-                                self._post_optics, post_optics_key, post_opt_buf, core_bytes
+                                self._post_optics, post_optics_key, created_po, core_bytes
                             ):
-                                temp_bufs.append(post_opt_buf)
+                                temp_bufs.append(created_po)
                             pending_post_opt = None
                         self._inflight_photos[photo_id] = self._inflight_photos.get(photo_id, 0) + 1
                         inflight_added = True
@@ -2544,6 +2296,18 @@ class WgpuRenderBackend:
                 removed += trim_gpu_clarity_pool(self)
             except Exception:
                 pass
+            try:
+                from bromidelab.adapters.gpu_wavelets import trim_gpu_wavelets_pool
+
+                removed += trim_gpu_wavelets_pool(self)
+            except Exception:
+                pass
+            try:
+                from bromidelab.adapters.gpu_demosaic import trim_gpu_demosaic_pool
+
+                removed += trim_gpu_demosaic_pool(self)
+            except Exception:
+                pass
         return removed
 
     def _release_locked(self) -> None:
@@ -2593,6 +2357,12 @@ class WgpuRenderBackend:
             from bromidelab.adapters.gpu_clarity import release_gpu_clarity
 
             release_gpu_clarity(self, _locked=True)
+        except Exception:
+            pass
+        try:
+            from bromidelab.pipeline.physics_emulsion import clear_wgpu_caches
+
+            clear_wgpu_caches(self, _locked=True)
         except Exception:
             pass
         self._drain_deferred_destroy_locked()

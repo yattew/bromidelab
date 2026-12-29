@@ -351,9 +351,9 @@ fn bayer_fbdd_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
         let flat_w = 1.0 - smoothstep(sigma_g * 1.2, sigma_g * 3.0, avg_dev);
         let bilat_g = bsum / max(bw, 1e-6);
 
-        // Gentle luma blend (max 0.35) + isolated G spike clamp (> 2.8 sigma).
+        // Gentle luma blend (max 0.55) + isolated G spike clamp (> 2.8 sigma).
         let g_out_w = smoothstep(sigma_g * 2.2, sigma_g * 3.8, abs(c - g_med)) * flat_w;
-        var out_g = mix(c, bilat_g, strength * 0.35 * flat_w);
+        var out_g = mix(c, bilat_g, strength * 0.55 * flat_w);
         out_g = mix(out_g, g_med, strength * 0.65 * g_out_w);
         b_vh[idx] = clamp(out_g, -0.05, 1.0);
         return;

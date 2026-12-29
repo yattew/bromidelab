@@ -26,7 +26,7 @@ All UI labels, preset IDs, and runtime loaders operate exclusively on generic, d
 | `saturated_slide` | Saturated Slide | Fujifilm Velvia 50 | `e6_reversal` | `Velvia50` (SSF fallback: `Fujifilm200`) | 8 (6 scorable) | `neutral` | **Approved** (R1, 7.6/10, pΔE00 13.98, LOOCV 14.46) |
 | `cinema_tungsten` | Cinema Tungsten | Kodak Vision3 500T | `cinema_negative` | `Vision3_500T` (`V3500T`, remjet) | 13 (10 scorable) | `neutral` | **Approved** (R2, 8.6/10, pΔE00 6.37, LOOCV 6.70) |
 | `classic_mono` | Classic Mono | Kodak Tri-X 400 | `bw_panchromatic` | Empirical (`BwConfig`: γ=1.12, toe=0.18, knee=0.72) | 22 (22 scorable) | `neutral` | **Approved** (R3, 8.7/10, pΔE00 4.01, evΔE00 2.01, LOOCV 4.16) |
-| `neutral_panchromatic` | Neutral Panchromatic | Ilford HP5 Plus 400 | `bw_panchromatic` | Empirical (`BwConfig`: γ=0.92, toe=0.28, knee=0.75) | 8 (7 scorable) | `neutral` | **Approved** (R2, 8.8/10, pΔE00 6.68, LOOCV 7.52) |
+| `neutral_panchromatic` | Neutral Mono | Ilford HP5 Plus 400 | `bw_panchromatic` | Empirical (`BwConfig`: γ=0.92, toe=0.28, knee=0.75) | 8 (7 scorable) | `neutral` | **Approved** (R2, 8.8/10, pΔE00 6.68, LOOCV 7.52) |
 
 \* *Trademark-safe label pending user confirmation.*
 

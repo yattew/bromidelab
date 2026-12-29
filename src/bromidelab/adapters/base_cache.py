@@ -30,6 +30,7 @@ import sys
 import threading
 import time
 from typing import Any
+import weakref
 import zlib
 
 import numpy as np
@@ -40,7 +41,7 @@ from bromidelab.pipeline.context import CancelToken, DecodedSource
 
 log = logging.getLogger("bromidelab.base_cache")
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULT_MAX_MB = 4096
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _CRC_CHUNK_BYTES = 1024 * 1024
@@ -48,6 +49,7 @@ _KEY_LOCK_STRIPES = 64
 _ORPHAN_NPY_MAX_AGE_S = 60.0
 _STALE_TMP_MAX_AGE_S = 300.0
 _ASYNC_QUEUE_MAX = 2
+_MAX_EXIF_BYTES = 16 * 1024
 
 
 def default_base_cache_dir() -> Path:
@@ -201,6 +203,7 @@ class BaseFrameDiskCache:
 
         self.enabled = (not env_disabled) and (self.max_bytes > 0)
         self._lock = threading.Lock()
+        self._evict_lock = threading.Lock()
         self._key_locks = [threading.Lock() for _ in range(_KEY_LOCK_STRIPES)]
         self._hits = 0
         self._misses = 0
@@ -212,7 +215,15 @@ class BaseFrameDiskCache:
         self._async_active = 0
         self._async_closed = False
         self._writer_thread: threading.Thread | None = None
-        atexit.register(self.close)
+        weak_self = weakref.ref(self)
+
+        def _on_exit() -> None:
+            inst = weak_self()
+            if inst is not None:
+                inst.close()
+
+        self._atexit_cb = _on_exit
+        atexit.register(self._atexit_cb)
 
     def _ensure_writer_thread(self) -> None:
         if self._writer_thread is None or not self._writer_thread.is_alive():
@@ -267,6 +278,10 @@ class BaseFrameDiskCache:
 
     def close(self) -> None:
         """Drain and stop the optional background writer thread."""
+        try:
+            atexit.unregister(self._atexit_cb)
+        except Exception:
+            pass
         with self._async_cond:
             if self._async_closed:
                 return
@@ -530,7 +545,7 @@ class BaseFrameDiskCache:
                 os.replace(tmp_meta, meta_path)
             with self._lock:
                 self._puts += 1
-            self._evict_if_needed()
+            self._evict_if_needed(keep=digest)
             return True
         except OSError as exc:
             log.debug("Base cache write failed for %s: %s", arr_path.name, exc)
@@ -540,10 +555,10 @@ class BaseFrameDiskCache:
             _unlink_quiet(tmp_arr, tmp_meta)
             raise
 
-    def _evict_if_needed(self) -> int:
+    def _evict_if_needed(self, *, keep: str | None = None) -> int:
         if not self.enabled:
             return 0
-        with self._lock:
+        with self._evict_lock:
             try:
                 if self.cache_dir.is_symlink() or not self.cache_dir.is_dir():
                     return 0
@@ -595,13 +610,17 @@ class BaseFrameDiskCache:
 
                 entries.sort(key=lambda item: (item[0], item[1]))
                 removed = 0
-                for _mtime_ns, _stem, size, arr_path, meta_path in entries:
+                for _mtime_ns, stem, size, arr_path, meta_path in entries:
                     if total_bytes <= self.max_bytes:
                         break
+                    if keep is not None and stem == keep:
+                        continue
                     _unlink_quiet(arr_path, meta_path)
                     total_bytes -= size
                     removed += 1
-                self._evictions += removed
+                if removed:
+                    with self._lock:
+                        self._evictions += removed
                 return removed
             except OSError:
                 return 0
@@ -642,7 +661,9 @@ class BaseFrameDiskCache:
         exif_bytes: bytes | None = None
         if isinstance(exif_b64, str) and exif_b64:
             try:
-                exif_bytes = base64.b64decode(exif_b64)
+                decoded_exif = base64.b64decode(exif_b64)
+                if len(decoded_exif) <= _MAX_EXIF_BYTES:
+                    exif_bytes = decoded_exif
             except Exception:
                 exif_bytes = None
         h, w = int(arr.shape[0]), int(arr.shape[1])
@@ -652,6 +673,7 @@ class BaseFrameDiskCache:
             height=h,
             exif_bytes=exif_bytes,
             exif_summary=str(meta.get("exif_summary", "unavailable")),
+            as_shot_kelvin=int(meta["as_shot_kelvin"]) if meta.get("as_shot_kelvin") else None,
             is_raw=bool(meta.get("is_raw", False)),
             half_size=bool(meta.get("half_size", half_size)),
             native_width=int(meta.get("native_width", w) or w),
@@ -671,13 +693,14 @@ class BaseFrameDiskCache:
     ) -> bool:
         """Persist a decoded float32 frame and its metadata atomically."""
         exif_b64: str | None = None
-        if decoded.exif_bytes:
+        if decoded.exif_bytes and len(decoded.exif_bytes) <= _MAX_EXIF_BYTES:
             exif_b64 = base64.b64encode(decoded.exif_bytes).decode("ascii")
         extra_meta = {
             "width": int(decoded.width),
             "height": int(decoded.height),
             "exif_bytes_b64": exif_b64,
             "exif_summary": str(decoded.exif_summary),
+            "as_shot_kelvin": int(decoded.as_shot_kelvin) if decoded.as_shot_kelvin else None,
             "is_raw": bool(decoded.is_raw),
             "half_size": bool(decoded.half_size),
             "native_width": int(decoded.native_width),
@@ -756,6 +779,10 @@ class BaseFrameDiskCache:
                     source_path,
                     cancel,
                 )
+                if canonical_key not in self._async_queue:
+                    self._async_queue.append(canonical_key)
+                    self._ensure_writer_thread()
+                    self._async_cond.notify()
                 return True
             if len(self._async_queue) >= _ASYNC_QUEUE_MAX:
                 return self._put_decoded_sync(

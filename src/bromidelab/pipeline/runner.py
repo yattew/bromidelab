@@ -6,7 +6,6 @@ from collections.abc import Callable
 import logging
 import math
 from pathlib import Path
-import threading
 import time
 from typing import Any
 
@@ -14,13 +13,21 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from bromidelab.adapters.codec import CodecPort, PillowCodec
+from bromidelab.adapters.codec import (
+    CodecPort,
+    PillowCodec,
+    build_border_stamp_text,
+    resolve_border_sides_pct,
+)
 from bromidelab.adapters.compute import apply_thread_cap
-from bromidelab.adapters.decoder import decode_image, extract_fast_thumb_bytes
-from bromidelab.adapters.denoiser import DenoiserPort, make_denoiser
+from bromidelab.adapters.decoder import (
+    decode_image,
+    extract_fast_thumb_bytes,
+    resolve_export_exif_bytes,
+)
+from bromidelab.adapters.denoiser import DenoiserPort
 from bromidelab.contracts import (
     ComputeProfile,
-    EditParams,
     JobSpec,
     compute_quality_scale,
     crop_pixel_dims,
@@ -28,19 +35,22 @@ from bromidelab.contracts import (
     neutral_edits_preserving_geometry,
     oriented_dimensions,
 )
-from bromidelab.models import get_stock_spec
+from bromidelab.models import get_scanner_spec, get_stock_spec
 from bromidelab.pipeline.context import (
     CancelToken,
     DecodedSource,
     FullFrameAnalysis,
     StageOutput,
+    check_cancel as _check_cancel,
+    emit_progress as _emit_progress,
+    get_default_denoiser as _get_default_denoiser,
 )
 from bromidelab.pipeline.fast_lut import fast_film_sim
 from bromidelab.pipeline.kernels import (
     apply_bloom_and_halation,
     apply_color_and_grading,
     apply_display_tone_presence,
-    apply_hd_tone_curve,
+    apply_film_grain,
     apply_linear_capture_sharpen,
     apply_linear_tone_recovery_and_dehaze,
     apply_stock_channel_mix,
@@ -59,33 +69,7 @@ from bromidelab.pipeline.kernels import (
 
 log = logging.getLogger("bromidelab.runner")
 
-_DEFAULT_DENOISER_LOCK = threading.Lock()
-_DEFAULT_DENOISER: DenoiserPort | None = None
 _DEFAULT_CODEC = PillowCodec()
-
-
-def _get_default_denoiser() -> DenoiserPort:
-    global _DEFAULT_DENOISER
-    if _DEFAULT_DENOISER is None:
-        with _DEFAULT_DENOISER_LOCK:
-            if _DEFAULT_DENOISER is None:
-                _DEFAULT_DENOISER = make_denoiser("oidn_subgrid")
-    return _DEFAULT_DENOISER
-
-
-def _check_cancel(cancel: CancelToken | None, stage: str) -> None:
-    if cancel is not None:
-        cancel.raise_if_cancelled(stage)
-
-
-def _emit_progress(
-    on_progress: Callable[[float, str], None] | None, pct: float, stage: str
-) -> None:
-    if on_progress is not None:
-        try:
-            on_progress(float(pct), stage)
-        except Exception:
-            pass
 
 
 def _orient_2d_or_3d(arr: np.ndarray, flip_h: bool, rotate_90: int) -> np.ndarray:
@@ -157,6 +141,9 @@ def analyze_full_frame(
     orig_w: int | None = None,
     orig_h: int | None = None,
     wgpu_backend: Any | None = None,
+    as_shot_kelvin: int | None = None,
+    capture_timestamp: str = "",
+    location_label: str = "",
 ) -> FullFrameAnalysis:
     """Compute once-per-photo full-frame telemetry, noise floor, and unrotated dehaze context."""
     _check_cancel(cancel, "analyze")
@@ -186,6 +173,9 @@ def analyze_full_frame(
         exif_summary=exif_summary,
         proxy=proxy,
         noise_sigma=noise_sigma,
+        as_shot_kelvin=as_shot_kelvin,
+        capture_timestamp=capture_timestamp,
+        location_label=location_label,
     )
     _check_cancel(cancel, "analyze")
     veil_c, t_coarse = compute_dehaze_maps(proxy)
@@ -625,7 +615,7 @@ def render_job(
         edits.sharpening,
         is_proxy=is_proxy,
         film_base_w=fb_w,
-        noise_sigma=noise_sigma,
+        noise_sigma=noise_sigma * max(1.0, float(np.mean(wb_gains))),
         fast_mode=(job.kind != "export"),
         spec=spec,
     )
@@ -636,8 +626,65 @@ def render_job(
     t0 = time.perf_counter()
     _check_cancel(cancel, "film_sim")
     _emit_progress(on_progress, 0.74, "film_sim")
-    if job.kind != "export" and abs(effective_clarity(edits, spec)) < 1e-3:
+    eff_clar = effective_clarity(edits, spec)
+    if job.kind != "export" and abs(eff_clar) < 1e-3:
         out_u8 = fast_film_sim(patch, spec, edits, film_base_w=fb_w)
+        del patch
+    elif spec.engine == "physics":
+        from scipy.ndimage import gaussian_filter
+        from bromidelab.pipeline.fast_lut import (
+            apply_clarity_luma_blend,
+            compute_clarity_coarse_luma,
+            get_float_luts,
+            sample_physics_lut3d,
+        )
+
+        _, lut3d_f32 = get_float_luts(spec, edits, fb_w)
+        ph, pw = int(patch.shape[0]), int(patch.shape[1])
+        clarity_blur_c: np.ndarray | None = None
+        if abs(eff_clar) >= 1e-3:
+            ref_w = int(ref_width) if ref_width else pw
+            sigma_clar = max(3.5, 0.016 * ref_w)
+            step = max(1, int(sigma_clar // 2.5))
+            luma_c = compute_clarity_coarse_luma(patch[::step, ::step], spec, edits, fb_w)
+            clarity_blur_c = gaussian_filter(luma_c, sigma=sigma_clar / float(step), mode="reflect").astype(
+                np.float32
+            )
+
+        out_u8 = np.empty((ph, pw, 3), dtype=np.uint8)
+        strip_rows = 1024
+        c_im = (
+            Image.fromarray(np.ascontiguousarray(clarity_blur_c, dtype=np.float32), mode="F")
+            if clarity_blur_c is not None
+            else None
+        )
+        try:
+            scale_y = (float(clarity_blur_c.shape[0]) / float(ph)) if clarity_blur_c is not None else 0.0
+            cw_c = float(clarity_blur_c.shape[1]) if clarity_blur_c is not None else 0.0
+            for y0 in range(0, ph, strip_rows):
+                _check_cancel(cancel, "film_sim")
+                y1 = min(ph, y0 + strip_rows)
+                graded = sample_physics_lut3d(patch[y0:y1], lut3d_f32)
+                if c_im is not None:
+                    sh = y1 - y0
+                    luma_blur_strip = np.asarray(
+                        c_im.transform(
+                            (pw, sh),
+                            Image.Transform.EXTENT,
+                            (0.0, y0 * scale_y, cw_c, y1 * scale_y),
+                            resample=Image.Resampling.BILINEAR,
+                        ),
+                        dtype=np.float32,
+                    )
+                    graded = apply_clarity_luma_blend(
+                        graded, luma_blur_strip, edits, spec, film_base_w=fb_w
+                    )
+                out_u8[y0:y1] = np.clip(
+                    graded * np.float32(255.0) + np.float32(0.5), 0.0, 255.0
+                ).astype(np.uint8)
+        finally:
+            if c_im is not None:
+                c_im.close()
         del patch
     else:
         from bromidelab.models import get_scanner_spec, resolve_scanner_id
@@ -751,23 +798,60 @@ def render_job(
         )
     del out_u8
 
+    uv_box = actual_roi_box if actual_roi_box is not None else (0.0, 0.0, 1.0, 1.0)
     if abs(edits.vignette) >= 1e-3:
-        uv_box = actual_roi_box if actual_roi_box is not None else (0.0, 0.0, 1.0, 1.0)
         vig_f = apply_vignette(cropped_u8.astype(np.float32) / np.float32(255.0), edits, uv_box=uv_box)
         cropped_u8 = np.clip(vig_f * np.float32(255.0) + np.float32(0.5), 0.0, 255.0).astype(np.uint8)
+    if float(getattr(edits, "grain_density", 0.0) or 0.0) > 1e-4:
+        cropped_u8 = apply_film_grain(cropped_u8, edits, uv_box=uv_box, full_dims=(full_crop_w, full_crop_h))
     stage_ms["final_crop"] = round((time.perf_counter() - t0) * 1000.0, 2)
 
     # ---- Stage 9: encode (resets EXIF Orientation tag 0x0112 -> 1) ----
     t0 = time.perf_counter()
     _check_cancel(cancel, "encode")
     _emit_progress(on_progress, 0.94, "encode")
+    border_sides_pct: tuple[float, float, float, float] | None = None
+    border_stamp_text = ""
+    if job.kind == "export":
+        border_sides_pct = resolve_border_sides_pct(edits)
+        if bool(getattr(edits, "border_stamp_enabled", False)):
+            st_lbl = ""
+            sc_lbl = ""
+            try:
+                st_lbl = get_stock_spec(edits.stock_id).display_name
+            except Exception:
+                pass
+            try:
+                sc_obj = get_scanner_spec(getattr(edits, "scanner_id", None))
+                sc_lbl = sc_obj.display_name if sc_obj is not None else ""
+            except Exception:
+                pass
+            border_stamp_text = build_border_stamp_text(
+                edits,
+                exif_bytes=decoded.exif_bytes,
+                exif_summary=decoded.exif_summary,
+                source_path=getattr(job, "source_path", None),
+                stock_label=st_lbl,
+                scanner_label=sc_lbl,
+            )
     encoded_bytes, mime, enc_w, enc_h = active_codec.encode(
         cropped_u8,
         fmt=job.fmt,
         quality=job.fmt_quality,
-        exif_bytes=decoded.exif_bytes,
+        exif_bytes=resolve_export_exif_bytes(job, decoded, edits),
         max_edge=job.max_edge,
         subsampling=2 if job.kind == "thumb" else 0,
+        color_space=job.color_space if job.kind == "export" else None,
+        border_width_pct=float(edits.border_width_pct) if job.kind == "export" else 0.0,
+        border_color=str(edits.border_color) if job.kind == "export" else "#ffffff",
+        border_sides_pct=border_sides_pct,
+        border_stamp_text=border_stamp_text,
+        border_stamp_position=str(getattr(edits, "border_stamp_position", "bottom_center") or "bottom_center"),
+        border_stamp_size=float(getattr(edits, "border_stamp_size", 100.0) or 100.0),
+        border_stamp_color=str(getattr(edits, "border_stamp_color", "") or ""),
+        border_stamp_font=str(getattr(edits, "border_stamp_font", "mono") or "mono"),
+        border_stamp_style=str(getattr(edits, "border_stamp_style", "regular") or "regular"),
+        border_stamp_tracking=float(2.0 if getattr(edits, "border_stamp_tracking", None) is None else edits.border_stamp_tracking),
     )
     stage_ms["encode"] = round((time.perf_counter() - t0) * 1000.0, 2)
     _emit_progress(on_progress, 1.0, "done")

@@ -156,10 +156,6 @@ def _get_offline_stock_maps() -> tuple[dict[str, str], dict[str, str]]:
 def __getattr__(name: str) -> Any:
     if name == "PAPER_FILES":
         return {k: v[0] for k, v in _get_offline_paper_map().items()}
-    if name == "STOCK_CURVES_ALIASES":
-        return _get_offline_stock_maps()[0]
-    if name == "STOCK_SSF_FALLBACKS":
-        return _get_offline_stock_maps()[1]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 # Table offsets matching shaders/physics_emulsion.wgsl identically.
@@ -553,7 +549,7 @@ class _WgpuRuntime:
         self._bgl_emulsion: Any = None
         self._pipe_lut: Any = None
         self._bgl_lut: Any = None
-        self._buf_cache: dict[tuple[str, int], Any] = {}
+        self._buf_cache: dict[str, tuple[Any, np.ndarray]] = {}
 
     def ensure_ready(self) -> bool:
         if self._init_done:
@@ -660,15 +656,43 @@ class _WgpuRuntime:
 
     def upload_static(self, key: str, data: np.ndarray) -> Any:
         wgpu = self._wgpu
-        buf = self._buf_cache.get((key, id(data)))
-        if buf is None:
-            raw = np.ascontiguousarray(data, dtype=np.float32)
-            buf = self.device.create_buffer_with_data(
-                data=raw,
-                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
-            )
-            self._buf_cache[(key, id(data))] = buf
+        cached = self._buf_cache.get(key)
+        if cached is not None:
+            cached_buf, cached_arr = cached
+            if cached_arr is data or (
+                cached_arr.shape == data.shape and np.array_equal(cached_arr, data)
+            ):
+                return cached_buf
+            try:
+                cached_buf.destroy()
+            except Exception:
+                pass
+            self._buf_cache.pop(key, None)
+        raw = np.ascontiguousarray(data, dtype=np.float32)
+        if raw.flags.writeable:
+            raw = raw.copy()
+            raw.setflags(write=False)
+        buf = self.device.create_buffer_with_data(
+            data=raw,
+            usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST,
+        )
+        self._buf_cache[key] = (buf, raw)
         return buf
+
+    def clear_caches(self, *, _locked: bool = False) -> None:
+        def _clear() -> None:
+            for buf, _ in self._buf_cache.values():
+                try:
+                    buf.destroy()
+                except Exception:
+                    pass
+            self._buf_cache.clear()
+
+        if _locked:
+            _clear()
+        else:
+            with self._lock:
+                _clear()
 
     @staticmethod
     def _dispatch_dims(n_items: int) -> tuple[int, int]:
@@ -691,40 +715,49 @@ class _WgpuRuntime:
             n_pix = flat_rgb.shape[0]
             src = np.ascontiguousarray(flat_rgb, dtype=np.float32)
             n_bytes = max(src.nbytes, 16)
-            buf_u = dev.create_buffer_with_data(
-                data=uniform_bytes,
-                usage=wgpu.BufferUsage.UNIFORM,
-            )
-            buf_tables = self.upload_static(f"tables:{cache_tag}", tables_f32)
-            buf_jh = self.upload_static(f"jh:{cache_tag}", jh_coeffs_f32)
-            buf_in = dev.create_buffer_with_data(
-                data=src,
-                usage=wgpu.BufferUsage.STORAGE,
-            )
-            buf_out = dev.create_buffer(
-                size=n_bytes,
-                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC,
-            )
-            bg = dev.create_bind_group(
-                layout=self._bgl_emulsion,
-                entries=[
-                    {"binding": 0, "resource": {"buffer": buf_u}},
-                    {"binding": 1, "resource": {"buffer": buf_tables}},
-                    {"binding": 2, "resource": {"buffer": buf_jh}},
-                    {"binding": 3, "resource": {"buffer": buf_in}},
-                    {"binding": 4, "resource": {"buffer": buf_out}},
-                ],
-            )
-            gx, gy = self._dispatch_dims(n_pix)
-            enc = dev.create_command_encoder()
-            cp = enc.begin_compute_pass()
-            cp.set_pipeline(self._pipe_emulsion)
-            cp.set_bind_group(0, bg)
-            cp.dispatch_workgroups(gx, gy, 1)
-            cp.end()
-            dev.queue.submit([enc.finish()])
-            raw = dev.queue.read_buffer(buf_out, size=src.nbytes)
-            return np.frombuffer(raw, dtype=np.float32).reshape(n_pix, 3).copy()
+            buf_u = buf_in = buf_out = None
+            try:
+                buf_u = dev.create_buffer_with_data(
+                    data=uniform_bytes,
+                    usage=wgpu.BufferUsage.UNIFORM,
+                )
+                buf_tables = self.upload_static(f"tables:{cache_tag}", tables_f32)
+                buf_jh = self.upload_static(f"jh:{cache_tag}", jh_coeffs_f32)
+                buf_in = dev.create_buffer_with_data(
+                    data=src,
+                    usage=wgpu.BufferUsage.STORAGE,
+                )
+                buf_out = dev.create_buffer(
+                    size=n_bytes,
+                    usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC,
+                )
+                bg = dev.create_bind_group(
+                    layout=self._bgl_emulsion,
+                    entries=[
+                        {"binding": 0, "resource": {"buffer": buf_u}},
+                        {"binding": 1, "resource": {"buffer": buf_tables}},
+                        {"binding": 2, "resource": {"buffer": buf_jh}},
+                        {"binding": 3, "resource": {"buffer": buf_in}},
+                        {"binding": 4, "resource": {"buffer": buf_out}},
+                    ],
+                )
+                gx, gy = self._dispatch_dims(n_pix)
+                enc = dev.create_command_encoder()
+                cp = enc.begin_compute_pass()
+                cp.set_pipeline(self._pipe_emulsion)
+                cp.set_bind_group(0, bg)
+                cp.dispatch_workgroups(gx, gy, 1)
+                cp.end()
+                dev.queue.submit([enc.finish()])
+                raw = dev.queue.read_buffer(buf_out, size=src.nbytes)
+                return np.frombuffer(raw, dtype=np.float32).reshape(n_pix, 3).copy()
+            finally:
+                for b in (buf_u, buf_in, buf_out):
+                    if b is not None:
+                        try:
+                            b.destroy()
+                        except Exception:
+                            pass
 
     def run_lut3d(
         self,
@@ -738,46 +771,69 @@ class _WgpuRuntime:
             n_pix = flat_rgb.shape[0]
             src = np.ascontiguousarray(flat_rgb, dtype=np.float32)
             n_bytes = max(src.nbytes, 16)
-            buf_u = dev.create_buffer_with_data(
-                data=uniform_bytes,
-                usage=wgpu.BufferUsage.UNIFORM,
-            )
-            buf_lut = dev.create_buffer_with_data(
-                data=np.ascontiguousarray(lut3d_f32, dtype=np.float32),
-                usage=wgpu.BufferUsage.STORAGE,
-            )
-            buf_in = dev.create_buffer_with_data(
-                data=src,
-                usage=wgpu.BufferUsage.STORAGE,
-            )
-            buf_out = dev.create_buffer(
-                size=n_bytes,
-                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC,
-            )
-            bg = dev.create_bind_group(
-                layout=self._bgl_lut,
-                entries=[
-                    {"binding": 0, "resource": {"buffer": buf_u}},
-                    {"binding": 1, "resource": {"buffer": buf_lut}},
-                    {"binding": 2, "resource": {"buffer": buf_in}},
-                    {"binding": 3, "resource": {"buffer": buf_out}},
-                ],
-            )
-            gx, gy = self._dispatch_dims(n_pix)
-            enc = dev.create_command_encoder()
-            cp = enc.begin_compute_pass()
-            cp.set_pipeline(self._pipe_lut)
-            cp.set_bind_group(0, bg)
-            cp.dispatch_workgroups(gx, gy, 1)
-            cp.end()
-            dev.queue.submit([enc.finish()])
-            raw = dev.queue.read_buffer(buf_out, size=src.nbytes)
-            return np.frombuffer(raw, dtype=np.float32).reshape(n_pix, 3).copy()
+            buf_u = buf_lut = buf_in = buf_out = None
+            try:
+                buf_u = dev.create_buffer_with_data(
+                    data=uniform_bytes,
+                    usage=wgpu.BufferUsage.UNIFORM,
+                )
+                buf_lut = dev.create_buffer_with_data(
+                    data=np.ascontiguousarray(lut3d_f32, dtype=np.float32),
+                    usage=wgpu.BufferUsage.STORAGE,
+                )
+                buf_in = dev.create_buffer_with_data(
+                    data=src,
+                    usage=wgpu.BufferUsage.STORAGE,
+                )
+                buf_out = dev.create_buffer(
+                    size=n_bytes,
+                    usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC,
+                )
+                bg = dev.create_bind_group(
+                    layout=self._bgl_lut,
+                    entries=[
+                        {"binding": 0, "resource": {"buffer": buf_u}},
+                        {"binding": 1, "resource": {"buffer": buf_lut}},
+                        {"binding": 2, "resource": {"buffer": buf_in}},
+                        {"binding": 3, "resource": {"buffer": buf_out}},
+                    ],
+                )
+                gx, gy = self._dispatch_dims(n_pix)
+                enc = dev.create_command_encoder()
+                cp = enc.begin_compute_pass()
+                cp.set_pipeline(self._pipe_lut)
+                cp.set_bind_group(0, bg)
+                cp.dispatch_workgroups(gx, gy, 1)
+                cp.end()
+                dev.queue.submit([enc.finish()])
+                raw = dev.queue.read_buffer(buf_out, size=src.nbytes)
+                return np.frombuffer(raw, dtype=np.float32).reshape(n_pix, 3).copy()
+            finally:
+                for b in (buf_u, buf_lut, buf_in, buf_out):
+                    if b is not None:
+                        try:
+                            b.destroy()
+                        except Exception:
+                            pass
 
 
 _WGPU = _WgpuRuntime()
 _EXTERNAL_WGPU_LOCK = threading.Lock()
 _EXTERNAL_WGPU_CACHE: weakref.WeakKeyDictionary[Any, _WgpuRuntime] = weakref.WeakKeyDictionary()
+
+
+def clear_wgpu_caches(wgpu_backend: Any | None = None, *, _locked: bool = False) -> None:
+    """Destroy cached static WGPU buffers for wgpu_backend (or default _WGPU if None)."""
+    if wgpu_backend is None:
+        _WGPU.clear_caches(_locked=_locked)
+        return
+    dev = getattr(wgpu_backend, "_device", None)
+    if dev is None:
+        return
+    with _EXTERNAL_WGPU_LOCK:
+        rt = _EXTERNAL_WGPU_CACHE.pop(dev, None)
+    if rt is not None:
+        rt.clear_caches(_locked=_locked)
 
 
 def _get_wgpu_runtime(wgpu_backend: Any | None = None) -> _WgpuRuntime:
@@ -989,7 +1045,7 @@ class EmulsionModel:
         # Pure scanner Jacobian d(D_scan)/d(logE_scene) at 0.18 neutral gray -> reference.
         self.M_scan_to_logE = self._calibrate_scanner_matrix()
 
-        # Calibrated Noritsu/Frontier-style scanner path.
+        # Calibrated scanner inversion path.
         (
             self.scan_inv_hd_lut,
             self.scan_d_lo,
@@ -2276,6 +2332,7 @@ class EmulsionModel:
         shaper_half: float = 0.5,
         max_lin: float = 32.0,
         backend: BackendMode = "auto",
+        wgpu_backend: Any | None = None,
     ) -> np.ndarray:
         """Apply a sqrt-shaped BGR-major 3D LUT ``(size, size, size, 4)`` to linear Rec.2020."""
         import struct
@@ -2292,7 +2349,18 @@ class EmulsionModel:
             return np.empty(orig_shape, dtype=np.float32)
 
         size = int(lut3d.shape[0])
-        mode = self._resolve_backend(backend)
+        rt = _get_wgpu_runtime(wgpu_backend)
+        if backend == "cpu":
+            mode: Literal["cpu", "wgpu"] = "cpu"
+        elif backend == "wgpu":
+            if not rt.ensure_ready():
+                raise RuntimeError(f"WGPU backend requested but unavailable: {rt.reason}")
+            mode = "wgpu"
+        elif backend == "auto":
+            mode = "wgpu" if rt.ensure_ready() else "cpu"
+        else:
+            raise ValueError(f"Unknown backend {backend!r}; expected 'auto', 'cpu', or 'wgpu'")
+
         if mode == "wgpu":
             lut4 = np.ascontiguousarray(lut3d, dtype=np.float32)
             if lut4.shape[3] != 4:
@@ -2310,7 +2378,11 @@ class EmulsionModel:
                 0,
                 0,
             )
-            return _WGPU.run_lut3d(flat, lut4, u_bytes).reshape(orig_shape)
+            try:
+                return rt.run_lut3d(flat, lut4, u_bytes).reshape(orig_shape)
+            except Exception:
+                if backend == "wgpu":
+                    raise
 
         # CPU reference trilinear lookup matching WGSL apply_lut3d verbatim.
         clean = np.nan_to_num(flat, nan=0.0, posinf=max_lin, neginf=0.0)

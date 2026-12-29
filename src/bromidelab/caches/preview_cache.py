@@ -12,10 +12,11 @@ import json
 import os
 from pathlib import Path
 import re
-import secrets
 import threading
 import time
 from typing import Any
+
+from bromidelab.fs_utils import atomic_write_json as _fs_atomic_write_json
 
 _INDEX_FILENAME = "_index.json"
 _SAFE_KEY_RE = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -52,25 +53,7 @@ def _validate_cache_key(cache_key: str) -> str:
 
 
 def _atomic_write_json(dest: Path, obj: Any) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    nonce = secrets.token_hex(6)
-    tmp = dest.parent / f"{dest.name}.tmp.{os.getpid()}.{threading.get_ident()}.{nonce}"
-    payload = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    try:
-        with open(tmp, "wb") as fh:
-            fh.write(payload)
-            fh.flush()
-            try:
-                os.fsync(fh.fileno())
-            except OSError:
-                pass
-        os.replace(tmp, dest)
-    except BaseException:
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+    _fs_atomic_write_json(dest, obj, indent=None, hidden_tmp=False)
 
 
 @dataclass

@@ -1,4 +1,4 @@
-"""Pixel-blind FastAPI application for BromideLab v5 Orchestrator."""
+"""Pixel-blind FastAPI application for BromideLab Orchestrator."""
 
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ from bromidelab.contracts import (
 )
 from bromidelab.hardware import get_hardware_profile
 from bromidelab.orchestrator.service import (
-    EditFenceTimeoutError,
     NotFoundError,
     OrchestratorService,
     SessionConflictError,
@@ -40,6 +39,8 @@ STATIC_ALLOWLIST: dict[str, str] = {
     "events.js": "application/javascript; charset=utf-8",
     "cache.js": "application/javascript; charset=utf-8",
     "state.js": "application/javascript; charset=utf-8",
+    "loader_guard.js": "application/javascript; charset=utf-8",
+    "ux_helpers.js": "application/javascript; charset=utf-8",
 }
 
 _IMMUTABLE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
@@ -159,6 +160,44 @@ def _json_no_store(payload: Any, status_code: int = 200) -> Response:
     )
 
 
+def _resolve_target_ids(
+    svc: OrchestratorService, target_ids: list[str], target_names: list[str]
+) -> list[str]:
+    if target_ids:
+        return list(target_ids)
+    if not target_names:
+        return []
+    proj = svc.active_project()
+    if proj is None:
+        return []
+    name_map = {e.rel_name: e.photo_id for e in proj.photos}
+    return [name_map[n] for n in target_names if n in name_map]
+
+
+def _pick_folder_dialog() -> str:
+    if get_hardware_profile().os_name == "windows":
+        ps_script = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$f.Description = 'Select Project Folder (Folder of Images)'; "
+            "$f.ShowNewFolderButton = $false; "
+            "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
+        )
+        cmd = ["powershell", "-NoProfile", "-STA", "-Command", ps_script]
+    else:
+        cmd = [
+            "osascript",
+            "-e",
+            'POSIX path of (choose folder with prompt "Select Project Folder (Folder of Images)")',
+        ]
+    return subprocess.check_output(
+        cmd,
+        text=True,
+        stderr=subprocess.PIPE,
+        timeout=120.0,
+    ).strip()
+
+
 class _PinnedFdStream:
     """Streams a pinned preview-cache fd and guarantees release even if never iterated."""
 
@@ -241,6 +280,14 @@ def create_app(
     app = FastAPI(title="BromideLab Orchestrator", lifespan=_lifespan)
     app.state.svc = svc
 
+    @app.exception_handler(SessionConflictError)
+    async def _handle_session_conflict(_request: Request, exc: SessionConflictError) -> Response:
+        return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
+
+    @app.exception_handler(NotFoundError)
+    async def _handle_not_found(_request: Request, exc: NotFoundError) -> Response:
+        return _json_no_store({"detail": str(exc)}, status_code=404)
+
     @app.middleware("http")
     async def _loopback_guard(request: Request, call_next: Any) -> Response:
         req_host, req_port = _extract_host_port(request.headers.get("host", ""))
@@ -292,18 +339,23 @@ def create_app(
     def get_runtime() -> Response:
         return _json_no_store(svc.get_runtime_payload())
 
+    @app.get("/api/cache/info")
+    async def get_cache_info() -> Response:
+        return _json_no_store(await asyncio.to_thread(svc.get_cache_info_payload))
+
+    @app.post("/api/cache/clear-unused")
+    async def clear_unused_cache() -> Response:
+        return _json_no_store(await asyncio.to_thread(svc.clear_unused_cache))
+
     @app.post("/api/session/claim")
     async def claim_session(req: SessionClaimRequest | None = None) -> Response:
         body = req or SessionClaimRequest()
-        try:
-            data = await svc.claim_session(
-                requested_token=body.session_token,
-                force=body.force or body.force_takeover,
-                project_id=body.project_id,
-            )
-            return _json_no_store(data)
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
+        data = await svc.claim_session(
+            requested_token=body.session_token,
+            force=body.force or body.force_takeover,
+            project_id=body.project_id,
+        )
+        return _json_no_store(data)
 
     # --- Settings & Themes ---
 
@@ -382,17 +434,12 @@ def create_app(
         try:
             payload = await svc.open_project(req.folder_path, session_token=req.session_token)
             return _json_no_store(payload)
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/projects/remove")
     async def remove_project(req: RemoveProjectRequest) -> Response:
-        try:
-            return _json_no_store(await svc.remove_project(req.folder_path, session_token=req.session_token))
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
+        return _json_no_store(await svc.remove_project(req.folder_path, session_token=req.session_token))
 
     @app.post("/api/folder/pick")
     async def pick_folder(
@@ -418,35 +465,7 @@ def create_app(
                     tok = val.strip()
 
         try:
-            if get_hardware_profile().os_name == "windows":
-                ps_script = (
-                    "Add-Type -AssemblyName System.Windows.Forms; "
-                    "$f = New-Object System.Windows.Forms.FolderBrowserDialog; "
-                    "$f.Description = 'Select Project Folder (Folder of Images)'; "
-                    "$f.ShowNewFolderButton = $false; "
-                    "if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $f.SelectedPath }"
-                )
-                chosen = await asyncio.to_thread(
-                    lambda: subprocess.check_output(
-                        ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
-                        text=True,
-                        stderr=subprocess.PIPE,
-                        timeout=120.0,
-                    ).strip()
-                )
-            else:
-                chosen = await asyncio.to_thread(
-                    lambda: subprocess.check_output(
-                        [
-                            "osascript",
-                            "-e",
-                            'POSIX path of (choose folder with prompt "Select Project Folder (Folder of Images)")',
-                        ],
-                        text=True,
-                        stderr=subprocess.PIPE,
-                        timeout=120.0,
-                    ).strip()
-                )
+            chosen = await asyncio.to_thread(_pick_folder_dialog)
         except subprocess.CalledProcessError:
             return _json_no_store({"cancelled": True})
         except Exception as exc:
@@ -458,8 +477,6 @@ def create_app(
         if open_now:
             try:
                 payload = await svc.open_project(resolved, session_token=tok)
-            except SessionConflictError as exc:
-                return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             return _json_no_store({"cancelled": False, "folder_path": resolved, **payload})
@@ -467,17 +484,11 @@ def create_app(
 
     @app.post("/api/projects/warm")
     async def warm_project() -> Response:
-        try:
-            return _json_no_store(await svc.warm_project())
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.warm_project())
 
     @app.post("/api/projects/warm-window")
     async def warm_window(req: WarmWindowRequest) -> Response:
-        try:
-            return _json_no_store(await svc.warm_thumb_window(req.photo_ids, max_jobs=req.max_jobs))
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.warm_thumb_window(req.photo_ids, max_jobs=req.max_jobs))
 
     # --- Photos & Edits ---
 
@@ -487,35 +498,22 @@ def create_app(
 
     @app.get("/api/photos/{photo_id}/info")
     async def get_photo_info_get(photo_id: str) -> Response:
-        try:
-            return _json_no_store(await svc.get_photo_info(photo_id, dispatch_jobs=False))
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.get_photo_info(photo_id, dispatch_jobs=False))
 
     @app.post("/api/photos/{photo_id}/info")
     async def get_photo_info_post(photo_id: str) -> Response:
-        try:
-            return _json_no_store(await svc.get_photo_info(photo_id, dispatch_jobs=True))
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.get_photo_info(photo_id, dispatch_jobs=True))
 
     @app.post("/api/photos/{photo_id}/warm")
     async def warm_photo_base(photo_id: str) -> Response:
-        try:
-            return _json_no_store(await svc.warm_photo_base(photo_id), status_code=202)
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.warm_photo_base(photo_id), status_code=202)
 
     @app.post("/api/photos/{photo_id}/state")
     async def update_photo_state(photo_id: str, mutation: EditMutation) -> Response:
         try:
             return _json_no_store(await svc.apply_edit(photo_id, mutation))
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/photos/{photo_id}/undo")
     async def undo_photo(photo_id: str, req: SessionSeqRequest | None = None) -> Response:
@@ -524,12 +522,8 @@ def create_app(
             return _json_no_store(
                 await svc.undo_photo(photo_id, session_token=body.session_token, client_seq=body.client_seq)
             )
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/photos/{photo_id}/redo")
     async def redo_photo(photo_id: str, req: SessionSeqRequest | None = None) -> Response:
@@ -538,70 +532,36 @@ def create_app(
             return _json_no_store(
                 await svc.redo_photo(photo_id, session_token=body.session_token, client_seq=body.client_seq)
             )
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/photos/{photo_id}/reanalyze")
     async def reanalyze_photo(photo_id: str, req: SessionSeqRequest | None = None) -> Response:
         body = req or SessionSeqRequest()
-        try:
-            return _json_no_store(await svc.reanalyze_photo(photo_id, session_token=body.session_token))
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.reanalyze_photo(photo_id, session_token=body.session_token))
 
     @app.post("/api/photos/{photo_id}/reset")
     async def reset_photo(photo_id: str, req: SessionSeqRequest | None = None) -> Response:
         body = req or SessionSeqRequest()
-        try:
-            return _json_no_store(await svc.reset_photo(photo_id, session_token=body.session_token))
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.reset_photo(photo_id, session_token=body.session_token))
 
     @app.post("/api/photos/{photo_id}/export-mark")
     def set_export_mark(photo_id: str, req: ExportMarkRequest) -> Response:
-        try:
-            return _json_no_store(
-                svc.set_export_mark(photo_id, req.marked_for_export, session_token=req.session_token)
-            )
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(
+            svc.set_export_mark(photo_id, req.marked_for_export, session_token=req.session_token)
+        )
 
     @app.post("/api/batch/export-mark")
     def batch_export_mark(req: BatchExportMarkRequest) -> Response:
-        try:
-            ids = list(req.target_ids)
-            if not ids and req.target_names:
-                proj = svc.active_project()
-                if proj is not None:
-                    name_map = {e.rel_name: e.photo_id for e in proj.photos}
-                    ids = [name_map[n] for n in req.target_names if n in name_map]
-            return _json_no_store(
-                svc.batch_export_mark(req.marked_for_export, ids, session_token=req.session_token)
-            )
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        ids = _resolve_target_ids(svc, req.target_ids, req.target_names)
+        return _json_no_store(
+            svc.batch_export_mark(req.marked_for_export, ids, session_token=req.session_token)
+        )
 
     @app.post("/api/batch/apply")
     async def batch_apply(req: BatchApplyRequest) -> Response:
+        ids = _resolve_target_ids(svc, req.target_ids, req.target_names)
         try:
-            ids = list(req.target_ids)
-            if not ids and req.target_names:
-                proj = svc.active_project()
-                if proj is not None:
-                    name_map = {e.rel_name: e.photo_id for e in proj.photos}
-                    ids = [name_map[n] for n in req.target_names if n in name_map]
             return _json_no_store(
                 await svc.batch_apply(
                     req.edits,
@@ -610,22 +570,13 @@ def create_app(
                     client_seq=req.client_seq,
                 )
             )
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.post("/api/reset-all")
     async def reset_all(req: SessionSeqRequest | None = None) -> Response:
         body = req or SessionSeqRequest()
-        try:
-            return _json_no_store(await svc.reset_all(session_token=body.session_token))
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.reset_all(session_token=body.session_token))
 
     # --- Jobs & Exports ---
 
@@ -637,28 +588,16 @@ def create_app(
     async def start_export(req: ExportStartRequest) -> Response:
         try:
             return _json_no_store(await svc.start_export(req), status_code=202)
-        except EditFenceTimeoutError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
-        except SessionConflictError as exc:
-            return _json_no_store({"detail": str(exc), "code": exc.code}, status_code=409)
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.get("/api/exports/{export_id}")
     async def get_export(export_id: str) -> Response:
-        try:
-            return _json_no_store(svc.get_export_status(export_id))
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(svc.get_export_status(export_id))
 
     @app.post("/api/exports/{export_id}/cancel")
     async def cancel_export(export_id: str) -> Response:
-        try:
-            return _json_no_store(await svc.cancel_export(export_id))
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return _json_no_store(await svc.cancel_export(export_id))
 
     # --- SSE Control Stream ---
 
@@ -809,8 +748,6 @@ def create_app(
                     apply_crop=bool(apply_crop),
                 ),
             )
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:
@@ -858,8 +795,6 @@ def create_app(
                     prefetch=bool(prefetch),
                 ),
             )
-        except NotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except RuntimeError as exc:

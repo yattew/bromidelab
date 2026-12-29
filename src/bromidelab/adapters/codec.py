@@ -3,13 +3,118 @@
 from __future__ import annotations
 
 import io
-import struct
 from typing import Protocol
 
 import numpy as np
 from PIL import Image
 
-_EXIF_ORIENTATION_TAG = 0x0112
+from bromidelab.adapters.border_stamp import (
+    _STAMP_FONT_CANDIDATES,
+    _STAMP_META_CACHE,
+    _STAMP_META_CACHE_MAX,
+    _STAMP_META_LOCK,
+    _dms_to_deg,
+    _draw_tracked_text,
+    _format_exif_datetime,
+    _load_stamp_font,
+    _measure_tracked_text,
+    _parse_hex_rgb,
+    apply_border_u8,
+    build_border_stamp_text,
+    extract_stamp_fields,
+    resolve_border_sides_pct,
+)
+from bromidelab.adapters.exif_codec import (
+    _EXIF_CAMERA_TAGS,
+    _EXIF_DATETIME_TAG,
+    _EXIF_DESC_TAG,
+    _EXIF_EXPOSURE_TAGS,
+    _EXIF_GPS_IFD_TAG,
+    _EXIF_IFD_TAG,
+    _EXIF_MAKE_TAG,
+    _EXIF_MODEL_TAG,
+    _EXIF_ORIENTATION_TAG,
+    _EXIF_SOFTWARE_TAG,
+    _GPS_TAGS,
+    _IFD0_CAMERA_TAGS,
+    _IFD0_EXPOSURE_TAGS,
+    _MAX_JPEG_APP1_LEN,
+    _MAX_OPAQUE_TAG_BYTES,
+    _ascii_exif_text,
+    _copy_ifd_tags,
+    _exif_app1_len,
+    _strip_exif_gps,
+    build_export_exif,
+    normalize_exif_orientation,
+    splice_jpeg_exif,
+    strip_exif_sub_ifds,
+)
+from bromidelab.adapters.icc_profiles import (
+    _ICC_CACHE,
+    _SRGB_TO_ADOBE,
+    _SRGB_TO_P3,
+    _build_rgb_icc,
+    _get_icc_profile,
+    _make_icc_curv_gamma,
+    _make_icc_desc,
+    _make_icc_text,
+    _make_icc_xyz_tag,
+    _s15fixed16,
+    convert_color_space_u8,
+)
+
+__all__ = [
+    "CodecPort",
+    "PillowCodec",
+    "_EXIF_CAMERA_TAGS",
+    "_EXIF_DATETIME_TAG",
+    "_EXIF_DESC_TAG",
+    "_EXIF_EXPOSURE_TAGS",
+    "_EXIF_GPS_IFD_TAG",
+    "_EXIF_IFD_TAG",
+    "_EXIF_MAKE_TAG",
+    "_EXIF_MODEL_TAG",
+    "_EXIF_ORIENTATION_TAG",
+    "_EXIF_SOFTWARE_TAG",
+    "_GPS_TAGS",
+    "_IFD0_CAMERA_TAGS",
+    "_IFD0_EXPOSURE_TAGS",
+    "_MAX_JPEG_APP1_LEN",
+    "_MAX_OPAQUE_TAG_BYTES",
+    "_ascii_exif_text",
+    "_copy_ifd_tags",
+    "_exif_app1_len",
+    "_strip_exif_gps",
+    "build_export_exif",
+    "normalize_exif_orientation",
+    "splice_jpeg_exif",
+    "strip_exif_sub_ifds",
+    "_ICC_CACHE",
+    "_SRGB_TO_ADOBE",
+    "_SRGB_TO_P3",
+    "_build_rgb_icc",
+    "_get_icc_profile",
+    "_make_icc_curv_gamma",
+    "_make_icc_desc",
+    "_make_icc_text",
+    "_make_icc_xyz_tag",
+    "_s15fixed16",
+    "convert_color_space_u8",
+    "_STAMP_FONT_CANDIDATES",
+    "_STAMP_META_CACHE",
+    "_STAMP_META_CACHE_MAX",
+    "_STAMP_META_LOCK",
+    "_dms_to_deg",
+    "_draw_tracked_text",
+    "_format_exif_datetime",
+    "_load_stamp_font",
+    "_measure_tracked_text",
+    "_parse_hex_rgb",
+    "apply_border_u8",
+    "build_border_stamp_text",
+    "extract_stamp_fields",
+    "resolve_border_sides_pct",
+]
 
 
 class CodecPort(Protocol):
@@ -24,87 +129,18 @@ class CodecPort(Protocol):
         exif_bytes: bytes | None = None,
         max_edge: int | None = None,
         subsampling: int = 0,
+        color_space: str | None = None,
+        border_width_pct: float = 0.0,
+        border_color: str = "#ffffff",
+        border_sides_pct: tuple[float, float, float, float] | None = None,
+        border_stamp_text: str = "",
+        border_stamp_position: str = "bottom_center",
+        border_stamp_size: float = 100.0,
+        border_stamp_color: str = "",
+        border_stamp_font: str = "mono",
+        border_stamp_style: str = "regular",
+        border_stamp_tracking: float = 2.0,
     ) -> tuple[bytes, str, int, int]: ...
-
-
-def splice_jpeg_exif(jpeg_bytes: bytes, exif_bytes: bytes | None) -> bytes | None:
-    """Splice normalized EXIF APP1 payload into a JPEG bitstream in pure Python.
-
-    Keeps an existing APP0 (JFIF) marker first when present, replaces any existing
-    EXIF APP1 marker so metadata is never duplicated, and returns None on any
-    malformed stream or oversized (>64 KiB) EXIF segment.
-    """
-    if not jpeg_bytes or not exif_bytes or len(jpeg_bytes) < 4 or jpeg_bytes[:2] != b"\xff\xd8":
-        return None
-    payload = (
-        exif_bytes if exif_bytes.startswith(b"Exif\x00\x00") else (b"Exif\x00\x00" + exif_bytes)
-    )
-    app1_len = len(payload) + 2
-    if app1_len > 0xFFFF:
-        return None
-    app1 = b"\xff\xe1" + struct.pack(">H", app1_len) + payload
-
-    out = bytearray(jpeg_bytes[:2])
-    pos = 2
-    inserted = False
-    n = len(jpeg_bytes)
-    while pos < n:
-        if jpeg_bytes[pos] != 0xFF:
-            return None
-        marker_start = pos
-        while pos < n and jpeg_bytes[pos] == 0xFF:
-            pos += 1
-        if pos >= n:
-            return None
-        marker = jpeg_bytes[pos]
-        pos += 1
-        if marker in (0xDA, 0xD9) or marker == 0x00:
-            if not inserted:
-                out.extend(app1)
-                inserted = True
-            out.extend(jpeg_bytes[marker_start:])
-            return bytes(out)
-        if 0xD0 <= marker <= 0xD7 or marker == 0x01:
-            out.extend(jpeg_bytes[marker_start:pos])
-            continue
-        if pos + 2 > n:
-            return None
-        mlen = struct.unpack(">H", jpeg_bytes[pos : pos + 2])[0]
-        if mlen < 2 or pos + mlen > n:
-            return None
-        seg_payload_start = pos + 2
-        seg_end = pos + mlen
-        if marker == 0xE0 and not inserted:
-            out.extend(jpeg_bytes[marker_start:seg_end])
-            out.extend(app1)
-            inserted = True
-        elif (
-            marker == 0xE1
-            and jpeg_bytes[seg_payload_start : seg_payload_start + 6] == b"Exif\x00\x00"
-        ):
-            if not inserted:
-                out.extend(app1)
-                inserted = True
-        else:
-            if not inserted:
-                out.extend(app1)
-                inserted = True
-            out.extend(jpeg_bytes[marker_start:seg_end])
-        pos = seg_end
-    return None
-
-
-def normalize_exif_orientation(exif_bytes: bytes | None) -> bytes | None:
-    """Reset EXIF orientation tag 0x0112 to 1 so encoded pixels are never double-rotated."""
-    if not exif_bytes:
-        return None
-    try:
-        exif = Image.Exif()
-        exif.load(exif_bytes)
-        exif[_EXIF_ORIENTATION_TAG] = 1
-        return exif.tobytes()
-    except Exception:
-        return None
 
 
 class PillowCodec:
@@ -144,25 +180,60 @@ class PillowCodec:
         exif_bytes: bytes | None = None,
         max_edge: int | None = None,
         subsampling: int = 0,
+        color_space: str | None = None,
+        border_width_pct: float = 0.0,
+        border_color: str = "#ffffff",
+        border_sides_pct: tuple[float, float, float, float] | None = None,
+        border_stamp_text: str = "",
+        border_stamp_position: str = "bottom_center",
+        border_stamp_size: float = 100.0,
+        border_stamp_color: str = "",
+        border_stamp_font: str = "mono",
+        border_stamp_style: str = "regular",
+        border_stamp_tracking: float = 2.0,
     ) -> tuple[bytes, str, int, int]:
         fmt_low = fmt.lower()
         q = max(1, min(100, int(quality)))
         pil_subsampling = int(subsampling) if int(subsampling) in (0, 1, 2) else 0
+        has_sides = border_sides_pct is not None and any(float(v or 0.0) > 1e-4 for v in border_sides_pct)
+        if has_sides or (border_width_pct and float(border_width_pct) > 1e-4) or (border_stamp_text and border_stamp_text.strip()):
+            rgb_u8 = apply_border_u8(
+                rgb_u8,
+                border_width_pct,
+                border_color,
+                sides_pct=border_sides_pct if has_sides else None,
+                stamp_text=border_stamp_text,
+                stamp_position=border_stamp_position,
+                stamp_size_pct=border_stamp_size,
+                stamp_color_hex=border_stamp_color,
+                stamp_font=border_stamp_font,
+                stamp_style=border_stamp_style,
+                stamp_tracking_pct=border_stamp_tracking,
+            )
+        rgb_u8, icc_profile = convert_color_space_u8(rgb_u8, color_space)
         safe_exif = (
             normalize_exif_orientation(exif_bytes)
-            if exif_bytes and fmt_low in ("jpg", "jpeg", "tif", "tiff", "webp")
+            if exif_bytes and fmt_low in ("jpg", "jpeg", "png", "tif", "tiff", "webp")
             else None
         )
+        if safe_exif and fmt_low in ("tif", "tiff"):
+            safe_exif = strip_exif_sub_ifds(safe_exif)
         exif_oversized = False
         if safe_exif and fmt_low in ("jpg", "jpeg"):
-            payload_len = (
-                len(safe_exif)
-                if safe_exif.startswith(b"Exif\x00\x00")
-                else len(safe_exif) + 6
-            )
-            exif_oversized = (payload_len + 2) > 0xFFFF
+            if _exif_app1_len(safe_exif) > _MAX_JPEG_APP1_LEN:
+                no_gps = _strip_exif_gps(safe_exif)
+                if no_gps is not None and _exif_app1_len(no_gps) <= _MAX_JPEG_APP1_LEN:
+                    safe_exif = no_gps
+                else:
+                    flat = strip_exif_sub_ifds(safe_exif)
+                    if flat is not None and _exif_app1_len(flat) <= _MAX_JPEG_APP1_LEN:
+                        safe_exif = flat
+                    else:
+                        exif_oversized = True
 
-        if max_edge is None and fmt_low in ("jpg", "jpeg"):
+        cv2_jpeg_attempted = False
+        if max_edge is None and icc_profile is None and fmt_low in ("jpg", "jpeg"):
+            cv2_jpeg_attempted = True
             try:
                 import cv2
 
@@ -229,7 +300,9 @@ class PillowCodec:
 
             if safe_exif and not exif_oversized:
                 save_kwargs["exif"] = safe_exif
-            if fmt_low in ("jpg", "jpeg"):
+            if icc_profile and fmt_low in ("jpg", "jpeg", "png", "tif", "tiff", "webp"):
+                save_kwargs["icc_profile"] = icc_profile
+            if fmt_low in ("jpg", "jpeg") and icc_profile is None and not cv2_jpeg_attempted:
                 try:
                     import cv2
 
@@ -269,7 +342,7 @@ class PillowCodec:
             buf = io.BytesIO()
             try:
                 im.save(buf, **save_kwargs)
-            except ValueError:
+            except (ValueError, RuntimeError):
                 save_kwargs.pop("exif", None)
                 buf = io.BytesIO()
                 im.save(buf, **save_kwargs)

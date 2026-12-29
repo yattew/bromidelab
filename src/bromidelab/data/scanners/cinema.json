@@ -11,11 +11,11 @@
     "e6_reversal",
     "bw_panchromatic"
   ],
-  "default_paper_blend": 0.72,
-  "gamma_mult": 1.06,
+  "default_paper_blend": 0.68,
+  "gamma_mult": 1.04,
   "shadow_floor_add": -0.002,
-  "toe_depth": 0.022,
-  "shoulder_soft": 0.05,
+  "toe_depth": 0.01,
+  "shoulder_soft": 0.03,
   "shadow_tint_ab": [
     -0.01,
     -0.015
@@ -25,7 +25,7 @@
     0.015
   ],
   "tone_shift_for_non_neg": {
-    "contrast": 0.14,
+    "contrast": 0.05,
     "black_lift": 0.0,
     "warmth_b": -0.024
   }

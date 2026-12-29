@@ -4,42 +4,17 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from pathlib import Path
 import threading
 from typing import Any
-from uuid import uuid4
 
 from bromidelab.contracts import PREVIEW_QUALITY_EDGES, AppSettings, ThemeSpec
+from bromidelab.fs_utils import atomic_write_text
 
 logger = logging.getLogger("bromidelab.settings")
 
 BUILTIN_THEMES_FILE = Path(__file__).resolve().parents[1] / "themes.json"
 USER_CONFIG_THEMES_DIR = Path.home() / ".config" / "bromidelab" / "themes"
-
-
-def atomic_write_text(path: Path, text: str) -> None:
-    """Atomically write UTF-8 text via unique sibling temp file and os.replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_name = f".{path.name}.tmp.{os.getpid()}.{threading.get_ident()}.{uuid4().hex[:8]}"
-    tmp_path = path.parent / tmp_name
-    try:
-        with tmp_path.open("w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-
-
-def atomic_write_json(path: Path, payload: Any, *, indent: int = 2) -> None:
-    """Atomically serialize JSON payload to disk."""
-    atomic_write_text(path, json.dumps(payload, indent=indent, ensure_ascii=False))
 
 
 def _fallback_obsidian_theme() -> ThemeSpec:

@@ -120,9 +120,26 @@ fn sample_hd(base_off: u32, ch: u32, x: f32, x_min: f32, inv_step: f32) -> f32 {
     return mix(tables[row + idx0], tables[row + idx0 + 1u], t);
 }
 
+fn sanitize_rgb_clamped(v: f32) -> f32 {
+    let bits = bitcast<u32>(v);
+    let exp_bits = bits & 0x7f800000u;
+    if (exp_bits == 0x7f800000u) {
+        let mant = bits & 0x007fffffu;
+        if (mant != 0u) {
+            return 0.0; // NaN -> 0
+        }
+        return select(32.0, 0.0, (bits & 0x80000000u) != 0u); // +Inf -> 32, -Inf -> 0
+    }
+    return clamp(v, 0.0, 32.0);
+}
+
 fn jh_lookup(rgb_in: vec3<f32>) -> vec4<f32> {
     // Returns (c0, c1, c2, scale) such that L(t) = scale * sigmoid(c0*t^2 + c1*t + c2).
-    let rgb = max(rgb_in, vec3<f32>(0.0));
+    let rgb = vec3<f32>(
+        sanitize_rgb_clamped(rgb_in.x),
+        sanitize_rgb_clamped(rgb_in.y),
+        sanitize_rgb_clamped(rgb_in.z),
+    );
     let m = max(rgb.x, max(rgb.y, rgb.z));
     if (m <= 1e-8) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
@@ -236,7 +253,11 @@ fn emulsion_forward(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let in_off = idx * 3u;
     let raw_rgb = vec3<f32>(in_rgb[in_off], in_rgb[in_off + 1u], in_rgb[in_off + 2u]);
-    let clean_rgb = select(vec3<f32>(0.0), raw_rgb, raw_rgb == raw_rgb);
+    let clean_rgb = vec3<f32>(
+        sanitize_rgb_clamped(raw_rgb.x),
+        sanitize_rgb_clamped(raw_rgb.y),
+        sanitize_rgb_clamped(raw_rgb.z),
+    );
 
     var lin_out = vec3<f32>(0.0);
 
@@ -413,7 +434,7 @@ fn emulsion_forward(@builtin(global_invocation_id) gid: vec3<u32>) {
             lin_print = max((roll_p - blk_p) / (vec3<f32>(1.0) - blk_p), vec3<f32>(0.0));
         }
 
-        // Stage 5b: Calibrated Noritsu/Frontier scanner inversion path.
+        // Stage 5b: Calibrated scanner inversion path.
         var lin_scan = vec3<f32>(0.0);
         if (need_scan) {
             let D_scan = -vec3<f32>(

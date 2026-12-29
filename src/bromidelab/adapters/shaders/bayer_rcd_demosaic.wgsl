@@ -357,8 +357,8 @@ fn rcd_green_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
     let clip_ok_h = select(clip_ok, 0.0, sat_h);
     let rat_ok_v = smoothstep(0.12, 0.25, min_r_v) * (1.0 - smoothstep(5.0, 9.5, max_r_v));
     let rat_ok_h = smoothstep(0.12, 0.25, min_r_h) * (1.0 - smoothstep(5.0, 9.5, max_r_h));
-    let ok_v = smoothstep(0.0, 0.04, min_sig_v) * clip_ok_v * rat_ok_v;
-    let ok_h = smoothstep(0.0, 0.04, min_sig_h) * clip_ok_h * rat_ok_h;
+    let ok_v = smoothstep(0.005, 0.06, min_sig_v) * clip_ok_v * rat_ok_v;
+    let ok_h = smoothstep(0.005, 0.06, min_sig_h) * clip_ok_h * rat_ok_h;
     let g_v = mix(g_v_dif, g_v_rat, ok_v);
     let g_h = mix(g_h_dif, g_h_rat, ok_h);
 

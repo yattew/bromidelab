@@ -1,6 +1,6 @@
 "use strict";
 
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 function listenChannel(channel, callback) {
   if (typeof callback !== "function") return () => {};
@@ -13,26 +13,19 @@ contextBridge.exposeInMainWorld("bromideDesktop", {
   isElectron: true,
   isMac: process.platform === "darwin",
   platform: process.platform,
-  pickFolder: () => ipcRenderer.invoke("bromide:pick-folder"),
-  toggleDevTools: () => ipcRenderer.invoke("bromide:toggle-devtools"),
-  getAppInfo: () => ipcRenderer.invoke("bromide:app-info"),
-  setWindowAppearance: (opts) => ipcRenderer.invoke("bromide:set-window-appearance", opts),
-  getAppearanceCapabilities: () => ipcRenderer.invoke("bromide:appearance-capabilities"),
-  onSplashStatus: (callback) => {
-    if (typeof callback !== "function") return () => {};
-    const fn = (_ev, data) => callback(data);
-    ipcRenderer.on("splash:status", fn);
-    return () => ipcRenderer.removeListener("splash:status", fn);
+  pickFolder: (opts) => ipcRenderer.invoke("bromide:pick-folder", opts),
+  resolveDroppedFolder: (filePath) => ipcRenderer.invoke("bromide:resolve-dropped-folder", filePath),
+  revealPath: (targetPath) => ipcRenderer.invoke("bromide:reveal-path", targetPath),
+  getPathForFile: (file) => {
+    try { return webUtils && typeof webUtils.getPathForFile === "function" ? webUtils.getPathForFile(file) : (file?.path || ""); }
+    catch { return file?.path || ""; }
   },
   onMenuOpenProject: (callback) => listenChannel("bromide:menu-open-project", callback),
   onMenuOpenSettings: (callback) => listenChannel("bromide:menu-open-settings", callback),
   onMenuUndo: (callback) => listenChannel("bromide:menu-undo", callback),
   onMenuRedo: (callback) => listenChannel("bromide:menu-redo", callback),
-  onBackendCrashed: (callback) => {
-    if (typeof callback !== "function") return () => {};
-    const fn = (_ev, data) => callback(data);
-    ipcRenderer.on("bromide:backend-crashed", fn);
-    return () => ipcRenderer.removeListener("bromide:backend-crashed", fn);
-  },
+  onMenuCopy: (callback) => listenChannel("bromide:menu-copy", callback),
+  onMenuPaste: (callback) => listenChannel("bromide:menu-paste", callback),
+  onBackendCrashed: (callback) => listenChannel("bromide:backend-crashed", callback),
   restartBackend: (rawDir) => ipcRenderer.invoke("bromide:restart-backend", rawDir),
 });
