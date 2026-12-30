@@ -151,16 +151,18 @@ class TestThumbJpegOptimization(unittest.TestCase):
             )
             edits = EditParams(exposure=0.5)
 
-            thumb_ck = svc._job_cache_key(entry, "thumb", edits, quality_edge=320)
+            from bromidelab.orchestrator.service import _THUMB_FMT_QUALITY, _THUMB_QUALITY_EDGE
+
+            thumb_ck = svc._job_cache_key(entry, "thumb", edits, quality_edge=_THUMB_QUALITY_EDGE)
             expected_thumb_ck = build_cache_key(
                 kind="thumb",
                 photo_id=entry.photo_id,
                 source_fp=fp,
                 edits=edits,
-                quality_edge=320,
+                quality_edge=_THUMB_QUALITY_EDGE,
                 apply_crop=True,
                 fmt="jpeg",
-                fmt_quality=80,
+                fmt_quality=_THUMB_FMT_QUALITY,
             )
             self.assertEqual(thumb_ck, expected_thumb_ck)
 
@@ -171,9 +173,9 @@ class TestThumbJpegOptimization(unittest.TestCase):
                 edits=edits,
                 photo_rev=1,
                 session_epoch=1,
-                quality_edge=320,
+                quality_edge=_THUMB_QUALITY_EDGE,
             )
-            self.assertEqual(thumb_spec.fmt_quality, 80)
+            self.assertEqual(thumb_spec.fmt_quality, _THUMB_FMT_QUALITY)
             self.assertEqual(thumb_spec.cache_key, thumb_ck)
 
             for other_kind in (

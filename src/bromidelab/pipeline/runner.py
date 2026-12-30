@@ -189,7 +189,7 @@ def analyze_full_frame(
     )
 
 
-def render_fast_thumb(source_path: str | Path, *, max_edge: int = 280) -> bytes:
+def render_fast_thumb(source_path: str | Path, *, max_edge: int = 768) -> bytes:
     """Extract an EXIF-transposed JPEG thumbnail rapidly without full RAW demosaicing."""
     return extract_fast_thumb_bytes(source_path, max_edge=max_edge)
 

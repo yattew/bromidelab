@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -38,13 +39,49 @@ def _dms_to_deg(val: Any, ref: Any) -> float | None:
     return None
 
 
+_MONTH_NAMES = (
+    "",
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)
+_MONTH_SHORT = (
+    "",
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+)
+
+
+def format_stamp_date(raw: Any, date_format: str = "d_month_yyyy") -> str:
+    """Format a capture date/timestamp string as date-only (no time)."""
+    s = str(raw or "").strip().split("\x00", 1)[0].strip()
+    if not s:
+        return ""
+    m = re.match(r"^(\d{4})[-:](\d{2})[-:](\d{2})", s)
+    if not m:
+        return re.sub(r"\s+\d{1,2}:\d{2}(?::\d{2})?.*$", "", s)[:24].strip()
+    year, month_s, day_s = m.group(1), m.group(2), m.group(3)
+    month_i = int(month_s)
+    day_i = int(day_s)
+    if not (1 <= month_i <= 12 and 1 <= day_i <= 31):
+        return f"{year}-{month_s}-{day_s}"
+    if date_format == "month_d_yyyy":
+        return f"{_MONTH_NAMES[month_i]} {day_i}, {year}"
+    if date_format == "d_mon_yyyy":
+        return f"{day_i} {_MONTH_SHORT[month_i]} {year}"
+    if date_format == "yyyy_mm_dd":
+        return f"{year}-{month_s}-{day_s}"
+    if date_format == "dd_mm_yyyy":
+        return f"{day_s}/{month_s}/{year}"
+    if date_format == "mm_dd_yyyy":
+        return f"{month_s}/{day_s}/{year}"
+    return f"{day_i} {_MONTH_NAMES[month_i]} {year}"
+
+
 def _format_exif_datetime(raw: Any) -> str:
     s = str(raw or "").strip().split("\x00", 1)[0].strip()
-    if len(s) >= 16 and s[4:5] == ":" and s[7:8] == ":":
-        return f"{s[0:4]}-{s[5:7]}-{s[8:10]} {s[11:16]}"
     if len(s) >= 10 and s[4:5] == ":" and s[7:8] == ":":
         return f"{s[0:4]}-{s[5:7]}-{s[8:10]}"
-    return s[:24] if s else ""
+    return format_stamp_date(s, "yyyy_mm_dd")
 
 
 def extract_stamp_fields(
@@ -111,7 +148,7 @@ def extract_stamp_fields(
                 if v != "(null)":
                     vals[k] = v.strip('"')
             if not timestamp and (cd := vals.get("kMDItemContentCreationDate")):
-                timestamp = cd[:16]
+                timestamp = cd[:10]
             if not location and vals.get("kMDItemLatitude") and vals.get("kMDItemLongitude"):
                 lat_f = float(vals["kMDItemLatitude"])
                 lon_f = float(vals["kMDItemLongitude"])
@@ -147,7 +184,10 @@ def build_border_stamp_text(
     if bool(getattr(edits, "border_stamp_timestamp", False)) or bool(getattr(edits, "border_stamp_location", False)):
         meta = extract_stamp_fields(exif_bytes, source_path)
     if bool(getattr(edits, "border_stamp_timestamp", False)) and meta and meta.get("timestamp"):
-        parts.append(meta["timestamp"])
+        date_fmt = str(getattr(edits, "border_stamp_date_format", "d_month_yyyy") or "d_month_yyyy")
+        formatted_date = format_stamp_date(meta["timestamp"], date_fmt)
+        if formatted_date:
+            parts.append(formatted_date)
     if bool(getattr(edits, "border_stamp_location", False)) and meta and meta.get("location"):
         parts.append(meta["location"])
     if bool(getattr(edits, "border_stamp_camera", False)) and exif_summary and exif_summary != "unavailable":

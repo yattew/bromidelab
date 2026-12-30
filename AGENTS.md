@@ -22,3 +22,15 @@
 
 - **Debug BromideLab UI in Electron via Chrome DevTools Protocol (CDP)**, not in a standalone Chrome browser tab.
   - Check `electron/main.js` `--remote-debugging-port` (`cdpPort`) and attach via CDP when verifying UI changes.
+
+## Library & Developer UX Decisions (User Mandate 2026-12-30)
+
+Read [docs/library_ux_decisions.md](docs/library_ux_decisions.md) before changing Library, Projects, Inspector, Burst stacks, Quick Preview, or Developer filmstrip scope bar. Key invariants:
+- Copy uses **Developer** (not "Develop"); app lands in **Library**; `Tab`/`Shift+Tab` disabled; 1 project = 1 folder (folder name locked, no link-folder, no project rename).
+- Projects sort **latest-to-oldest by `added_at`** (re-opening never moves a project); slim 1-per-row cards with no progress bar, no active shading/inset left bar, and inline `N picked · N rejected · N exported` (always show `0`). Opening a project never pre-selects a photo.
+- `cull_status` and `marked_for_export` stay separate (with `marked_for_export` requiring `cull_status === "picked"`); Library and Developer undo/redo buffers stay separate; hide Pick/Reject on `Exported` tab; omit `EXPORT` card when unexported.
+- Collapsed burst cards match single-card **2-row footer height** (start time only, no ISO, no `.btn .btn-xs` on `▸ Expand`).
+- Right Inspector uses static messy 4-card top-down decks (no slideshow timers) reused in-place (`dataset.pid` / `dataset.burstId` / `dataset.sig`, `loading="eager"`) to prevent 10k-project flickering.
+- Quick Preview sits **below `.topbar`**, upgrades to `4096px` `/roi` with global loader, matches Developer trackpad pinch/pan controls, and clears `img.src` only after exit transition.
+- Hover actions use `:has(:focus-visible)` (never `:focus-within`), compact inside `132px` tiles via `lib-thumb` container query, and never restore focus onto `.lib-hover-acts` on close.
+- `#stripScopeBar` stays 1 flat `var(--bg-bar-solid)` row in bottom/left/right strip modes; About dialog shows Version + GitHub `Contribute` link only; `POST /api/reveal` resolves paths server-side only.

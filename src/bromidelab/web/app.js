@@ -7,6 +7,7 @@ import * as api from "./api.js";
 import { EventsClient } from "./events.js";
 import { MediaCache } from "./cache.js";
 import { createStore, cloneObj, DEFAULT_CURVE, nextGestureId } from "./state.js";
+import { createLibraryView } from "./library.js";
 import {
   isFinalMediaUrl,
   classifyRenderDoneEvent,
@@ -108,6 +109,7 @@ const ALL_TOP_SLIDERS = Object.values(SLIDER_GROUPS).flat();
 const SETTINGS_STORAGE_KEY = "bromidelab_settings_v1";
 const LAST_STRIP_POS_KEY = "bromidelab_last_strip_pos_v1";
 const SESSION_TOKEN_STORAGE_KEY = "bromidelab_session_token_v1";
+const ACCORDION_STORAGE_KEY = "bromidelab_develop_accordions_v1";
 
 function getOrCreateWindowSessionToken() {
   try {
@@ -182,10 +184,17 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   studioShell: document.querySelector(".studio-shell"),
+  libraryRoot: $("libraryRoot"),
+  workspace: $("workspace"),
+  modeLibraryBtn: $("modeLibraryBtn"),
+  modeDevelopBtn: $("modeDevelopBtn"),
+  pickedModeCnt: $("pickedModeCnt"),
+  stripScopeBar: $("stripScopeBar"),
+  stripScopeLabel: $("stripScopeLabel"),
+  stripEditPicksBtn: $("stripEditPicksBtn"),
   openSettingsBtn: $("openSettingsBtn"),
   aboutBtn: $("aboutBtn"),
   aboutDialog: $("aboutDialog"),
-  aboutBackendVal: $("aboutBackendVal"),
   activityLogPopover: $("activityLogPopover"),
   activityLogList: $("activityLogList"),
   copyLogBtn: $("copyLogBtn"),
@@ -215,7 +224,6 @@ const els = {
   resetShortcutsBtn: $("resetShortcutsBtn"),
   openFilmSettingsBtn: $("openFilmSettingsBtn"),
   folderLabel: $("folderLabel"),
-  openProjectBtn: $("openProjectBtn"),
   emptyOpenProjectBtn: $("emptyOpenProjectBtn"),
   emptyStage: $("emptyStage"),
   emptyStageTitle: $("emptyStageTitle"),
@@ -319,6 +327,7 @@ const els = {
   borderStampEnabled: $("borderStampEnabled"),
   borderStampControls: $("borderStampControls"),
   borderStampTimestamp: $("borderStampTimestamp"),
+  borderStampDateFormat: $("borderStampDateFormat"),
   borderStampLocation: $("borderStampLocation"),
   borderStampCamera: $("borderStampCamera"),
   borderStampEmulsion: $("borderStampEmulsion"),
@@ -342,6 +351,7 @@ const els = {
   expMaxEdge: $("expMaxEdge"),
   expColorSpace: $("expColorSpace"),
   expOutDir: $("expOutDir"),
+  expOverwrite: $("expOverwrite"),
   expBrowseDirBtn: $("expBrowseDirBtn"),
   expRevealBtn: $("expRevealBtn"),
   expMetaCats: $("expMetaCats"),
@@ -366,31 +376,17 @@ const els = {
   expStatusText: $("expStatusText"),
   cancelExportBtn: $("cancelExportBtn"),
   runExportBtn: $("runExportBtn"),
+  expCloseConfirm: $("expCloseConfirm"),
+  expCloseKeepBtn: $("expCloseKeepBtn"),
+  expCloseAbortBtn: $("expCloseAbortBtn"),
   shortcutsDialog: $("shortcutsDialog"),
   resetConfirmDialog: $("resetConfirmDialog"),
-  projectDialog: $("projectDialog"),
-  projCloseBtn: $("projCloseBtn"),
-  projBrowseBtn: $("projBrowseBtn"),
-  projTogglePathBtn: $("projTogglePathBtn"),
-  projFilterInput: $("projFilterInput"),
-  projPathForm: $("projPathForm"),
-  projPathInput: $("projPathInput"),
-  projPathPreviewBtn: $("projPathPreviewBtn"),
-  projErrorMsg: $("projErrorMsg"),
-  projList: $("projList"),
-  projPvTitle: $("projPvTitle"),
-  projPvPath: $("projPvPath"),
-  projPvBadge: $("projPvBadge"),
-  projThumbGrid: $("projThumbGrid"),
-  projThumbEmpty: $("projThumbEmpty"),
-  projPvNote: $("projPvNote"),
-  projRemoveSelectedBtn: $("projRemoveSelectedBtn"),
-  projOpenSelectedBtn: $("projOpenSelectedBtn"),
   settingsDialog: $("settingsDialog"),
   settingsNav: $("settingsNav"),
   resetSettingsBtn: $("resetSettingsBtn"),
   setThemeGroup: $("setThemeGroup"),
   reloadThemesBtn: $("reloadThemesBtn"),
+  revealThemesDirBtn: $("revealThemesDirBtn"),
   customThemesDirCode: $("customThemesDirCode"),
   themesReloadMsg: $("themesReloadMsg"),
   enabledStocksCount: $("enabledStocksCount"),
@@ -511,11 +507,8 @@ const tileBoxes = new Map();
 let settingsSaveTimer = null;
 let refreshPanelResizers = () => {};
 let exportPollTimer = null;
-let recentProjects = [];
-let selectedPreviewPath = null;
-let previewAbort = null;
-let renderedPreviewPath = null;
-let renderedPreviewItemsSig = "";
+let openProjectSeq = 0;
+let suppressNextSnapshotReload = false;
 let lastLoadedBootId = "";
 let waitingInitialSseResync = false;
 let probingSseClose = false;
@@ -528,6 +521,15 @@ let exportStartedAtMs = 0;
 let exportLastDone = 0;
 const finishedExportIds = new Set();
 
+const knownCullById = new Map();
+
+function syncKnownCullMap(photos = store.state.photos) {
+  if (!Array.isArray(photos)) return;
+  for (const p of photos) {
+    if (p?.photo_id) knownCullById.set(p.photo_id, photoCullStatus(p));
+  }
+}
+
 const store = createStore({
   onActivityChange({ fgBusy, bgBusy, text }) {
     if (!els.activityStatus) return;
@@ -536,9 +538,56 @@ const store = createStore({
     if (els.activitySpinner) els.activitySpinner.hidden = !fgBusy;
     if (els.renderTiming) els.renderTiming.textContent = text;
   },
-  onPhotoUpdated(photoId, { fromUndo, fromRedo, fromPush, hasMore, actionSeq } = {}) {
+  onPhotoUpdated(photoId, { resp, fromUndo, fromRedo, fromPush, hasMore, actionSeq } = {}) {
     const p = store.photoById(photoId);
     if (!p) return;
+    if (resp?.is_batch && Array.isArray(resp.updated)) {
+      if (resp.is_cull_only) {
+        for (const u of resp.updated) {
+          const item = store.photoById(u.photo_id);
+          if (!item || !u.state) continue;
+          item.state.cull_status = u.state.cull_status;
+          if (u.state.cull_status !== "picked") item.state.marked_for_export = false;
+          else if (typeof u.state.marked_for_export === "boolean") item.state.marked_for_export = u.state.marked_for_export;
+          knownCullById.set(u.photo_id, u.state.cull_status);
+          updateFilmstripCard(item);
+        }
+        if (resp.batch_label) {
+          const n = resp.updated.length;
+          showToast(`${fromUndo ? "Undid" : "Redid"} ${resp.batch_label} (${n} photo${n === 1 ? "" : "s"})`);
+        }
+        syncExportMarksUI();
+        syncModeBadges();
+        if (workspaceMode === "develop") renderFilmstrip();
+        libraryView?.syncCullUI?.();
+        void libraryView?.refreshProjects();
+        if (photoId === store.state.activePhotoId) syncUndoButtons();
+        return;
+      }
+      for (const u of resp.updated) {
+        const item = store.photoById(u.photo_id);
+        if (!item) continue;
+        if (!(u.photo_id === photoId && resp.active_changed)) {
+          store.applyPhotoRevUpdate(u.photo_id, {
+            photoRev: Number.isFinite(u.photo_rev) ? u.photo_rev : null,
+            urls: u.urls || null,
+            serverState: u.state || null,
+            clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
+          });
+          if (u.state?.edits) item.state.edits = u.state.edits;
+        }
+        updateFilmstripCard(item);
+      }
+      if (resp.batch_label) {
+        const n = resp.updated.length;
+        showToast(`${fromUndo ? "Undid" : "Redid"} ${resp.batch_label} (${n} photo${n === 1 ? "" : "s"})`);
+      }
+      if (!resp.active_changed) {
+        if (photoId === store.state.activePhotoId) syncUndoButtons();
+        if (workspaceMode === "library") libraryView?.render();
+        return;
+      }
+    }
     if (photoId === store.state.activePhotoId) {
       if (fromUndo || fromRedo) {
         syncAllDevelopControls(p);
@@ -581,6 +630,7 @@ const store = createStore({
       }
     }
     updateFilmstripCard(p);
+    if (workspaceMode === "library") libraryView?.render();
   },
   onUndoChange(photoId) {
     if (photoId === store.state.activePhotoId) syncUndoButtons();
@@ -643,7 +693,9 @@ function logActivityEvent(level, title, detail = "") {
   if (activityLogEntries.length > MAX_ACTIVITY_LOG) activityLogEntries.length = MAX_ACTIVITY_LOG;
   if (els.activityStatus) {
     const hasErr = activityLogEntries.some((e) => e.level === "error");
+    const hasWarn = activityLogEntries.some((e) => e.level === "warn");
     els.activityStatus.dataset.hasError = hasErr ? "true" : "false";
+    els.activityStatus.dataset.hasWarning = hasWarn ? "true" : "false";
   }
   renderActivityLog();
 }
@@ -869,6 +921,7 @@ function applyAppSettings(next, { persistRemote = true, persistLocal = true, deb
 
   syncEnabledStockCards();
   syncSettingsDialogUI();
+  syncStripScopeButtonText();
   refreshPanelResizers();
   if (typeof invalidateStageFitCache === "function") invalidateStageFitCache();
   drawToneCurve();
@@ -1758,7 +1811,7 @@ const BORDER_PREVIEW_KEYS = new Set([
   "border_stamp_enabled", "border_stamp_timestamp", "border_stamp_location",
   "border_stamp_camera", "border_stamp_emulsion", "border_stamp_filename",
   "border_stamp_custom", "border_stamp_position", "border_stamp_size", "border_stamp_color",
-  "border_stamp_font", "border_stamp_style", "border_stamp_tracking",
+  "border_stamp_font", "border_stamp_date_format", "border_stamp_style", "border_stamp_tracking",
 ]);
 
 const STAMP_FONT_STACKS = {
@@ -1780,14 +1833,43 @@ function resolveBorderSides(ed) {
   return [t, r, b, l];
 }
 
+const STAMP_MONTH_NAMES = [
+  "",
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+const STAMP_MONTH_SHORT = [
+  "",
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+function formatStampDate(raw, dateFormat = "d_month_yyyy") {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  const m = s.match(/^(\d{4})[-:](\d{2})[-:](\d{2})/);
+  if (!m) return s.replace(/\s+\d{1,2}:\d{2}(?::\d{2})?.*$/, "").slice(0, 24).trim();
+  const [, year, monthS, dayS] = m;
+  const monthI = Number(monthS);
+  const dayI = Number(dayS);
+  if (monthI < 1 || monthI > 12 || dayI < 1 || dayI > 31) return `${year}-${monthS}-${dayS}`;
+  if (dateFormat === "month_d_yyyy") return `${STAMP_MONTH_NAMES[monthI]} ${dayI}, ${year}`;
+  if (dateFormat === "d_mon_yyyy") return `${dayI} ${STAMP_MONTH_SHORT[monthI]} ${year}`;
+  if (dateFormat === "yyyy_mm_dd") return `${year}-${monthS}-${dayS}`;
+  if (dateFormat === "dd_mm_yyyy") return `${dayS}/${monthS}/${year}`;
+  if (dateFormat === "mm_dd_yyyy") return `${monthS}/${dayS}/${year}`;
+  return `${dayI} ${STAMP_MONTH_NAMES[monthI]} ${year}`;
+}
+
 function buildStampPreviewText(ed, photo) {
   if (!ed?.border_stamp_enabled) return { text: "", missing: [] };
   const t = photo?.telemetry || {};
   const parts = [];
   const missing = [];
   if (ed.border_stamp_timestamp) {
-    if (t.capture_timestamp) parts.push(t.capture_timestamp);
-    else missing.push("timestamp");
+    const formattedDate = formatStampDate(t.capture_timestamp, ed.border_stamp_date_format || "d_month_yyyy");
+    if (formattedDate) parts.push(formattedDate);
+    else missing.push("date");
   }
   if (ed.border_stamp_location) {
     if (t.location_label) parts.push(t.location_label);
@@ -1827,6 +1909,10 @@ function syncBorderControls(ed) {
   if (els.borderStampEnabled) els.borderStampEnabled.checked = on;
   if (els.borderStampControls) els.borderStampControls.classList.toggle("is-disabled", !on);
   if (els.borderStampTimestamp) els.borderStampTimestamp.checked = ed?.border_stamp_timestamp !== false;
+  if (els.borderStampDateFormat) {
+    els.borderStampDateFormat.value = ed?.border_stamp_date_format || "d_month_yyyy";
+    els.borderStampDateFormat.disabled = ed?.border_stamp_timestamp === false;
+  }
   if (els.borderStampLocation) els.borderStampLocation.checked = Boolean(ed?.border_stamp_location);
   if (els.borderStampCamera) els.borderStampCamera.checked = Boolean(ed?.border_stamp_camera);
   if (els.borderStampEmulsion) els.borderStampEmulsion.checked = Boolean(ed?.border_stamp_emulsion);
@@ -2028,15 +2114,26 @@ async function refreshCacheInfoUI() {
 }
 
 function syncUndoButtons() {
-  const p = store.activePhoto();
-  const meta = p ? store.getUndoMeta(p.photo_id) : { can_undo: false, can_redo: false, undo_label: null, redo_label: null };
+  const inLib = workspaceMode === "library";
+  const scopeLabel = inLib ? "Library" : "Developer";
+  let meta;
+  if (inLib) {
+    meta = store.state.cullHistory || { can_undo: false, can_redo: false, undo_label: null, redo_label: null };
+  } else {
+    const p = store.activePhoto();
+    meta = p ? store.getUndoMeta(p.photo_id) : { can_undo: false, can_redo: false, undo_label: null, redo_label: null };
+  }
   if (els.undoBtn) {
     els.undoBtn.disabled = !meta.can_undo;
-    els.undoBtn.title = meta.can_undo ? (meta.undo_label ? `Undo: ${meta.undo_label}` : "Undo") : "Undo";
+    const undoText = meta.can_undo && meta.undo_label ? `Undo ${scopeLabel}: ${meta.undo_label}` : `Undo ${scopeLabel}`;
+    els.undoBtn.title = undoText;
+    els.undoBtn.setAttribute("aria-label", undoText);
   }
   if (els.redoBtn) {
     els.redoBtn.disabled = !meta.can_redo;
-    els.redoBtn.title = meta.can_redo ? (meta.redo_label ? `Redo: ${meta.redo_label}` : "Redo") : "Redo";
+    const redoText = meta.can_redo && meta.redo_label ? `Redo ${scopeLabel}: ${meta.redo_label}` : `Redo ${scopeLabel}`;
+    els.redoBtn.title = redoText;
+    els.redoBtn.setAttribute("aria-label", redoText);
   }
 }
 
@@ -2903,6 +3000,9 @@ function initGradingWheel() {
   });
   els.borderStampPosition?.addEventListener("change", () => {
     updateEditField("border_stamp_position", els.borderStampPosition.value || "bottom_center", { delayMs: 10, gestureId: nextGestureId("bpos"), commitGesture: true });
+  });
+  els.borderStampDateFormat?.addEventListener("change", () => {
+    updateEditField("border_stamp_date_format", els.borderStampDateFormat.value || "d_month_yyyy", { delayMs: 10, gestureId: nextGestureId("bdfmt"), commitGesture: true });
   });
   els.borderStampFont?.addEventListener("change", () => {
     updateEditField("border_stamp_font", els.borderStampFont.value || "mono", { delayMs: 10, gestureId: nextGestureId("bfont"), commitGesture: true });
@@ -3791,7 +3891,14 @@ function applyZoomTransform({ refresh = true } = {}) {
   if (lastAppliedZoom !== zoomLevel) {
     lastAppliedZoom = zoomLevel;
     els.stagePan.style.setProperty("--stage-zoom", String(zoomLevel));
-    els.zoomReadout.textContent = Math.abs(zoomLevel - 1) < 0.02 ? "Fit" : `${Math.round(zoomLevel * 100)}%`;
+    const isFit = Math.abs(zoomLevel - 1) < 0.02;
+    const readout = isFit ? "Fit" : `${Math.round(zoomLevel * 100)}%`;
+    if (els.zoomReadout) els.zoomReadout.textContent = readout;
+    if (els.zoomFitBtn) {
+      const label = isFit ? "Zoom: Fit to screen" : `Zoom ${readout} — click to reset to Fit`;
+      els.zoomFitBtn.title = label;
+      els.zoomFitBtn.setAttribute("aria-label", label);
+    }
   }
   els.stagePan.style.transform = `translate(${panX}px, ${panY}px) scale(${zoomLevel})`;
   els.stage.classList.toggle("is-zoomed", zoomLevel > 1.01);
@@ -4078,7 +4185,11 @@ function initSplitAndZoom() {
   els.stage.addEventListener("pointercancel", endPan);
   els.stage.addEventListener("lostpointercapture", endPan);
 
-  els.zoomFitBtn?.addEventListener("click", () => animateZoomStep(resetZoom));
+  if (els.zoomFitBtn) {
+    els.zoomFitBtn.title = "Zoom: Fit to screen";
+    els.zoomFitBtn.setAttribute("aria-label", "Zoom: Fit to screen");
+    els.zoomFitBtn.addEventListener("click", () => animateZoomStep(resetZoom));
+  }
   els.zoom100Btn?.addEventListener("click", () => {
     animateZoomStep(() => {
       const p = store.activePhoto();
@@ -5075,7 +5186,7 @@ function createFilmstripCard(p) {
   markBtn.type = "button";
   markBtn.className = "strip-mark-btn";
   markBtn.textContent = "✓";
-  markBtn.setAttribute("aria-label", `Mark ${p.name} for export`);
+  markBtn.setAttribute("aria-label", "Mark for Export (double-click card)");
   markBtn.setAttribute("aria-pressed", "false");
   markBtn.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -5102,6 +5213,12 @@ function createFilmstripCard(p) {
 
   card.append(thumb, meta);
   card.addEventListener("click", () => selectPhoto(p.photo_id));
+  card.addEventListener("dblclick", (ev) => {
+    if (ev.target.closest(".strip-mark-btn")) return;
+    ev.stopPropagation();
+    const latest = store.photoById(p.photo_id) || p;
+    void toggleExportMark(latest);
+  });
   card.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" || ev.key === " ") {
       ev.preventDefault();
@@ -5120,7 +5237,7 @@ function scheduleThumbWindowWarm({ immediate = false } = {}) {
   }
   const run = () => {
     stripWarmTimer = null;
-    const photos = store.state.photos;
+    const photos = getDevelopPhotos();
     const { start, end, visStart, visEnd } = stripLastRange;
     if (end < start || !photos.length) return;
     // Order visible items FIRST so on-screen cards win over ±100 overscan cards.
@@ -5150,7 +5267,7 @@ function scheduleThumbWindowWarm({ immediate = false } = {}) {
 
 function renderFilmstripWindow({ immediateWarm = false, force = false } = {}) {
   if (!els.filmstrip) return;
-  const photos = store.state.photos;
+  const photos = getDevelopPhotos();
   const total = photos.length;
   if (total === 0 || store.state.settings.filmstrip_pos === "hidden") {
     for (const [pid, card] of mountedStripCards.entries()) {
@@ -5275,7 +5392,7 @@ function bindFilmstripListeners() {
 
 function scrollFilmstripToPhoto(photoId) {
   if (!els.filmstrip) return;
-  const idx = store.state.photos.findIndex((p) => p.photo_id === photoId);
+  const idx = getDevelopPhotos().findIndex((p) => p.photo_id === photoId);
   if (idx < 0) return;
   const { vertical, viewport, stride } = getStripMetrics();
   const targetStart = idx * stride;
@@ -5294,8 +5411,30 @@ function scrollFilmstripToPhoto(photoId) {
   renderFilmstripWindow();
 }
 
+function formatMiddleEllipsisName(name, maxLen = 14, tailKeep = 4) {
+  const s = String(name || "");
+  if (s.length <= maxLen) return s;
+  const dot = s.lastIndexOf(".");
+  const stem = dot > 0 ? s.slice(0, dot) : s;
+  const ext = dot > 0 ? s.slice(dot) : "";
+  const budget = maxLen - ext.length - 1;
+  if (budget <= tailKeep + 3) {
+    const keepEnd = Math.min(s.length - 2, ext.length + tailKeep);
+    const keepStart = Math.max(1, maxLen - 1 - keepEnd);
+    return `${s.slice(0, keepStart)}…${s.slice(-keepEnd)}`;
+  }
+  const head = Math.max(3, budget - tailKeep);
+  return `${stem.slice(0, head)}…${stem.slice(-tailKeep)}${ext}`;
+}
+
+function syncStripScopeButtonText() {
+  if (!els.stripEditPicksBtn) return;
+  els.stripEditPicksBtn.textContent = isStripVertical() ? "← Picks" : "← Edit Picks";
+}
+
 function renderFilmstrip() {
   if (!els.filmstrip) return;
+  syncStripScopeButtonText();
   bindFilmstripListeners();
   if (stripWarmTimer) {
     clearTimeout(stripWarmTimer);
@@ -5331,9 +5470,9 @@ function updateFilmstripCard(p, cardEl = null) {
   card.setAttribute("aria-selected", isActive ? "true" : "false");
   card.title = `${p.name} · ${stockName}${p.quarantined ? " · Quarantined" : ""}`;
 
-  // Show filename on filmstrip card caption (P23)
+  // Show filename on filmstrip card caption with tail-preserving middle ellipsis
   const filmLabel = card.querySelector(".strip-name");
-  if (filmLabel) filmLabel.textContent = p.name || stockName;
+  if (filmLabel) filmLabel.textContent = formatMiddleEllipsisName(p.name || stockName, 14, 4);
   const dot = card.querySelector(".strip-stock-dot");
   if (dot) dot.style.backgroundColor = stock?.swatches?.[0] || "#8c8276";
 
@@ -5346,7 +5485,9 @@ function updateFilmstripCard(p, cardEl = null) {
   const markBtn = card.querySelector(".strip-mark-btn");
   if (markBtn) {
     markBtn.setAttribute("aria-pressed", isMarked ? "true" : "false");
-    markBtn.title = isMarked ? "Marked for export (M to unmark)" : "Mark for export (M)";
+    const markTip = isMarked ? "Unmark for Export (double-click card)" : "Mark for Export (double-click card)";
+    markBtn.title = markTip;
+    markBtn.setAttribute("aria-label", markTip);
   }
 
   const badges = card.querySelector(".strip-badges");
@@ -5428,26 +5569,151 @@ function syncFilmstripSelectionUI() {
   syncExportMarksUI();
 }
 
-function syncExportMarksUI() {
+function isPhotoExportStale(p) {
+  const exps = p?.state?.exports;
+  if (Array.isArray(exps) && exps.length) {
+    let maxRev = 0;
+    for (const r of exps) {
+      const rv = Number(r?.photo_rev || 0);
+      if (rv > maxRev) maxRev = rv;
+    }
+    return maxRev < Number(p.photo_rev || 0);
+  }
+  return p?.export_status === "stale";
+}
+
+function getLibrarySelectedPhotos() {
+  if (typeof libraryView?.getSelectedIds === "function") {
+    return libraryView.getSelectedIds().map((id) => store.photoById(id)).filter(Boolean);
+  }
+  const selBar = document.getElementById("libSelBar");
+  if (!selBar || selBar.hidden) return [];
+  const cntText = document.getElementById("libSelCount")?.textContent || "";
+  const m = cntText.match(/^(\d+)/);
+  const cnt = m ? Number.parseInt(m[1], 10) : 0;
+  if (cnt <= 0) return [];
+  const cards = [...(els.libraryRoot?.querySelectorAll(".lib-card.selected:not(.is-stack)") || [])]
+    .map((el) => store.photoById(el.dataset.photoId))
+    .filter(Boolean);
+  if (cnt === 1) {
+    if (cards.length === 1) return cards;
+    const inspName = document.getElementById("libInspName")?.textContent?.trim();
+    if (inspName) {
+      const byName = store.state.photos.find((p) => p.name === inspName);
+      if (byName) return [byName];
+    }
+    try {
+      const raw = localStorage.getItem(`bromidelab_lib_sel_v1:${store.state.projectId}`);
+      const arr = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(arr) && arr.length === 1) {
+        const p = store.photoById(arr[0]);
+        if (p) return [p];
+      }
+    } catch {}
+  }
+  return cards.length ? cards : new Array(cnt).fill(null);
+}
+
+function getExportScopeStats() {
+  const photos = store.state.photos || [];
   const marked = store.getMarkedPhotos();
+  const picked = photos.filter((p) => photoCullStatus(p) === "picked");
+  const stale = photos.filter((p) => isPhotoExportStale(p));
+  const inLib = workspaceMode === "library";
+  const libSel = inLib ? getLibrarySelectedPhotos() : [];
+  const singleSelectedPhoto = inLib ? (libSel.length === 1 && libSel[0] ? libSel[0] : null) : store.activePhoto();
+  return {
+    total: photos.length,
+    marked,
+    picked,
+    stale,
+    inLib,
+    libSelCount: inLib ? libSel.length : (singleSelectedPhoto ? 1 : 0),
+    singleSelectedPhoto,
+  };
+}
+
+function resolveExportTargets(scope) {
+  const stats = getExportScopeStats();
+  if (scope === "selected") return stats.singleSelectedPhoto ? [stats.singleSelectedPhoto] : [];
+  if (scope === "marked") return stats.marked;
+  if (scope === "picked") return stats.picked;
+  if (scope === "stale") return stats.stale;
+  if (scope === "all") return [...(store.state.photos || [])];
+  return [];
+}
+
+function syncExportMarksUI() {
+  const stats = getExportScopeStats();
   const active = store.activePhoto();
-  const isActMarked = Boolean(active?.state?.marked_for_export);
-  if (els.markExportBtn) els.markExportBtn.setAttribute("aria-pressed", isActMarked ? "true" : "false");
+  const isActPicked = Boolean(active && photoCullStatus(active) === "picked");
+  const isActMarked = Boolean(isActPicked && active?.state?.marked_for_export);
+  if (els.markExportBtn) {
+    els.markExportBtn.setAttribute("aria-pressed", isActMarked ? "true" : "false");
+    els.markExportBtn.disabled = !active || (!isActPicked && !isActMarked);
+    els.markExportBtn.title = !isActPicked && !isActMarked
+      ? "Pick this photo first to mark for export"
+      : "Mark or unmark current photo for export (M)";
+  }
   if (els.markExportLabel) els.markExportLabel.textContent = isActMarked ? "Marked" : "Mark for Export";
-  if (els.expScope?.options?.[0]) els.expScope.options[0].textContent = `Marked for Export (${marked.length})`;
-  if (els.expMarkedSummary) els.expMarkedSummary.textContent = `${marked.length} photo${marked.length === 1 ? "" : "s"} marked for export`;
+  if (els.expScope) {
+    const prevVal = els.expScope.value || "marked";
+    const selectedLabel = stats.inLib
+      ? (stats.singleSelectedPhoto ? "Selected Photo Only" : (stats.libSelCount > 1 ? "Selected Photo Only (multiple selected)" : "Selected Photo Only (none selected)"))
+      : (stats.singleSelectedPhoto ? "Selected Photo Only" : "Selected Photo Only (none)");
+    const opts = [
+      { value: "marked", label: `Marked for Export (${stats.marked.length})`, disabled: false },
+      { value: "picked", label: `Picked in Library (${stats.picked.length})`, disabled: false },
+      ...(stats.stale.length > 0 ? [{ value: "stale", label: `Stale Exports (${stats.stale.length})`, disabled: false }] : []),
+      { value: "selected", label: selectedLabel, disabled: !stats.singleSelectedPhoto },
+      { value: "all", label: `All Photos in Folder (${stats.total})`, disabled: false },
+    ];
+    els.expScope.innerHTML = "";
+    for (const o of opts) {
+      const opt = document.createElement("option");
+      opt.value = o.value;
+      opt.textContent = o.label;
+      opt.disabled = o.disabled;
+      els.expScope.appendChild(opt);
+    }
+    const validChoice = opts.find((o) => o.value === prevVal && !o.disabled);
+    els.expScope.value = validChoice ? validChoice.value : "marked";
+  }
+  if (els.expMarkAllBtn) {
+    els.expMarkAllBtn.textContent = `Mark All Picked (${stats.picked.length})`;
+    els.expMarkAllBtn.disabled = stats.picked.length === 0;
+  }
+  if (els.expMarkedSummary) {
+    els.expMarkedSummary.textContent = `${stats.marked.length} marked · ${stats.picked.length} picked in Library`;
+  }
+  if (els.runExportBtn) {
+    const running = Boolean(store.state.activeExportId);
+    const targetCount = resolveExportTargets(els.expScope?.value || "marked").length;
+    els.runExportBtn.disabled = running || targetCount === 0;
+  }
 }
 
 async function toggleExportMark(photo, nextState = null) {
   if (!photo) return;
-  const target = nextState === null ? !photo.state.marked_for_export : Boolean(nextState);
+  const prevMarked = Boolean(photo.state.marked_for_export);
+  const target = nextState === null ? !prevMarked : Boolean(nextState);
+  if (target && photoCullStatus(photo) !== "picked") {
+    showToast("Pick photo first to mark for export");
+    return;
+  }
   photo.state.marked_for_export = target;
   updateFilmstripCard(photo);
   syncExportMarksUI();
   try {
-    await api.setExportMark(photo.photo_id, target, store.state.sessionToken);
+    const resp = await api.setExportMark(photo.photo_id, target, store.state.sessionToken);
+    if (resp?.state && typeof resp.state.marked_for_export === "boolean") {
+      photo.state.marked_for_export = resp.state.marked_for_export;
+    }
+    if (resp?.tally) store.state.tally = resp.tally;
+    updateFilmstripCard(photo);
+    syncExportMarksUI();
   } catch (err) {
-    photo.state.marked_for_export = !target;
+    photo.state.marked_for_export = prevMarked;
     updateFilmstripCard(photo);
     syncExportMarksUI();
     showNoticeModal("Mark Failed", err.message, "danger");
@@ -5455,9 +5721,15 @@ async function toggleExportMark(photo, nextState = null) {
 }
 
 async function batchSetExportMarks(marked) {
-  const ids = store.state.photos.map((p) => p.photo_id);
-  const prevMarks = store.state.photos.map((p) => [p, Boolean(p.state.marked_for_export)]);
-  for (const p of store.state.photos) p.state.marked_for_export = marked;
+  const targets = marked
+    ? store.state.photos.filter((p) => photoCullStatus(p) === "picked")
+    : store.state.photos;
+  const ids = targets.map((p) => p.photo_id);
+  if (!ids.length) return;
+  const prevMarks = targets.map((p) => [p, Boolean(p.state.marked_for_export)]);
+  for (const p of targets) {
+    p.state.marked_for_export = marked;
+  }
   for (const [pid, card] of mountedStripCards.entries()) {
     const p = store.photoById(pid);
     if (p) updateFilmstripCard(p, card);
@@ -5622,6 +5894,7 @@ function selectPhoto(photoId) {
   }
 
   syncFilmstripSelectionUI();
+  syncModeBadges();
   syncAllDevelopControls(p);
   syncUndoButtons();
   applyExifStrip(p);
@@ -5665,6 +5938,7 @@ function resetSection(groupName) {
     p.state.edits.border_stamp_size = 100;
     p.state.edits.border_stamp_color = "";
     p.state.edits.border_stamp_font = "mono";
+    p.state.edits.border_stamp_date_format = "d_month_yyyy";
     p.state.edits.border_stamp_style = "regular";
     p.state.edits.border_stamp_tracking = 2;
     syncBorderControls(p.state.edits);
@@ -5745,7 +6019,9 @@ function updateExportUI({ done = 0, total = 1, status = "running", message = "" 
   els.expProgress.value = Math.min(total, done);
   const running = status === "running" || status === "queued" || status === "pending";
   els.cancelExportBtn.hidden = !running;
-  els.runExportBtn.disabled = running;
+  const targetCount = els.expScope ? resolveExportTargets(els.expScope.value).length : 0;
+  els.runExportBtn.disabled = running || targetCount === 0;
+  if (!running && els.expCloseConfirm) els.expCloseConfirm.hidden = true;
   if (els.expRevealBtn) els.expRevealBtn.hidden = !(status === "done" && lastExportDir);
   if (running && done > exportLastDone) exportLastDone = done;
   const eta = running ? formatEta(done, total) : "";
@@ -5794,19 +6070,12 @@ async function pollExportFallback(exportId) {
 
 async function startExportFlow() {
   const scope = els.expScope.value;
-  let targets = [];
-  if (scope === "selected") {
-    const a = store.activePhoto();
-    if (a) targets = [a];
-  } else if (scope === "marked") {
-    targets = store.getMarkedPhotos();
-  } else {
-    targets = [...store.state.photos];
-  }
+  const targets = resolveExportTargets(scope);
   if (!targets.length) {
     els.expProgressWrap.hidden = false;
     els.cancelExportBtn.hidden = true;
     els.expStatusText.textContent = "No photos selected for export.";
+    syncExportMarksUI();
     return;
   }
 
@@ -5829,6 +6098,7 @@ async function startExportFlow() {
       quality: Number(els.expQuality.value),
       max_edge: maxEdgeVal,
       out_dir: chosenOutDir,
+      overwrite: els.expOverwrite ? Boolean(els.expOverwrite.checked) : false,
       color_space: els.expColorSpace ? els.expColorSpace.value : "srgb",
       include_metadata: includeMeta,
       metadata_options: {
@@ -5842,11 +6112,26 @@ async function startExportFlow() {
       min_client_seq: minSeq,
     });
     const exportId = resp?.export_id;
+    const skippedN = Number(resp?.skipped_up_to_date || 0);
+    if (resp?.status === "done" && Number(resp?.total || 0) === 0 && skippedN > 0) {
+      store.state.activeExportId = null;
+      store.clearFgBusy("export");
+      els.runExportBtn.disabled = false;
+      els.cancelExportBtn.hidden = true;
+      els.expProgressWrap.hidden = false;
+      els.expProgress.max = 1;
+      els.expProgress.value = 1;
+      els.expStatusText.textContent = `All ${skippedN} selected export${skippedN === 1 ? "" : "s"} already up to date.`;
+      if (els.expRevealBtn) els.expRevealBtn.hidden = !lastExportDir;
+      syncExportMarksUI();
+      return;
+    }
     const alreadyDone = Boolean(exportId && finishedExportIds.has(exportId));
     if (!alreadyDone) {
       store.state.activeExportId = exportId || null;
+      const skipSuffix = skippedN > 0 ? ` (${skippedN} up to date skipped)` : "";
       store.setFgBusy("export", `Exporting 0 / ${resp?.total || targets.length}…`);
-      updateExportUI({ done: 0, total: resp?.total || targets.length, status: "running", message: `Exporting 0 / ${resp?.total || targets.length}…` });
+      updateExportUI({ done: 0, total: resp?.total || targets.length, status: "running", message: `Exporting 0 / ${resp?.total || targets.length}…${skipSuffix}` });
       if (exportId) {
         exportPollTimer = setTimeout(() => void pollExportFallback(exportId), 2200);
       }
@@ -5875,247 +6160,26 @@ async function cancelActiveExport() {
   }
 }
 
-/* ---- Two-Pane Project Launcher ---- */
-
-function formatRelDate(epochSec) {
-  if (!epochSec) return "";
-  const diff = Math.max(0, Date.now() / 1000 - epochSec);
-  if (diff < 60) return "just now";
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  if (diff < 86400 * 14) return `${Math.floor(diff / 86400)}d ago`;
-  return new Date(epochSec * 1000).toLocaleDateString();
-}
-
-function shortHomePath(fullPath) {
-  return String(fullPath || "").replace(/^\/Users\/[^/]+/, "~");
-}
-
-function setProjError(msg) {
-  if (!els.projErrorMsg) return;
-  els.projErrorMsg.hidden = !msg;
-  els.projErrorMsg.textContent = msg || "";
-}
-
-function resetPreviewPane(msg = "Click any recent project on the left to inspect its thumbnails before opening.") {
-  els.projPvTitle.textContent = "Select a project";
-  els.projPvPath.textContent = "Choose a recent project or browse any folder.";
-  els.projPvBadge.hidden = true;
-  els.projThumbGrid.innerHTML = "";
-  renderedPreviewPath = null;
-  renderedPreviewItemsSig = "";
-  els.projThumbEmpty.textContent = msg;
-  els.projThumbEmpty.hidden = false;
-  els.projPvNote.textContent = "Embedded camera previews · background RAW decode";
-  els.projOpenSelectedBtn.disabled = true;
-  els.projOpenSelectedBtn.textContent = "Open Project";
-  els.projRemoveSelectedBtn.disabled = true;
-}
-
-function renderProjectList() {
-  const q = els.projFilterInput.value.trim().toLowerCase();
-  const visible = recentProjects.filter((p) => !q || `${p.name} ${p.path}`.toLowerCase().includes(q));
-  els.projList.innerHTML = "";
-  if (!visible.length) {
-    const empty = document.createElement("div");
-    empty.className = "proj-thumb-empty";
-    empty.textContent = recentProjects.length
-      ? "No recent projects match your filter."
-      : "No recent projects yet. Click + Browse Folder… to open your first folder.";
-    els.projList.appendChild(empty);
-    return;
-  }
-  for (const proj of visible) {
-    const row = document.createElement("div");
-    row.className = "proj-item";
-    if (selectedPreviewPath === proj.path) row.classList.add("selected");
-    row.dataset.path = proj.path;
-    row.tabIndex = 0;
-    row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", selectedPreviewPath === proj.path ? "true" : "false");
-
-    const main = document.createElement("div");
-    main.className = "proj-item-main";
-    const titleRow = document.createElement("div");
-    titleRow.className = "proj-item-title-row";
-    const nameEl = document.createElement("span");
-    nameEl.className = "proj-item-name";
-    nameEl.textContent = proj.name;
-    titleRow.appendChild(nameEl);
-    if (proj.active || !proj.exists || proj.last_stock_name) {
-      const b = document.createElement("span");
-      b.className = `tag-pill ${proj.active ? "teal" : !proj.exists ? "crimson" : "amber"}`;
-      b.textContent = proj.active ? "Open" : !proj.exists ? "Missing" : proj.last_stock_name;
-      titleRow.appendChild(b);
-    }
-    const pathEl = document.createElement("div");
-    pathEl.className = "proj-item-path";
-    pathEl.textContent = shortHomePath(proj.path);
-    pathEl.title = proj.path;
-    main.append(titleRow, pathEl);
-
-    const side = document.createElement("div");
-    side.className = "proj-item-side";
-    const stats = document.createElement("div");
-    stats.className = "proj-item-stats";
-    const l1 = document.createElement("div");
-    l1.textContent = proj.exists ? `${proj.total_count} photo${proj.total_count === 1 ? "" : "s"}` : "Offline";
-    const parts = [];
-    if (proj.exists && proj.edited_count > 0) parts.push(`${proj.edited_count} edited`);
-    const rel = formatRelDate(proj.last_opened);
-    if (rel) parts.push(rel);
-    const l2 = document.createElement("div");
-    l2.textContent = parts.join(" · ") || "—";
-    stats.append(l1, l2);
-
-    const rm = document.createElement("button");
-    rm.type = "button";
-    rm.className = "proj-remove-btn";
-    rm.textContent = "×";
-    rm.title = "Remove from Recent Projects (keeps files on disk)";
-    rm.setAttribute("aria-label", `Remove ${proj.name}`);
-    rm.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      void removeRecentProject(proj.path);
-    });
-    side.append(stats, rm);
-    row.append(main, side);
-    row.addEventListener("click", () => void selectProjectForPreview(proj.path));
-    row.addEventListener("dblclick", () => { if (proj.exists) void openProjectByPath(proj.path); });
-    els.projList.appendChild(row);
-  }
-}
-
-async function selectProjectForPreview(folderPath) {
-  selectedPreviewPath = folderPath;
-  for (const row of els.projList.querySelectorAll(".proj-item")) {
-    const match = row.dataset.path === folderPath;
-    row.classList.toggle("selected", match);
-    row.setAttribute("aria-selected", match ? "true" : "false");
-  }
-  if (previewAbort) previewAbort.abort();
-  const ctrl = new AbortController();
-  previewAbort = ctrl;
-  setProjError("");
-  const sameLoaded = renderedPreviewPath === folderPath && els.projThumbGrid.children.length > 0;
-  if (!sameLoaded) {
-    els.projOpenSelectedBtn.disabled = true;
-    els.projOpenSelectedBtn.textContent = "Loading preview…";
-  }
-
-  try {
-    const data = await api.previewProject(folderPath, 12, ctrl.signal);
-    if (selectedPreviewPath !== folderPath) return;
-    els.projPvTitle.textContent = data.name;
-    els.projPvPath.textContent = data.path;
-    els.projPvBadge.hidden = false;
-    els.projRemoveSelectedBtn.disabled = !recentProjects.some((r) => r.path === folderPath || r.path === data.path);
-
-    if (!data.exists) {
-      els.projPvBadge.className = "tag-pill crimson";
-      els.projPvBadge.textContent = "Folder unavailable";
-      els.projThumbGrid.innerHTML = "";
-      renderedPreviewPath = null;
-      renderedPreviewItemsSig = "";
-      els.projThumbEmpty.textContent = "Folder not found on disk. Reconnect drive or click Remove Project.";
-      els.projThumbEmpty.hidden = false;
-      els.projOpenSelectedBtn.textContent = "Unavailable";
-      return;
-    }
-
-    const parts = [];
-    if (data.raw_count) parts.push(`${data.raw_count} RAW`);
-    if (data.other_count) parts.push(`${data.other_count} IMG`);
-    if (!parts.length) parts.push("0 photos");
-    if (data.edited_count) parts.push(`${data.edited_count} edited`);
-    els.projPvBadge.className = data.edited_count ? "tag-pill teal" : "tag-pill";
-    els.projPvBadge.textContent = parts.join(" · ");
-    if (!data.items?.length) {
-      els.projThumbGrid.innerHTML = "";
-      renderedPreviewPath = null;
-      renderedPreviewItemsSig = "";
-      els.projThumbEmpty.textContent = "No supported RAW or image files found inside this folder.";
-      els.projThumbEmpty.hidden = false;
-    } else {
-      els.projThumbEmpty.hidden = true;
-      const itemsSig = data.items.map((it) => it.name).join("\n");
-      const canPatchInPlace =
-        renderedPreviewPath === data.path &&
-        renderedPreviewItemsSig === itemsSig &&
-        els.projThumbGrid.children.length === data.items.length;
-      if (canPatchInPlace) {
-        data.items.forEach((item, idx) => {
-          const card = els.projThumbGrid.children[idx];
-          const stockName = item.stock_name || "Camera Neutral";
-          card.title = `${item.name} · ${stockName}`;
-          const pill = card.querySelector(".pt-stock");
-          if (pill) {
-            pill.className = `pt-stock${item.stock_id === "neutral" && !item.has_edit ? " is-neutral" : ""}`;
-            const dot = pill.querySelector(".pt-dot");
-            if (dot) dot.style.backgroundColor = item.stock_color || "#8c8276";
-            const lbl = pill.querySelector(".pt-stock-name");
-            if (lbl) lbl.textContent = stockName;
-            pill.querySelector(".sb-film-base")?.remove();
-          }
-        });
-      } else {
-        els.projThumbGrid.innerHTML = "";
-        data.items.forEach((item, idx) => {
-          const stockName = item.stock_name || "Camera Neutral";
-          const card = document.createElement("div");
-          card.className = "proj-thumb-card";
-          card.style.setProperty("--stagger", String(Math.min(idx, 11)));
-          card.title = `${item.name} · ${stockName}`;
-          const img = document.createElement("img");
-          img.src = api.projectThumbUrl(data.path, item.name);
-          img.alt = "";
-          img.addEventListener("error", () => { img.hidden = true; });
-          card.appendChild(img);
-          const cap = document.createElement("div");
-          cap.className = "proj-thumb-cap";
-          const pill = document.createElement("div");
-          pill.className = `pt-stock${item.stock_id === "neutral" && !item.has_edit ? " is-neutral" : ""}`;
-          const dot = document.createElement("span");
-          dot.className = "pt-dot";
-          dot.style.backgroundColor = item.stock_color || "#8c8276";
-          const lbl = document.createElement("span");
-          lbl.className = "pt-stock-name";
-          lbl.textContent = stockName;
-          pill.append(dot, lbl);
-          cap.appendChild(pill);
-          card.appendChild(cap);
-          els.projThumbGrid.appendChild(card);
-        });
-        renderedPreviewPath = data.path;
-        renderedPreviewItemsSig = itemsSig;
-      }
-      els.projPvNote.textContent =
-        data.remaining_count > 0
-          ? `Showing ${data.items.length} of ${data.total_count} (+${data.remaining_count} more)`
-          : `${data.total_count} photo${data.total_count === 1 ? "" : "s"} · previews ready`;
-    }
-    els.projOpenSelectedBtn.disabled = false;
-    els.projOpenSelectedBtn.textContent = data.active ? "Return to Project" : "Open Project";
-  } catch (err) {
-    if (err && err.name === "AbortError") return;
-    resetPreviewPane("Unable to preview folder thumbnails.");
-  }
-}
+/* ---- Project Opening ---- */
 
 async function openProjectByPath(folderPath) {
   const clean = String(folderPath || "").trim();
   if (!clean) return;
-  setProjError("");
+  const reqSeq = ++openProjectSeq;
   store.setFgBusy("project-open", "Opening project…");
   try {
     // Flush any pending edits in the previous project BEFORE switching!
     if (cropMode) exitCropMode(true);
     await store.flushPendingEdits();
-    const opened = await api.openProject(clean, store.state.sessionToken);
+    const opened = await api.openProject(clean, store.state.sessionToken, { initialLimit: 120 });
+    if (reqSeq !== openProjectSeq) return;
     stopExportPoll();
+    expOutDirDirty = false;
+    lastExportDir = "";
     if (els.runExportBtn) els.runExportBtn.disabled = false;
     if (els.cancelExportBtn) els.cancelExportBtn.hidden = true;
     store.resetProjectRuntimeState();
+    libraryView?.resetViewState?.();
     qualityReqGen += 1;
     if (qualityInfoAbort) {
       try { qualityInfoAbort.abort(); } catch {}
@@ -6140,60 +6204,36 @@ async function openProjectByPath(folderPath) {
     clearImg(els.sideOrigImg);
     mediaCache.clearAll();
     editedPrefetchInFlight.clear();
-    if (els.projectDialog.open) els.projectDialog.close();
-    await loadWorkspaceData({ initialPhotos: Array.isArray(opened?.photos) ? opened.photos : null });
+    await loadWorkspaceData({
+      initialPhotos: Array.isArray(opened?.photos) ? opened.photos : null,
+      initialTotalCount: Number.isFinite(opened?.count) ? Number(opened.count) : null,
+    });
     hideSessionConflict();
   } catch (err) {
-    setProjError(err.message || "Could not open folder.");
     if (err.isConflict) showSessionConflict(err.message);
+    else showNoticeModal("Open Project Failed", err.message || "Could not open folder.", "danger");
   } finally {
     store.clearFgBusy("project-open");
   }
 }
 
-async function removeRecentProject(folderPath) {
-  try {
-    await api.removeProject(folderPath, store.state.sessionToken);
-    recentProjects = recentProjects.filter((p) => p.path !== folderPath);
-    if (selectedPreviewPath === folderPath) {
-      selectedPreviewPath = null;
-      resetPreviewPane("Project removed from BromideLab (files kept on disk).");
-    }
-    renderProjectList();
-  } catch (err) {
-    setProjError(err.message || "Failed to remove project.");
-  }
-}
-
 async function browseNewProjectFolder() {
-  setProjError("");
   try {
+    let folderPath = null;
     if (window.bromideDesktop?.pickFolder) {
       const pick = await window.bromideDesktop.pickFolder();
-      if (!pick || pick.cancelled || !pick.folderPath) return;
-      await selectProjectForPreview(pick.folderPath);
-      return;
+      if (!pick || pick.cancelled) return;
+      folderPath = pick.folderPath || pick.folder_path || null;
+    } else {
+      const pick = await api.pickFolder(false, store.state.sessionToken);
+      if (!pick || pick.cancelled) return;
+      folderPath = pick.folder_path || pick.folderPath || null;
     }
-    const pick = await api.pickFolder(false, store.state.sessionToken);
-    if (!pick || pick.cancelled || !pick.folder_path) return;
-    await selectProjectForPreview(pick.folder_path);
+    if (!folderPath) return;
+    setWorkspaceMode("library");
+    await openProjectByPath(folderPath);
   } catch (err) {
-    setProjError(err.message || "Folder picker failed.");
-  }
-}
-
-async function openProjectModal() {
-  setProjError("");
-  if (!els.projectDialog.open) els.projectDialog.showModal();
-  try {
-    const data = await api.getProjects();
-    recentProjects = Array.isArray(data) ? data : (data?.projects || []);
-    renderProjectList();
-    const initial = recentProjects.find((p) => p.active) || recentProjects[0];
-    if (initial) void selectProjectForPreview(initial.path);
-    else resetPreviewPane();
-  } catch (err) {
-    setProjError(err.message || "Could not load recent projects.");
+    showNoticeModal("Folder Picker Failed", err.message || "Folder picker failed.", "danger");
   }
 }
 
@@ -6216,16 +6256,21 @@ function reconcileActiveExport(snapshotExports) {
 function bindSseHandlers() {
   events.on("snapshot_resync", (data) => {
     reconcileActiveExport(data?.exports);
+    if (suppressNextSnapshotReload) {
+      suppressNextSnapshotReload = false;
+      return;
+    }
+    const isBusy = store.state.fgTasks.size > 0 || store.state.activeRenderJobId !== null;
     if (waitingInitialSseResync) {
       waitingInitialSseResync = false;
       const sameBoot = Boolean(data?.boot_id && lastLoadedBootId && data.boot_id === lastLoadedBootId);
       const sameProject = !data?.project_id || data.project_id === store.state.projectId;
       if (sameBoot && sameProject) {
-        store.clearStuckLoaders("Synced · Ready");
+        if (!isBusy) store.clearStuckLoaders("Ready");
         return;
       }
     }
-    store.clearStuckLoaders("Synced · Ready");
+    if (!isBusy) store.clearStuckLoaders("Ready");
     void loadWorkspaceData({ preserveActive: true, keepProjectDialog: true });
   });
 
@@ -6275,7 +6320,16 @@ function bindSseHandlers() {
         p.telemetry = data.telemetry;
         p.cached = true;
       }
-      if (data.kind === "thumb" || urls?.thumb) updateFilmstripCard(p);
+      if (data.kind === "thumb" || urls?.thumb) {
+        updateFilmstripCard(p);
+        if (workspaceMode === "library") libraryView?.updateThumbForPhoto?.(p.photo_id);
+      }
+      libraryView?.onRenderDone?.({
+        photo_id: photoId,
+        job_id: data.job_id || null,
+        kind: data.kind,
+        url: urls?.edited || "",
+      });
       if (photoId === store.state.activePhotoId) {
         if (data.telemetry) {
           applyExifStrip(p);
@@ -6404,6 +6458,10 @@ function bindSseHandlers() {
     updateExportUI({ done, total, status: "running", message: data.message || `Exporting ${done} / ${total}…` });
   });
 
+  events.on("meta_index_progress", (data) => {
+    libraryView?.applyMetaProgress(data);
+  });
+
   events.on("export_done", (data) => {
     if (data.export_id) {
       finishedExportIds.add(data.export_id);
@@ -6424,15 +6482,24 @@ function bindSseHandlers() {
     });
     if (status === "failed") showNoticeModal("Export Failed", data.error || "Unknown error", "danger");
     // Refresh badges for exported JPG markers
+    const reqPid = store.state.projectId;
     void api.getPhotos().then((list) => {
-      if (!Array.isArray(list)) return;
+      if (!Array.isArray(list) || store.state.projectId !== reqPid) return;
       for (const item of list) {
         const local = store.photoById(item.photo_id);
         if (local && item.state) {
+          if (Number.isFinite(item.photo_rev) && item.photo_rev < (local.photo_rev || 0)) continue;
           local.state.exported_file = item.state.exported_file;
+          if (Array.isArray(item.state.exports)) local.state.exports = item.state.exports;
+          if (item.export_status) local.export_status = item.export_status;
+          if (item.state.cull_status) local.state.cull_status = item.state.cull_status;
+          local.state.marked_for_export = Boolean(item.state.marked_for_export);
           updateFilmstripCard(local);
         }
       }
+      syncModeBadges();
+      if (workspaceMode === "library") libraryView?.render();
+      void libraryView?.refreshProjects();
     }).catch(() => {});
   });
 
@@ -6461,8 +6528,11 @@ function bindSseHandlers() {
         store.clearFgBusy("photo-load");
         applyExifStrip(p);
       }
+      if (workspaceMode === "library") libraryView?.syncCullUI?.();
     }
-    showNoticeModal("Photo Quarantined", `${data.name || "photo"}: ${reason}`, "warning");
+    const name = data.name || p?.name || "photo";
+    logActivityEvent("warn", "Photo Quarantined", `${name}: ${reason}`);
+    showToast(`Quarantined ${name}: ${reason}`, 3200);
   });
 
   events.on("session_revoked", (data) => {
@@ -6506,6 +6576,188 @@ function bindSseHandlers() {
   });
 }
 
+/* ---- Library / Develop Workspace Mode ---- */
+
+let workspaceMode = "library";
+let libraryView = null;
+
+function photoCullStatus(p) {
+  return p?.state?.cull_status || "unflagged";
+}
+
+function getDevelopPhotos() {
+  return store.state.photos.filter((p) => photoCullStatus(p) === "picked");
+}
+
+function ensureStripPickBtn() {
+  if (!els.stripScopeBar) return null;
+  let btn = document.getElementById("stripPickActiveBtn");
+  if (!btn) {
+    btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-xs";
+    btn.id = "stripPickActiveBtn";
+    btn.textContent = "Pick";
+    btn.title = "Pick this photo for Developer filmstrip";
+    btn.hidden = true;
+    btn.addEventListener("click", () => void pickActiveDevelopPhoto());
+    els.stripScopeBar.insertBefore(btn, els.stripEditPicksBtn || null);
+  }
+  return btn;
+}
+
+async function pickActiveDevelopPhoto() {
+  const p = store.activePhoto();
+  if (!p || photoCullStatus(p) === "picked") return;
+  const btn = ensureStripPickBtn();
+  if (btn) btn.disabled = true;
+  try {
+    const resp = await api.batchCull("picked", [p.photo_id], store.state.sessionToken);
+    if (Array.isArray(resp?.updated)) {
+      for (const u of resp.updated) {
+        const item = store.photoById(u.photo_id);
+        if (item?.state && u.state) {
+          item.state.cull_status = u.state.cull_status;
+          if (Number.isFinite(u.photo_rev) && u.photo_rev >= (item.photo_rev || 0)) {
+            item.photo_rev = u.photo_rev;
+          }
+          knownCullById.set(u.photo_id, u.state.cull_status);
+        }
+      }
+    } else if (p.state) {
+      p.state.cull_status = "picked";
+      knownCullById.set(p.photo_id, "picked");
+    }
+    if (resp?.cull_history) store.setCullHistory(resp.cull_history);
+    if (resp?.tally) store.state.tally = resp.tally;
+    syncModeBadges();
+    syncUndoButtons();
+    renderFilmstrip();
+    scrollFilmstripToPhoto(p.photo_id);
+    libraryView?.syncCullUI?.();
+    void libraryView?.refreshProjects?.();
+    const isMac = Boolean(window.bromideDesktop?.isMac ?? /Mac OS X|Macintosh/i.test(navigator.userAgent));
+    showToast(`Picked 1 · ${formatCombo(shortcutMap.undo || "Mod+Z", isMac)} to undo`);
+  } catch (err) {
+    showNoticeModal("Pick Failed", err.message, "danger");
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function syncModeBadges() {
+  const photos = store.state.photos;
+  const hasPhotos = store.state.hasActiveProject && photos.length > 0;
+  const pickedCount = photos.filter((p) => photoCullStatus(p) === "picked").length;
+  const inLib = workspaceMode === "library";
+  if (els.pickedModeCnt) {
+    els.pickedModeCnt.textContent = pickedCount > 0 ? `(${pickedCount})` : "";
+  }
+  if (els.stripScopeBar) {
+    els.stripScopeBar.hidden = photos.length === 0;
+  }
+  const active = store.activePhoto();
+  const isUnpickedPreview = !inLib && Boolean(active) && photoCullStatus(active) !== "picked";
+  const pickBtn = ensureStripPickBtn();
+  if (pickBtn) pickBtn.hidden = !isUnpickedPreview;
+  if (els.stripScopeLabel) {
+    if (isUnpickedPreview) {
+      els.stripScopeLabel.textContent = isStripVertical() ? "Unpicked" : "Unpicked preview";
+      els.stripScopeLabel.title = `Active photo is not picked in Library (${pickedCount} picked)`;
+    } else {
+      els.stripScopeLabel.textContent = `${pickedCount} picked`;
+      els.stripScopeLabel.title = "";
+    }
+  }
+  syncStripScopeButtonText();
+  for (const el of document.querySelectorAll("[data-dev-only]")) {
+    el.hidden = inLib;
+  }
+  if (els.resetAllBtn) {
+    els.resetAllBtn.disabled = !hasPhotos || inLib;
+    els.resetAllBtn.title = inLib ? "Switch to Developer to reset all photos" : "Reset all photos in this folder";
+  }
+  if (els.openExportBtn) els.openExportBtn.disabled = !hasPhotos;
+  if (els.copyEditsBtn) {
+    els.copyEditsBtn.disabled = !hasPhotos || inLib;
+    els.copyEditsBtn.title = inLib ? "Switch to Developer to copy edits" : "Choose settings to copy";
+  }
+  if (els.pasteEditsBtn) {
+    els.pasteEditsBtn.disabled = !hasPhotos || inLib || !store.state.clipboardEdits;
+    els.pasteEditsBtn.title = inLib ? "Switch to Developer to paste edits" : "Paste selected developer settings";
+  }
+  if (els.syncAllBtn) {
+    els.syncAllBtn.disabled = !hasPhotos || inLib;
+    els.syncAllBtn.title = inLib ? "Switch to Developer to sync edits" : "Choose settings to sync across all photos";
+  }
+}
+
+function setWorkspaceMode(next, targetPhotoId = null, { skipRefresh = false } = {}) {
+  const mode = next === "develop" ? "develop" : "library";
+  if (cropMode && mode === "library") exitCropMode(true);
+  workspaceMode = mode;
+  if (els.libraryRoot) els.libraryRoot.hidden = mode !== "library";
+  if (els.workspace) els.workspace.hidden = mode !== "develop";
+  if (els.modeLibraryBtn) {
+    els.modeLibraryBtn.classList.toggle("active", mode === "library");
+    els.modeLibraryBtn.setAttribute("aria-pressed", mode === "library" ? "true" : "false");
+  }
+  if (els.modeDevelopBtn) {
+    els.modeDevelopBtn.classList.toggle("active", mode === "develop");
+    els.modeDevelopBtn.setAttribute("aria-pressed", mode === "develop" ? "true" : "false");
+  }
+  syncModeBadges();
+  syncUndoButtons();
+  if (mode === "library") {
+    if (!skipRefresh) {
+      libraryView?.flushIfDirty?.();
+      libraryView?.render();
+      void libraryView?.refreshProjects();
+    }
+    return;
+  }
+  invalidateStageFitCache();
+  renderFilmstrip();
+  const devList = getDevelopPhotos();
+  if (!targetPhotoId && devList.length === 0 && store.state.hasActiveProject && store.state.photos.length > 0) {
+    syncEmptyWorkspace();
+    els.emptyStage.hidden = false;
+    if (els.stagePan) els.stagePan.hidden = true;
+    if (els.exifBar) els.exifBar.hidden = true;
+    els.emptyStageTitle.textContent = "No Photos Picked";
+    els.emptyStageSub.textContent = "Pick photos in Library to open in Developer.";
+    if (els.emptyOpenProjectBtn) {
+      els.emptyOpenProjectBtn.textContent = "Open Library";
+      els.emptyOpenProjectBtn.dataset.mode = "library";
+    }
+    return;
+  }
+  syncEmptyWorkspace();
+  const chosen =
+    targetPhotoId ||
+    (devList.some((p) => p.photo_id === store.state.activePhotoId)
+      ? store.state.activePhotoId
+      : devList[0]?.photo_id || store.state.activePhotoId);
+  if (chosen) {
+    const curImgSrc = els.stageEditImg?.getAttribute("src") || "";
+    const curImgPhoto = els.stageEditImg?.dataset?.photoId || "";
+    if (chosen !== store.state.activePhotoId || curImgPhoto !== chosen || !curImgSrc) {
+      selectPhoto(chosen);
+    } else {
+      clampPan();
+      applyZoomTransform({ refresh: false });
+      const activeP = store.photoById(chosen);
+      if (activeP) {
+        applyBorderPreview(activeP.state?.edits, activeP);
+        if (els.stageEditImg?.complete && els.stageEditImg.naturalWidth > 0) {
+          computeAndDrawHistogram(els.stageEditImg);
+        }
+      }
+      scrollFilmstripToPhoto(chosen);
+    }
+  }
+}
+
 /* ---- Workspace Loading & Boot ---- */
 
 function syncEmptyWorkspace() {
@@ -6520,16 +6772,28 @@ function syncEmptyWorkspace() {
     clearImg(els.sideOrigImg);
     clearImg(els.sideEditImg);
     clearRoiOverlay();
+    if (els.histCanvas) {
+      const hCtx = els.histCanvas.getContext("2d");
+      hCtx?.clearRect(0, 0, els.histCanvas.width, els.histCanvas.height);
+    }
     store.clearFgBusy("photo-load");
   }
   if (!store.state.hasActiveProject) {
     els.emptyStageTitle.textContent = "No Project Open";
     els.emptyStageSub.textContent = "Every folder of images is a self-contained BromideLab project.";
+    if (els.emptyOpenProjectBtn) {
+      els.emptyOpenProjectBtn.textContent = "Select Project…";
+      delete els.emptyOpenProjectBtn.dataset.mode;
+    }
     els.folderLabel.textContent = "No project";
     els.folderLabel.title = "No active project";
   } else if (store.state.photos.length === 0) {
     els.emptyStageTitle.textContent = "Empty Folder";
     els.emptyStageSub.textContent = "No supported RAW or image files were found in this project folder.";
+    if (els.emptyOpenProjectBtn) {
+      els.emptyOpenProjectBtn.textContent = "Select Project…";
+      delete els.emptyOpenProjectBtn.dataset.mode;
+    }
     els.folderLabel.textContent = store.state.projectName || "Project";
     els.folderLabel.title = store.state.rawDir || "";
   } else {
@@ -6538,8 +6802,66 @@ function syncEmptyWorkspace() {
   }
 }
 
-async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = false, initialCfg = null, initialPhotos = null } = {}) {
+let bgPhotosAbort = null;
+function cancelBgPhotosLoad() {
+  if (bgPhotosAbort) {
+    try { bgPhotosAbort.abort(); } catch {}
+    bgPhotosAbort = null;
+  }
+  store.clearBgBusy("photos_load");
+}
+
+async function loadRemainingPhotosBg(myLoadGen, startOffset, totalCount) {
+  cancelBgPhotosLoad();
+  const ctrl = new AbortController();
+  bgPhotosAbort = ctrl;
+  const CHUNK = 500;
+  let offset = startOffset;
+  try {
+    while (offset < totalCount) {
+      if (myLoadGen !== workspaceLoadGen || ctrl.signal.aborted) return;
+      store.setBgBusy("photos_load", `Loading ${store.state.photos.length}/${totalCount}…`);
+      const page = await api.getPhotosPage(offset, CHUNK, ctrl.signal);
+      if (myLoadGen !== workspaceLoadGen || ctrl.signal.aborted) return;
+      const rows = page.photos || [];
+      if (!rows.length) break;
+      const existing = new Set(store.state.photos.map((x) => x.photo_id));
+      const added = [];
+      for (const r of rows) {
+        if (r && r.photo_id && !existing.has(r.photo_id)) {
+          existing.add(r.photo_id);
+          added.push(r);
+          store.setUndoMeta(r.photo_id, r.can_undo, r.can_redo, r.undo_label, r.redo_label);
+        }
+      }
+      if (added.length) {
+        store.state.photos = store.state.photos.concat(added);
+        syncKnownCullMap(added);
+      }
+      offset += rows.length;
+      if (Number.isFinite(page.total) && page.total > totalCount) totalCount = page.total;
+      syncModeBadges();
+      if (workspaceMode === "develop") renderFilmstrip();
+      else libraryView?.refreshAfterAppend?.();
+    }
+    if (myLoadGen !== workspaceLoadGen || ctrl.signal.aborted) return;
+    store.state.photosComplete = true;
+    syncModeBadges();
+    if (workspaceMode === "develop") renderFilmstrip();
+    else libraryView?.render?.({ forceFilters: true });
+  } catch (err) {
+    if (err?.name !== "AbortError" && myLoadGen === workspaceLoadGen) {
+      store.state.photosComplete = true;
+    }
+  } finally {
+    if (bgPhotosAbort === ctrl) bgPhotosAbort = null;
+    if (myLoadGen === workspaceLoadGen) store.clearBgBusy("photos_load");
+  }
+}
+
+async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = false, initialCfg = null, initialPhotos = null, initialTotalCount = null } = {}) {
   const myLoadGen = ++workspaceLoadGen;
+  cancelBgPhotosLoad();
   cancelActivePhotoWarm();
   const cfg = initialCfg || await api.getConfig();
   if (myLoadGen !== workspaceLoadGen) return;
@@ -6549,6 +6871,9 @@ async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = f
   store.state.projectName = cfg.project_name || "";
   store.state.rawDir = cfg.raw_dir || "";
   store.state.exportDir = cfg.export_dir || "out/ui";
+  store.state.sources = Array.isArray(cfg.sources) ? cfg.sources : [];
+  store.state.tally = cfg.tally || null;
+  store.setCullHistory(cfg.cull_history || null);
   store.state.hasActiveProject = Boolean(cfg.has_active_project);
   store.state.hslBands = cfg.hsl_bands || store.state.hslBands;
   store.state.defaultEdits = cfg.default_edits || {};
@@ -6565,7 +6890,10 @@ async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = f
     runtimeInfo = cfg.runtime;
   }
   renderRuntimeInfo(runtimeInfo);
-  if (els.expOutDir && !expOutDirDirty) els.expOutDir.value = store.state.exportDir;
+  if (els.expOutDir && !expOutDirDirty) {
+    els.expOutDir.value = store.state.exportDir;
+    els.expOutDir.title = els.expOutDir.value || "";
+  }
 
   renderThemeCards();
   renderEnabledStocksSettings();
@@ -6576,32 +6904,59 @@ async function loadWorkspaceData({ preserveActive = false, keepProjectDialog = f
 
   if (!store.state.hasActiveProject) {
     store.state.photos = [];
+    knownCullById.clear();
     store.state.activePhotoId = null;
     els.filmstrip.innerHTML = "";
     syncEmptyWorkspace();
+    syncModeBadges();
     applyExifStrip(null);
+    libraryView?.render();
+    void libraryView?.refreshProjects();
     lastLoadedBootId = store.state.bootId;
-    if (!keepProjectDialog) void openProjectModal();
     return;
   }
 
-  const photos = Array.isArray(initialPhotos) ? initialPhotos : await api.getPhotos();
+  let photos = [];
+  let totalPhotos = 0;
+  if (Array.isArray(initialPhotos)) {
+    photos = initialPhotos;
+    totalPhotos = Number.isFinite(initialTotalCount) && initialTotalCount >= photos.length ? initialTotalCount : photos.length;
+  } else {
+    const firstPage = await api.getPhotosPage(0, 120);
+    photos = firstPage.photos;
+    totalPhotos = firstPage.total;
+  }
   if (myLoadGen !== workspaceLoadGen) return;
-  store.state.photos = Array.isArray(photos) ? photos : [];
+  store.state.photos = photos;
+  store.state.photosComplete = photos.length >= totalPhotos;
+  knownCullById.clear();
+  syncKnownCullMap(photos);
   for (const p of store.state.photos) {
-    store.setUndoMeta(p.photo_id, p.can_undo, p.can_redo);
+    store.setUndoMeta(p.photo_id, p.can_undo, p.can_redo, p.undo_label, p.redo_label);
   }
   syncEmptyWorkspace();
+  syncModeBadges();
   renderFilmstrip();
 
   if (store.state.photos.length > 0) {
     const keepId = preserveActive && store.photoById(store.state.activePhotoId) ? store.state.activePhotoId : store.state.photos[0].photo_id;
-    selectPhoto(keepId);
-    // Warm strictly the visible filmstrip + ±100 overscan window instead of queuing 10k jobs!
-    scheduleThumbWindowWarm({ immediate: true });
+    if (workspaceMode === "develop") {
+      selectPhoto(keepId);
+      // Warm strictly the visible filmstrip + ±100 overscan window instead of queuing 10k jobs!
+      scheduleThumbWindowWarm({ immediate: true });
+    } else {
+      store.state.activePhotoId = keepId;
+      syncUndoButtons();
+      syncExportMarksUI();
+    }
   } else {
     store.state.activePhotoId = null;
     applyExifStrip(null);
+  }
+  libraryView?.render();
+  void libraryView?.refreshProjects();
+  if (store.state.photos.length < totalPhotos) {
+    void loadRemainingPhotosBg(myLoadGen, store.state.photos.length, totalPhotos);
   }
   lastLoadedBootId = store.state.bootId;
 }
@@ -6715,10 +7070,114 @@ function applySwitchFallback() {
   }
 }
 
+function initDevelopAccordions() {
+  const panels = [...(els.developRail?.querySelectorAll(".accordion details[id]") || [])];
+  if (!panels.length) return;
+  let saved = null;
+  try {
+    const raw = localStorage.getItem(ACCORDION_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) saved = parsed;
+    }
+  } catch {}
+  if (saved) {
+    for (const panel of panels) {
+      if (typeof saved[panel.id] === "boolean") panel.open = saved[panel.id];
+    }
+  }
+  const persist = () => {
+    const next = {};
+    for (const panel of panels) next[panel.id] = Boolean(panel.open);
+    try { localStorage.setItem(ACCORDION_STORAGE_KEY, JSON.stringify(next)); } catch {}
+  };
+  for (const panel of panels) {
+    panel.addEventListener("toggle", persist);
+  }
+}
+
 function wireEvents() {
+  const performUndo = () => {
+    const scope = workspaceMode === "library" ? "library" : "develop";
+    if (scope === "develop" && cropMode) exitCropMode(true);
+    void store.undo(store.state.activePhotoId, { scope }).catch((e) => showNoticeModal("Undo Failed", e.message, "danger"));
+  };
+  const performRedo = () => {
+    const scope = workspaceMode === "library" ? "library" : "develop";
+    if (scope === "develop" && cropMode) exitCropMode(true);
+    void store.redo(store.state.activePhotoId, { scope }).catch((e) => showNoticeModal("Redo Failed", e.message, "danger"));
+  };
+
+  libraryView = createLibraryView({
+    rootEl: els.libraryRoot,
+    store,
+    isPhotoEditedFn: isPhotoEdited,
+    onOpenDevelopPhoto: (pid) => setWorkspaceMode("develop", pid),
+    onOpenProject: (folderPath) => void openProjectByPath(folderPath),
+    onCreateProject: () => void browseNewProjectFolder(),
+    onProjectRemoved: () => {
+      cancelBgPhotosLoad();
+      knownCullById.clear();
+      store.resetProjectRuntimeState();
+      void loadWorkspaceData();
+    },
+    onBatchCullDone: (resp) => {
+      if (resp?.tally) store.state.tally = resp.tally;
+      const updated = Array.isArray(resp?.updated) ? resp.updated : [];
+      if (updated.length > 0) {
+        const isMac = Boolean(window.bromideDesktop?.isMac ?? /Mac OS X|Macintosh/i.test(navigator.userAgent));
+        const undoHint = formatCombo(shortcutMap.undo || "Mod+Z", isMac);
+        let pickedN = 0;
+        let rejectedN = 0;
+        let unflaggedN = 0;
+        let prevPickedN = 0;
+        let prevRejectedN = 0;
+        for (const u of updated) {
+          const nextStatus = u?.state?.cull_status || "unflagged";
+          const localItem = store.photoById(u.photo_id);
+          if (localItem?.state && nextStatus !== "picked") {
+            localItem.state.marked_for_export = false;
+          }
+          const prevStatus = knownCullById.get(u.photo_id);
+          knownCullById.set(u.photo_id, nextStatus);
+          if (nextStatus === "picked") pickedN += 1;
+          else if (nextStatus === "rejected") rejectedN += 1;
+          else {
+            unflaggedN += 1;
+            if (prevStatus === "picked") prevPickedN += 1;
+            else if (prevStatus === "rejected") prevRejectedN += 1;
+          }
+        }
+        const n = updated.length;
+        let label = "";
+        if (pickedN === n) label = `Picked ${n}`;
+        else if (rejectedN === n) label = `Rejected ${n}`;
+        else if (unflaggedN === n) {
+          if (prevPickedN === n) label = `Cleared ${n} pick${n === 1 ? "" : "s"}`;
+          else if (prevRejectedN === n) label = `Cleared ${n} reject${n === 1 ? "" : "s"}`;
+          else label = `Cleared ${n} flag${n === 1 ? "" : "s"}`;
+        } else {
+          label = `Updated ${n} photo${n === 1 ? "" : "s"}`;
+        }
+        showToast(`${label} · ${undoHint} to undo`);
+      }
+      syncExportMarksUI();
+      syncModeBadges();
+      syncUndoButtons();
+      for (const [, card] of mountedStripCards.entries()) {
+        const p = store.photoById(card.dataset.photoId);
+        if (p) updateFilmstripCard(p, card);
+      }
+    },
+    onError: (title, msg) => showNoticeModal(title, msg, "danger"),
+  });
+  els.modeLibraryBtn?.addEventListener("click", () => setWorkspaceMode("library"));
+  els.modeDevelopBtn?.addEventListener("click", () => setWorkspaceMode("develop"));
+  els.stripEditPicksBtn?.addEventListener("click", () => setWorkspaceMode("library"));
+  setWorkspaceMode(workspaceMode, null, { skipRefresh: true });
+
   els.openSettingsBtn?.addEventListener("click", () => void openSettingsModal());
   els.aboutBtn?.addEventListener("click", () => {
-    if (els.aboutBackendVal) els.aboutBackendVal.textContent = runtimeInfo?.render_backend || "—";
     els.aboutDialog?.showModal();
   });
   els.activityStatus?.addEventListener("click", (ev) => {
@@ -6732,7 +7191,10 @@ function wireEvents() {
   });
   els.clearLogBtn?.addEventListener("click", () => {
     activityLogEntries.length = 0;
-    if (els.activityStatus) els.activityStatus.dataset.hasError = "false";
+    if (els.activityStatus) {
+      els.activityStatus.dataset.hasError = "false";
+      els.activityStatus.dataset.hasWarning = "false";
+    }
     renderActivityLog();
   });
   document.addEventListener("click", (ev) => {
@@ -6768,21 +7230,11 @@ function wireEvents() {
     if (hslPickActive) showToast("Click and drag vertically on photo", 1600);
   });
   els.openFilmSettingsBtn?.addEventListener("click", () => void openSettingsModal("films"));
-  els.openProjectBtn?.addEventListener("click", () => void openProjectModal());
-  els.emptyOpenProjectBtn?.addEventListener("click", () => void openProjectModal());
-  els.projCloseBtn?.addEventListener("click", () => els.projectDialog.close());
-  els.projBrowseBtn?.addEventListener("click", () => void browseNewProjectFolder());
-  els.projTogglePathBtn?.addEventListener("click", () => {
-    const show = els.projPathForm.hidden;
-    els.projPathForm.hidden = !show;
-    els.projTogglePathBtn.setAttribute("aria-expanded", show ? "true" : "false");
-    if (show) els.projPathInput.focus();
+  els.emptyOpenProjectBtn?.addEventListener("click", () => {
+    const goLibraryOnly = els.emptyOpenProjectBtn.dataset.mode === "library";
+    setWorkspaceMode("library");
+    if (!goLibraryOnly) void browseNewProjectFolder();
   });
-  els.projPathPreviewBtn?.addEventListener("click", () => { if (els.projPathInput.value.trim()) void selectProjectForPreview(els.projPathInput.value.trim()); });
-  els.projPathForm?.addEventListener("submit", (ev) => { ev.preventDefault(); if (els.projPathInput.value.trim()) void openProjectByPath(els.projPathInput.value.trim()); });
-  els.projFilterInput?.addEventListener("input", renderProjectList);
-  els.projOpenSelectedBtn?.addEventListener("click", () => { if (selectedPreviewPath) void openProjectByPath(selectedPreviewPath); });
-  els.projRemoveSelectedBtn?.addEventListener("click", () => { if (selectedPreviewPath) void removeRecentProject(selectedPreviewPath); });
 
   // Settings navigation & controls
   els.settingsNav?.addEventListener("click", (ev) => {
@@ -6859,6 +7311,16 @@ function wireEvents() {
       els.themesReloadMsg.textContent = err.message || "Reload failed";
     }
   });
+  els.revealThemesDirBtn?.addEventListener("click", async () => {
+    els.revealThemesDirBtn.disabled = true;
+    try {
+      await api.revealItem("themes");
+    } catch (err) {
+      showNoticeModal("Reveal Failed", err?.message || "Could not open themes folder", "danger");
+    } finally {
+      els.revealThemesDirBtn.disabled = false;
+    }
+  });
   els.resetSettingsBtn?.addEventListener("click", async () => {
     try {
       const res = await api.resetSettings();
@@ -6916,14 +7378,8 @@ function wireEvents() {
   });
 
   // Topbar Undo / Redo / Copy / Paste / Sync / Reset / Re-decode
-  els.undoBtn?.addEventListener("click", () => {
-    if (cropMode) exitCropMode(true);
-    void store.undo(store.state.activePhotoId).catch((e) => showNoticeModal("Undo Failed", e.message, "danger"));
-  });
-  els.redoBtn?.addEventListener("click", () => {
-    if (cropMode) exitCropMode(true);
-    void store.redo(store.state.activePhotoId).catch((e) => showNoticeModal("Redo Failed", e.message, "danger"));
-  });
+  els.undoBtn?.addEventListener("click", performUndo);
+  els.redoBtn?.addEventListener("click", performRedo);
 
   const openSettingsTreeDialog = (mode) => {
     const p = store.activePhoto();
@@ -6995,13 +7451,19 @@ function wireEvents() {
             clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
           });
           if (u.state?.edits) item.state.edits = u.state.edits;
-          store.setUndoMeta(u.photo_id, true, false);
+          if (!resp.history_updates && (typeof u.can_undo === "boolean" || typeof u.can_redo === "boolean")) {
+            store.setUndoMeta(u.photo_id, u.can_undo, u.can_redo, u.undo_label, u.redo_label);
+          }
           updateFilmstripCard(item);
           if (u.photo_id === store.state.activePhotoId) {
             syncAllDevelopControls(item);
             refreshStageSources(item, cropMode);
           }
         }
+      }
+      if (resp?.history_updates) {
+        store.applyHistoryUpdates(resp.history_updates);
+        syncUndoButtons();
       }
       showToast(`Synced ${checkedIds.size} group${checkedIds.size === 1 ? "" : "s"} to ${ids.length} photos`);
     } catch (err) {
@@ -7063,8 +7525,10 @@ function wireEvents() {
           serverState: resp.state,
           clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
         });
-        if (typeof resp.can_undo === "boolean" || typeof resp.can_redo === "boolean") {
-          store.setUndoMeta(p.photo_id, resp.can_undo, resp.can_redo);
+        if (resp.history_updates) {
+          store.applyHistoryUpdates(resp.history_updates);
+        } else if (typeof resp.can_undo === "boolean" || typeof resp.can_redo === "boolean") {
+          store.setUndoMeta(p.photo_id, resp.can_undo, resp.can_redo, resp.undo_label, resp.redo_label);
         }
         if (cropMode && p.state?.edits) {
           tempCrop = { x: p.state.edits.crop_x, y: p.state.edits.crop_y, w: p.state.edits.crop_w, h: p.state.edits.crop_h };
@@ -7114,14 +7578,16 @@ function wireEvents() {
     if (result !== "confirm") return;
     await store.flushPendingEdits();
     store.setFgBusy("reset", "Resetting all…");
+    suppressNextSnapshotReload = true;
     try {
       await api.resetAll(store.state.sessionToken);
       cancelActivePhotoWarm();
       clearRoiOverlay();
       mediaCache.clearAll();
-    editedPrefetchInFlight.clear();
+      editedPrefetchInFlight.clear();
       await loadWorkspaceData({ preserveActive: true, keepProjectDialog: true });
     } catch (err) {
+      suppressNextSnapshotReload = false;
       showNoticeModal("Reset All Failed", err.message, "danger");
     } finally {
       store.clearFgBusy("reset");
@@ -7160,12 +7626,28 @@ function wireEvents() {
 
   // Navigation, Filmstrip toggle & Export dialog
   const stepPhoto = (delta) => {
-    const idx = store.state.photos.findIndex((p) => p.photo_id === store.state.activePhotoId);
-    const next = store.state.photos[idx + delta];
+    const list = getDevelopPhotos();
+    if (!list.length) return;
+    const idx = list.findIndex((p) => p.photo_id === store.state.activePhotoId);
+    if (idx < 0) {
+      if (!store.activePhoto()) {
+        selectPhoto(delta < 0 ? list[list.length - 1].photo_id : list[0].photo_id);
+      } else {
+        showToast("Unpicked preview · click Pick to add to filmstrip", 1800);
+      }
+      return;
+    }
+    const next = list[idx + delta];
     if (next) selectPhoto(next.photo_id);
   };
   els.markExportBtn?.addEventListener("click", () => void toggleExportMark(store.activePhoto()));
   const openExp = () => {
+    if (els.expOutDir) {
+      if (!expOutDirDirty && store.state.exportDir) {
+        els.expOutDir.value = store.state.exportDir;
+      }
+      els.expOutDir.title = els.expOutDir.value || "";
+    }
     syncExportMarksUI();
     const s = store.state.settings;
     if (els.expIncludeMetadata) els.expIncludeMetadata.checked = s.export_include_metadata !== false;
@@ -7175,11 +7657,14 @@ function wireEvents() {
     if (els.expMetaSoftware) els.expMetaSoftware.checked = s.export_meta_software !== false;
     if (els.expMetaCats) els.expMetaCats.classList.toggle("is-disabled", els.expIncludeMetadata && !els.expIncludeMetadata.checked);
     syncExportMetadataHint();
+    if (els.expCloseConfirm) els.expCloseConfirm.hidden = true;
+    if (els.expOverwrite) els.expOverwrite.checked = false;
     if (els.expRevealBtn) els.expRevealBtn.hidden = !lastExportDir;
     els.expProgressWrap.hidden = !store.state.activeExportId;
     els.exportDialog.showModal();
   };
   els.openExportBtn?.addEventListener("click", openExp);
+  els.expScope?.addEventListener("change", syncExportMarksUI);
   els.expIncludeMetadata?.addEventListener("change", () => {
     if (els.expMetaCats) els.expMetaCats.classList.toggle("is-disabled", !els.expIncludeMetadata.checked);
   });
@@ -7193,6 +7678,7 @@ function wireEvents() {
         });
         if (!pick?.cancelled && pick?.folderPath && els.expOutDir) {
           els.expOutDir.value = pick.folderPath;
+          els.expOutDir.title = els.expOutDir.value || "";
           expOutDirDirty = true;
         }
       }
@@ -7204,21 +7690,27 @@ function wireEvents() {
     const dir = lastExportDir || els.expOutDir?.value?.trim();
     if (dir && window.bromideDesktop?.revealPath) void window.bromideDesktop.revealPath(dir);
   });
-  els.exportDialog?.addEventListener("cancel", (ev) => {
-    if (store.state.activeExportId) {
-      ev.preventDefault();
-      if (window.confirm("Export is still running. Stop export and leave unfinished photos unexported?")) {
-        void cancelActiveExport().finally(() => els.exportDialog.close());
-      }
+  const handleRunningExportCloseAttempt = (ev) => {
+    if (!store.state.activeExportId) return;
+    ev.preventDefault();
+    if (els.expCloseConfirm) {
+      els.expCloseConfirm.hidden = false;
+      els.expCloseKeepBtn?.focus?.();
+    } else if (els.expStatusText) {
+      els.expProgressWrap.hidden = false;
+      els.expStatusText.textContent = "Export is still running — click Cancel Export to stop.";
     }
-  });
+  };
+  els.exportDialog?.addEventListener("cancel", handleRunningExportCloseAttempt);
   els.exportForm?.addEventListener("submit", (ev) => {
-    if (ev.submitter?.value === "cancel" && store.state.activeExportId) {
-      ev.preventDefault();
-      if (window.confirm("Export is still running. Stop export and leave unfinished photos unexported?")) {
-        void cancelActiveExport().finally(() => els.exportDialog.close());
-      }
-    }
+    if (ev.submitter?.value === "cancel") handleRunningExportCloseAttempt(ev);
+  });
+  els.expCloseKeepBtn?.addEventListener("click", () => {
+    if (els.expCloseConfirm) els.expCloseConfirm.hidden = true;
+  });
+  els.expCloseAbortBtn?.addEventListener("click", () => {
+    if (els.expCloseConfirm) els.expCloseConfirm.hidden = true;
+    void cancelActiveExport().finally(() => els.exportDialog?.close());
   });
   els.cacheRefreshBtn?.addEventListener("click", () => void refreshCacheInfoUI());
   els.cacheRevealBtn?.addEventListener("click", () => {
@@ -7270,7 +7762,10 @@ function wireEvents() {
     if (store.state.activeExportId) await cancelActiveExport();
   };
   els.expQuality?.addEventListener("input", () => { els.expQualityVal.textContent = els.expQuality.value; syncSliderVisual(els.expQuality, false); });
-  els.expOutDir?.addEventListener("input", () => { expOutDirDirty = true; });
+  els.expOutDir?.addEventListener("input", () => {
+    expOutDirDirty = true;
+    els.expOutDir.title = els.expOutDir.value || "";
+  });
   els.expMarkAllBtn?.addEventListener("click", () => void batchSetExportMarks(true));
   els.expClearMarksBtn?.addEventListener("click", () => void batchSetExportMarks(false));
   els.runExportBtn?.addEventListener("click", () => void startExportFlow());
@@ -7332,22 +7827,23 @@ function wireEvents() {
   // Electron menu & crash IPC hooks
   window.bromideDesktop?.onMenuOpenProject?.((payload) => {
     if (typeof payload?.sourceDir === "string" && payload.sourceDir.trim()) {
+      setWorkspaceMode("library");
       void openProjectByPath(payload.sourceDir);
     } else {
-      void openProjectModal();
+      void browseNewProjectFolder();
     }
   });
   window.bromideDesktop?.onMenuOpenSettings?.(() => void openSettingsModal());
-  window.bromideDesktop?.onMenuUndo?.(() => {
-    if (cropMode) exitCropMode(true);
-    void store.undo(store.state.activePhotoId).catch((e) => showNoticeModal("Undo Failed", e.message, "danger"));
+  window.bromideDesktop?.onMenuUndo?.(performUndo);
+  window.bromideDesktop?.onMenuRedo?.(performRedo);
+  window.bromideDesktop?.onMenuCopy?.(() => {
+    if (workspaceMode === "library") showToast("Switch to Developer to copy edits", 1800);
+    else els.copyEditsBtn?.click();
   });
-  window.bromideDesktop?.onMenuRedo?.(() => {
-    if (cropMode) exitCropMode(true);
-    void store.redo(store.state.activePhotoId).catch((e) => showNoticeModal("Redo Failed", e.message, "danger"));
+  window.bromideDesktop?.onMenuPaste?.(() => {
+    if (workspaceMode === "library") showToast("Switch to Developer to paste edits", 1800);
+    else els.pasteEditsBtn?.click();
   });
-  window.bromideDesktop?.onMenuCopy?.(() => els.copyEditsBtn?.click());
-  window.bromideDesktop?.onMenuPaste?.(() => els.pasteEditsBtn?.click());
   window.bromideDesktop?.onBackendCrashed?.((info) => {
     els.backendCrashMsg.textContent = `BromideLab engine stopped (${info?.signal || `exit ${info?.code ?? "?"}`}). Restart to continue.`;
     els.backendCrashBanner.hidden = false;
@@ -7355,6 +7851,10 @@ function wireEvents() {
 
   // Global keyboard shortcuts driven exclusively by SHORTCUT_REGISTRY (P8)
   renderShortcutsDialog();
+  // Disable default Chromium Tab / Shift+Tab focus traversal across the app.
+  window.addEventListener("keydown", (ev) => {
+    if (ev.key === "Tab") ev.preventDefault();
+  }, true);
   window.addEventListener("keydown", (ev) => {
     if (rebindingActionId) {
       ev.preventDefault();
@@ -7382,9 +7882,9 @@ function wireEvents() {
 
     const tag = ev.target?.tagName;
     if (tag === "TEXTAREA" || tag === "SELECT" || (tag === "INPUT" && !["range", "checkbox", "button"].includes(ev.target.type))) return;
-    if (eventMatchesCombo(ev, shortcutMap.open_project)) { ev.preventDefault(); void openProjectModal(); return; }
+    if (eventMatchesCombo(ev, shortcutMap.open_project)) { ev.preventDefault(); void browseNewProjectFolder(); return; }
     if (eventMatchesCombo(ev, shortcutMap.open_settings)) { ev.preventDefault(); void openSettingsModal(); return; }
-    if (els.projectDialog?.open || els.settingsDialog?.open || els.exportDialog?.open || els.shortcutsDialog?.open || els.resetConfirmDialog?.open || els.noticeDialog?.open || els.aboutDialog?.open || els.settingsTreeDialog?.open) return;
+    if (els.settingsDialog?.open || els.exportDialog?.open || els.shortcutsDialog?.open || els.resetConfirmDialog?.open || els.noticeDialog?.open || els.aboutDialog?.open || els.settingsTreeDialog?.open) return;
 
     const match = (id) => {
       const def = SHORTCUT_REGISTRY.find((s) => s.id === id);
@@ -7396,31 +7896,39 @@ function wireEvents() {
 
     if (match("undo")) {
       ev.preventDefault();
-      if (cropMode) exitCropMode(true);
-      void store.undo(store.state.activePhotoId).catch((e) => showNoticeModal("Undo Failed", e.message, "danger"));
+      performUndo();
     } else if (match("redo")) {
       ev.preventDefault();
-      if (cropMode) exitCropMode(true);
-      void store.redo(store.state.activePhotoId).catch((e) => showNoticeModal("Redo Failed", e.message, "danger"));
+      performRedo();
     } else if (match("copy_edits") && !hasSelection) {
-      els.copyEditsBtn?.click();
+      if (workspaceMode === "library") {
+        ev.preventDefault();
+        showToast("Switch to Developer to copy edits", 1800);
+      } else {
+        els.copyEditsBtn?.click();
+      }
     } else if (match("paste_edits") && !hasSelection) {
-      els.pasteEditsBtn?.click();
-    } else if (match("prev_photo") && !inCropBar && !isRangeOrSep) {
+      if (workspaceMode === "library") {
+        ev.preventDefault();
+        showToast("Switch to Developer to paste edits", 1800);
+      } else {
+        els.pasteEditsBtn?.click();
+      }
+    } else if (match("prev_photo") && workspaceMode === "develop" && !inCropBar && !isRangeOrSep) {
       ev.preventDefault(); stepPhoto(-1);
-    } else if (match("next_photo") && !inCropBar && !isRangeOrSep) {
+    } else if (match("next_photo") && workspaceMode === "develop" && !inCropBar && !isRangeOrSep) {
       ev.preventDefault(); stepPhoto(1);
-    } else if (match("mark_export")) {
+    } else if (match("mark_export") && workspaceMode === "develop") {
       void toggleExportMark(store.activePhoto());
-    } else if (match("toggle_crop")) {
+    } else if (match("toggle_crop") && workspaceMode === "develop") {
       if (cropMode) exitCropMode(true); else enterCropMode();
     } else if (match("apply_crop") && cropMode && !inCropBar) {
       ev.preventDefault(); exitCropMode(true);
-    } else if (match("zoom_in")) {
+    } else if (match("zoom_in") && workspaceMode === "develop") {
       ev.preventDefault(); animateZoomStep(() => setZoom(zoomLevel * 1.25));
-    } else if (match("zoom_out")) {
+    } else if (match("zoom_out") && workspaceMode === "develop") {
       ev.preventDefault(); animateZoomStep(() => setZoom(zoomLevel / 1.25));
-    } else if (match("toggle_strip")) {
+    } else if (match("toggle_strip") && workspaceMode === "develop") {
       if (store.state.settings.filmstrip_pos === "hidden") {
         let restore = "bottom";
         try { const saved = localStorage.getItem(LAST_STRIP_POS_KEY); if (saved && VALID_STRIP_POS.has(saved) && saved !== "hidden") restore = saved; } catch {}
@@ -7433,7 +7941,7 @@ function wireEvents() {
       els.shortcutsDialog?.showModal();
     } else if (ev.key === "Escape" && cropMode) {
       exitCropMode(false);
-    } else if (match("before_hold") && !ev.repeat) {
+    } else if (match("before_hold") && workspaceMode === "develop" && !ev.repeat) {
       beforeHeld = true;
       els.beforeHoldBtn?.classList.add("btn-primary");
       setViewMode(viewMode);
@@ -7509,6 +8017,8 @@ function renderShortcutConfigUI() {
 
 async function bootstrap() {
   try {
+    // Load Projects sidebar in parallel so it renders immediately without waiting on 10k-photo payloads.
+    void libraryView?.refreshProjects();
     const cfg = await api.getConfig();
     store.state.bootId = cfg.boot_id || "";
     store.state.projectId = cfg.project_id || "";
@@ -7543,6 +8053,7 @@ initGradingWheel();
 initSplitAndZoom();
 initCropOverlay();
 initPanelResizers();
+initDevelopAccordions();
 bindSseHandlers();
 wireEvents();
 if (els.expQuality) syncSliderVisual(els.expQuality, false);

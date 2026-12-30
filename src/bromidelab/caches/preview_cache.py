@@ -109,6 +109,16 @@ class PreviewCache:
         filename, _, _ = self._entry_key(cache_key, fmt)
         return self.root / filename
 
+    def snapshot_keys(self, fmt: str = "jpeg") -> set[str]:
+        """Return cache_keys currently indexed (non-pending-delete) in one lock acquisition."""
+        suffix = f".{_normalize_ext(fmt)}"
+        with self._lock:
+            out: set[str] = set()
+            for k, entry in self._entries.items():
+                if not entry.pending_delete and k.endswith(suffix):
+                    out.add(k[: -len(suffix)])
+            return out
+
     def exists(self, cache_key: str, fmt: str = "jpeg") -> bool:
         entry_key, _, _ = self._entry_key(cache_key, fmt)
         with self._lock:

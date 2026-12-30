@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -41,6 +41,8 @@ STATIC_ALLOWLIST: dict[str, str] = {
     "state.js": "application/javascript; charset=utf-8",
     "loader_guard.js": "application/javascript; charset=utf-8",
     "ux_helpers.js": "application/javascript; charset=utf-8",
+    "library.js": "application/javascript; charset=utf-8",
+    "library.css": "text/css; charset=utf-8",
 }
 
 _IMMUTABLE_HEADERS = {"Cache-Control": "public, max-age=31536000, immutable"}
@@ -102,6 +104,7 @@ class OpenProjectRequest(BaseModel):
 
     folder_path: str
     session_token: str = ""
+    initial_limit: int | None = Field(default=None, ge=1, le=2000)
 
 
 class RemoveProjectRequest(BaseModel):
@@ -111,11 +114,19 @@ class RemoveProjectRequest(BaseModel):
     session_token: str = ""
 
 
+class RevealRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    kind: Literal["project", "photo", "export", "themes"]
+    photo_id: str | None = None
+    export_index: int | None = None
+
+
 class WarmWindowRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     photo_ids: list[str] = Field(default_factory=list)
-    max_jobs: int = Field(default=240, ge=1, le=300)
+    max_jobs: int = Field(default=240, ge=1, le=256)
 
 
 class SessionSeqRequest(BaseModel):
@@ -123,6 +134,7 @@ class SessionSeqRequest(BaseModel):
 
     session_token: str = ""
     client_seq: int = 0
+    scope: Literal["develop", "library"] = "develop"
 
 
 class ExportMarkRequest(BaseModel):
@@ -138,6 +150,14 @@ class BatchExportMarkRequest(BaseModel):
     marked_for_export: bool
     target_ids: list[str] = Field(default_factory=list)
     target_names: list[str] = Field(default_factory=list)
+    session_token: str = ""
+
+
+class BatchCullRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    cull_status: str
+    target_ids: list[str] = Field(default_factory=list)
     session_token: str = ""
 
 
@@ -196,6 +216,23 @@ def _pick_folder_dialog() -> str:
         stderr=subprocess.PIPE,
         timeout=120.0,
     ).strip()
+
+
+def _reveal_in_file_manager(target: Path) -> None:
+    os_name = get_hardware_profile().os_name
+    is_dir = target.is_dir()
+    if os_name == "macos":
+        cmd = ["open", str(target)] if is_dir else ["open", "-R", str(target)]
+    elif os_name == "windows":
+        cmd = ["explorer", str(target)] if is_dir else ["explorer", f"/select,{target}"]
+    else:
+        cmd = ["xdg-open", str(target if is_dir else target.parent)]
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 class _PinnedFdStream:
@@ -432,7 +469,11 @@ def create_app(
     @app.post("/api/projects/open")
     async def open_project(req: OpenProjectRequest) -> Response:
         try:
-            payload = await svc.open_project(req.folder_path, session_token=req.session_token)
+            payload = await svc.open_project(
+                req.folder_path,
+                session_token=req.session_token,
+                initial_limit=req.initial_limit,
+            )
             return _json_no_store(payload)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -486,6 +527,22 @@ def create_app(
     async def warm_project() -> Response:
         return _json_no_store(await svc.warm_project())
 
+    @app.post("/api/reveal")
+    def reveal_item(req: RevealRequest) -> Response:
+        try:
+            target = svc.resolve_reveal_path(
+                req.kind,
+                photo_id=req.photo_id,
+                export_index=req.export_index,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            _reveal_in_file_manager(target)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Failed to reveal item: {type(exc).__name__}") from exc
+        return _json_no_store({"ok": True})
+
     @app.post("/api/projects/warm-window")
     async def warm_window(req: WarmWindowRequest) -> Response:
         return _json_no_store(await svc.warm_thumb_window(req.photo_ids, max_jobs=req.max_jobs))
@@ -493,8 +550,16 @@ def create_app(
     # --- Photos & Edits ---
 
     @app.get("/api/photos")
-    async def list_photos() -> Response:
-        return _json_no_store(await asyncio.to_thread(svc.list_photos_payload))
+    async def list_photos(
+        offset: int = Query(default=0, ge=0),
+        limit: int | None = Query(default=None, ge=1, le=2000),
+    ) -> Response:
+        proj = svc.active_project()
+        total = len(proj.photos) if proj is not None else 0
+        payload = await asyncio.to_thread(svc.list_photos_payload, offset=offset, limit=limit)
+        resp = _json_no_store(payload)
+        resp.headers["X-Total-Count"] = str(total)
+        return resp
 
     @app.get("/api/photos/{photo_id}/info")
     async def get_photo_info_get(photo_id: str) -> Response:
@@ -520,7 +585,12 @@ def create_app(
         body = req or SessionSeqRequest()
         try:
             return _json_no_store(
-                await svc.undo_photo(photo_id, session_token=body.session_token, client_seq=body.client_seq)
+                await svc.undo_photo(
+                    photo_id,
+                    session_token=body.session_token,
+                    client_seq=body.client_seq,
+                    scope=body.scope,
+                )
             )
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -530,7 +600,12 @@ def create_app(
         body = req or SessionSeqRequest()
         try:
             return _json_no_store(
-                await svc.redo_photo(photo_id, session_token=body.session_token, client_seq=body.client_seq)
+                await svc.redo_photo(
+                    photo_id,
+                    session_token=body.session_token,
+                    client_seq=body.client_seq,
+                    scope=body.scope,
+                )
             )
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -557,6 +632,15 @@ def create_app(
         return _json_no_store(
             svc.batch_export_mark(req.marked_for_export, ids, session_token=req.session_token)
         )
+
+    @app.post("/api/batch/cull")
+    def batch_cull(req: BatchCullRequest) -> Response:
+        try:
+            return _json_no_store(
+                svc.batch_cull(req.cull_status, req.target_ids, session_token=req.session_token)
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @app.post("/api/batch/apply")
     async def batch_apply(req: BatchApplyRequest) -> Response:

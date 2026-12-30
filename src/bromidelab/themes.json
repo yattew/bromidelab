@@ -50,7 +50,7 @@
       "teal": "#8ec07c",
       "sage": "#b8bb26",
       "sage_contrast": "#1d2021",
-      "crimson": "#ff7a66",
+      "crimson": "#ff9180",
       "scroll_track": "#1d2021",
       "scroll_thumb": "#504945"
     }
@@ -134,7 +134,7 @@
       "teal": "#9ccfd8",
       "sage": "#9ccfd8",
       "sage_contrast": "#232136",
-      "crimson": "#f288a7",
+      "crimson": "#f38eac",
       "scroll_track": "#232136",
       "scroll_thumb": "#56526e"
     }
@@ -218,7 +218,7 @@
       "teal": "#0f6b70",
       "sage": "#2b6b1c",
       "sage_contrast": "#ffffff",
-      "crimson": "#bd0e34",
+      "crimson": "#ba0e33",
       "scroll_track": "#e6e9ef",
       "scroll_thumb": "#acb0be"
     }
@@ -274,7 +274,7 @@
       "teal": "#8fbcbb",
       "sage": "#a3be8c",
       "sage_contrast": "#242933",
-      "crimson": "#f29ca5",
+      "crimson": "#f3a7af",
       "scroll_track": "#272c36",
       "scroll_thumb": "#4c566a"
     }

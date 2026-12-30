@@ -23,7 +23,7 @@ LANE_IN_FLIGHT_CAPS: dict[LaneName, int] = {
 
 LANE_HIGH_WATER: dict[LaneName, int] = {
     "interactive": 0,  # NEVER backpressured
-    "prep": 64,
+    "prep": 256,
     "thumb": 256,
     "export": 0,  # User-initiated export batches must never fail item #257+
 }

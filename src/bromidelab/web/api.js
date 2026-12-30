@@ -160,18 +160,17 @@ export const resetSettings = () =>
 export const reloadThemes = () =>
   requestJson("/api/themes/reload", { method: "POST" });
 
-export const getProjects = () => requestJson("/api/projects");
+export const getProjects = (signal = undefined) => requestJson("/api/projects", { signal });
 export const previewProject = (folderPath, limit = 12, signal = undefined) => {
   const q = new URLSearchParams({ path: folderPath, limit: String(limit) });
   return requestJson(`/api/projects/preview?${q.toString()}`, { signal });
 };
-export const openProject = (folderPath, sessionToken = "") =>
-  requestJson("/api/projects/open", {
-    method: "POST",
-    body: sessionToken
-      ? { folder_path: folderPath, session_token: sessionToken }
-      : { folder_path: folderPath },
-  });
+export const openProject = (folderPath, sessionToken = "", { initialLimit = null } = {}) => {
+  const body = { folder_path: folderPath };
+  if (sessionToken) body.session_token = sessionToken;
+  if (Number.isFinite(initialLimit) && initialLimit > 0) body.initial_limit = Math.round(initialLimit);
+  return requestJson("/api/projects/open", { method: "POST", body });
+};
 export const removeProject = (folderPath, sessionToken = "") =>
   requestJson("/api/projects/remove", {
     method: "POST",
@@ -184,8 +183,29 @@ export const pickFolder = (openNow = false, sessionToken = "") =>
     method: "POST",
     body: sessionToken ? { session_token: sessionToken } : undefined,
   });
+export const revealItem = (payload) =>
+  requestJson("/api/reveal", {
+    method: "POST",
+    body: typeof payload === "string" ? { kind: payload } : payload,
+  });
 
 export const getPhotos = (signal) => requestJson("/api/photos", { signal });
+export async function getPhotosPage(offset = 0, limit = 500, signal = undefined) {
+  const q = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+  const resp = await fetch(`/api/photos?${q.toString()}`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal,
+    cache: "no-cache",
+  });
+  if (!resp.ok) {
+    throw new ApiError(`Request failed (${resp.status})`, { status: resp.status });
+  }
+  const photos = await resp.json();
+  const totalHeader = Number.parseInt(resp.headers.get("X-Total-Count") || "", 10);
+  const total = Number.isFinite(totalHeader) && totalHeader >= 0 ? totalHeader : (Array.isArray(photos) ? photos.length : 0);
+  return { photos: Array.isArray(photos) ? photos : [], total };
+}
 export const fetchPhotoInfo = (photoId, signal) =>
   requestJson(`/api/photos/${encodeURIComponent(photoId)}/info`, { method: "POST", signal });
 
@@ -200,16 +220,16 @@ export const savePhotoState = (
     signal,
   });
 
-export const undoPhoto = (photoId, { session_token, client_seq }) =>
+export const undoPhoto = (photoId, { session_token, client_seq, scope = "develop" }) =>
   requestJson(`/api/photos/${encodeURIComponent(photoId)}/undo`, {
     method: "POST",
-    body: { session_token, client_seq },
+    body: { session_token, client_seq, scope },
   });
 
-export const redoPhoto = (photoId, { session_token, client_seq }) =>
+export const redoPhoto = (photoId, { session_token, client_seq, scope = "develop" }) =>
   requestJson(`/api/photos/${encodeURIComponent(photoId)}/redo`, {
     method: "POST",
-    body: { session_token, client_seq },
+    body: { session_token, client_seq, scope },
   });
 
 export const reanalyzePhoto = (photoId, sessionToken = "") =>
@@ -244,6 +264,12 @@ export const batchApply = ({ edits, target_ids, session_token, client_seq }) =>
   requestJson("/api/batch/apply", {
     method: "POST",
     body: { edits, target_ids, session_token, client_seq },
+  });
+
+export const batchCull = (cullStatus, targetIds = [], sessionToken = "") =>
+  requestJson("/api/batch/cull", {
+    method: "POST",
+    body: { cull_status: cullStatus, target_ids: targetIds, session_token: sessionToken },
   });
 
 export const resetAll = (sessionToken = "") =>

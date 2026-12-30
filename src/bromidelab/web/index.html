@@ -56,6 +56,7 @@ try {
 </script>
 <title>BromideLab · Film Emulsion Darkroom</title>
 <link rel="stylesheet" href="/static/styles.css" />
+<link rel="stylesheet" href="/static/library.css" />
 </head>
 <body>
 <div class="studio-shell">
@@ -67,7 +68,10 @@ try {
         <span>BROMIDELAB</span>
       </button>
       <span class="folder-pill" id="folderLabel" title="No active project">No project</span>
-      <button type="button" class="btn" id="openProjectBtn" title="Select or open a project folder (⌘O)">Open Project…</button>
+      <div class="segmented" id="workspaceModeSwitch" role="group" aria-label="Workspace view">
+        <button type="button" class="seg-btn active" id="modeLibraryBtn" aria-pressed="true">Library</button>
+        <button type="button" class="seg-btn" id="modeDevelopBtn" aria-pressed="false">Developer <span id="pickedModeCnt" class="mode-picked-cnt"></span></button>
+      </div>
     </div>
 
     <div class="bar-group">
@@ -82,19 +86,22 @@ try {
       <div class="bar-divider"></div>
       <button type="button" class="btn btn-sm" id="undoBtn" disabled title="Undo">Undo</button>
       <button type="button" class="btn btn-sm" id="redoBtn" disabled title="Redo">Redo</button>
+      <div class="bar-divider" data-dev-only="true"></div>
+      <button type="button" class="btn btn-sm" id="copyEditsBtn" data-dev-only="true" title="Choose settings to copy">Copy</button>
+      <button type="button" class="btn btn-sm" id="pasteEditsBtn" data-dev-only="true" disabled title="Paste selected Developer settings">Paste</button>
+      <button type="button" class="btn btn-sm" id="syncAllBtn" data-dev-only="true" title="Choose settings to sync across all photos">Sync All</button>
       <div class="bar-divider"></div>
-      <button type="button" class="btn btn-sm" id="copyEditsBtn" title="Choose settings to copy">Copy</button>
-      <button type="button" class="btn btn-sm" id="pasteEditsBtn" disabled title="Paste selected develop settings">Paste</button>
-      <button type="button" class="btn btn-sm" id="syncAllBtn" title="Choose settings to sync across all photos">Sync All</button>
-      <div class="bar-divider"></div>
-      <button type="button" class="btn btn-sm" id="openSettingsBtn" aria-label="Studio settings" title="Studio Settings (⌘,)" aria-haspopup="dialog" aria-controls="settingsDialog">⚙</button>
-      <button type="button" class="btn btn-sm" id="shortcutsBtn" aria-label="Keyboard shortcuts" title="Keyboard Shortcuts (?)">?</button>
+      <button type="button" class="btn btn-sm" id="openSettingsBtn" aria-label="Studio settings" title="Studio Settings (⌘,)" aria-haspopup="dialog" aria-controls="settingsDialog"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v1.5M8 12.75v1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M1.75 8h1.5M12.75 8h1.5M3.58 12.42l1.06-1.06M11.36 4.64l1.06-1.06"/></svg></button>
+      <button type="button" class="btn btn-sm" id="shortcutsBtn" aria-label="Keyboard shortcuts" title="Keyboard Shortcuts (?)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.75 5.75a2.25 2.25 0 1 1 3.5 1.87c-.75.5-1.25 1.08-1.25 2.13v.5M8 12.75h.01"/></svg></button>
       <button type="button" class="btn btn-export" id="openExportBtn">Export…</button>
     </div>
   </header>
 
-  <!-- MAIN FLEXIBLE STUDIO WORKSPACE -->
-  <div class="workspace" id="workspace">
+  <!-- LIBRARY WORKSPACE (shown when Library tab active) -->
+  <section class="lib-shell-wrap" id="libraryRoot" aria-label="Photo library"></section>
+
+  <!-- MAIN FLEXIBLE STUDIO WORKSPACE (Develop) -->
+  <div class="workspace" id="workspace" hidden>
 
     <!-- CENTER CANVAS VIEWPORT -->
     <main class="center-area" id="centerArea" aria-label="Photo canvas">
@@ -114,9 +121,8 @@ try {
         </div>
 
         <div class="bar-group">
-          <button type="button" class="btn btn-sm" id="zoomFitBtn">Fit</button>
+          <button type="button" class="btn btn-sm zoom-fit-btn" id="zoomFitBtn" title="Reset zoom to Fit"><span class="zoom-readout" id="zoomReadout">Fit</span></button>
           <button type="button" class="btn btn-sm" id="zoomOutBtn" aria-label="Zoom out">−</button>
-          <span class="zoom-readout" id="zoomReadout">Fit</span>
           <button type="button" class="btn btn-sm" id="zoomInBtn" aria-label="Zoom in">+</button>
           <button type="button" class="btn btn-sm" id="zoom100Btn">100%</button>
         </div>
@@ -247,6 +253,7 @@ try {
         </div>
         <div class="footer-actions">
           <button type="button" class="btn btn-xs exif-redecode" id="reanalyzeBtn" title="Re-decode RAW &amp; refresh telemetry">Re-decode</button>
+          <button type="button" class="btn btn-xs" id="resetPhotoBtn" title="Reset current photo to defaults"><span>Reset<span class="reset-photo-suffix"> Photo</span></span></button>
           <button type="button" class="btn btn-xs mark-export-btn" id="markExportBtn" aria-pressed="false" title="Mark or unmark current photo for export (M)">
             <span class="mark-check-box" aria-hidden="true">✓</span>
             <span id="markExportLabel">Mark for Export</span>
@@ -261,7 +268,7 @@ try {
       id="railResizer"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize right develop toolbar"
+      aria-label="Resize right Developer toolbar"
       aria-controls="developRail"
       aria-valuemin="260"
       aria-valuemax="620"
@@ -271,14 +278,14 @@ try {
     ></div>
 
     <!-- RIGHT DEVELOP INSPECTOR -->
-    <aside class="develop-rail scroller" id="developRail" aria-label="Develop studio">
+    <aside class="develop-rail scroller" id="developRail" aria-label="Developer studio">
       <!-- Live RGB + Luminance Histogram -->
       <div class="hist-card">
         <div class="hist-head">
           <span class="hist-title">RGB Histogram</span>
           <div class="hist-clips">
-            <button type="button" class="clip-led" id="clipShadowLed" aria-pressed="false" title="Toggle shadow-crush zebra overlay">S</button>
-            <button type="button" class="clip-led" id="clipHighLed" aria-pressed="false" title="Toggle highlight-clip zebra overlay">H</button>
+            <button type="button" class="clip-led" id="clipShadowLed" aria-pressed="false" title="Toggle shadow-crush zebra overlay"><span class="clip-dot clip-dot-shadow" aria-hidden="true"></span>S</button>
+            <button type="button" class="clip-led" id="clipHighLed" aria-pressed="false" title="Toggle highlight-clip zebra overlay"><span class="clip-dot clip-dot-highlight" aria-hidden="true"></span>H</button>
           </div>
         </div>
         <canvas id="histCanvas" width="320" height="84" aria-label="Live RGB luminance histogram"></canvas>
@@ -289,8 +296,7 @@ try {
         <div class="film-core-head">
           <span class="rail-title">Film Emulsion Core</span>
           <div class="film-core-actions">
-            <button type="button" class="btn btn-xs btn-icon-gear" id="openFilmSettingsBtn" title="Choose enabled film emulsions" aria-label="Choose enabled film emulsions">⚙</button>
-            <button type="button" class="btn btn-xs" id="resetPhotoBtn" title="Reset current photo to defaults"><span>Reset<span class="reset-photo-suffix"> Photo</span></span></button>
+            <button type="button" class="btn btn-xs btn-icon-gear" id="openFilmSettingsBtn" title="Choose enabled film emulsions" aria-label="Choose enabled film emulsions"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2.25"/><path d="M8 1.75v1.5M8 12.75v1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M1.75 8h1.5M12.75 8h1.5M3.58 12.42l1.06-1.06M11.36 4.64l1.06-1.06"/></svg></button>
           </div>
         </div>
         <div class="stock-grid scroller" id="stockGrid" role="radiogroup" aria-label="Choose emulsion"></div>
@@ -304,7 +310,7 @@ try {
       </section>
 
       <!-- Develop Accordions -->
-      <section class="accordion" aria-label="Develop adjustments">
+      <section class="accordion" aria-label="Developer adjustments">
         <!-- 1. Light & Tone + Interactive Point Curve -->
         <details open id="panelLight">
           <summary><span>Light &amp; Tone</span><button type="button" class="mini-reset" data-reset-group="light" title="Reset Light &amp; Tone">Reset</button></summary>
@@ -323,7 +329,7 @@ try {
                 <button type="button" class="seg-btn" role="radio" aria-checked="false" data-curve-ch="b" title="Blue channel tone curve"><span class="ch-dot ch-b" aria-hidden="true"></span>B</button>
               </div>
               <canvas id="curveCanvas" width="240" height="240" aria-label="Interactive RGB tone curve editor"></canvas>
-              <div class="curve-hint">Click to add point · Drag to shape · Double-click point to remove</div>
+              <div class="curve-hint">Click add · Drag shape · Double-click remove</div>
             </div>
           </div>
         </details>
@@ -341,7 +347,7 @@ try {
           <summary><span>Color Mixer (HSL)</span><button type="button" class="mini-reset" data-reset-group="hsl" title="Reset all HSL bands">Reset</button></summary>
           <div class="acc-body">
             <div class="hsl-band-bar" id="hslBandBar" role="tablist" aria-label="Color channel"></div>
-            <div class="subpanel-head" style="margin-top:6px;">
+            <div class="subpanel-head subpanel-head--spaced">
               <span id="hslActiveBandLabel" class="subpanel-title">Red</span>
               <div class="subpanel-actions">
                 <button type="button" class="btn btn-xs" id="hslPickerBtn" aria-pressed="false" title="Click and drag vertically on photo to adjust matching color band">◎ Pick</button>
@@ -381,7 +387,7 @@ try {
         </details>
 
         <!-- 6. Detail & Noise Reduction -->
-        <details open id="panelDetail">
+        <details id="panelDetail">
           <summary><span>Detail &amp; Noise Reduction</span><button type="button" class="mini-reset" data-reset-group="detail" title="Reset Detail &amp; Noise Reduction">Reset</button></summary>
           <div class="acc-body">
             <div class="slider-stack" id="slidersDetail"></div>
@@ -412,12 +418,23 @@ try {
               </label>
               <div class="border-stamp-controls" id="borderStampControls">
                 <div class="border-stamp-checks" role="group" aria-label="Stamp content fields">
-                  <label class="border-stamp-check"><input type="checkbox" id="borderStampTimestamp" checked /> Timestamp</label>
+                  <label class="border-stamp-check"><input type="checkbox" id="borderStampTimestamp" checked /> Date</label>
                   <label class="border-stamp-check"><input type="checkbox" id="borderStampLocation" /> Location</label>
                   <label class="border-stamp-check"><input type="checkbox" id="borderStampCamera" /> Camera &amp; EXIF</label>
                   <label class="border-stamp-check"><input type="checkbox" id="borderStampEmulsion" /> Film &amp; Finish</label>
                   <label class="border-stamp-check"><input type="checkbox" id="borderStampFilename" /> Filename</label>
                 </div>
+                <label class="border-stamp-field">
+                  <span>Date Format</span>
+                  <select id="borderStampDateFormat" class="border-stamp-select">
+                    <option value="d_month_yyyy" selected>12 December 2026</option>
+                    <option value="month_d_yyyy">December 12, 2026</option>
+                    <option value="d_mon_yyyy">12 Dec 2026</option>
+                    <option value="yyyy_mm_dd">2026-12-12</option>
+                    <option value="dd_mm_yyyy">DD/MM/YYYY (25/12/2026)</option>
+                    <option value="mm_dd_yyyy">MM/DD/YYYY (12/25/2026)</option>
+                  </select>
+                </label>
                 <label class="border-stamp-field">
                   <span>Custom Text</span>
                   <input type="text" id="borderStampCustom" class="text-input border-stamp-text" maxlength="120" placeholder="Optional caption or note…" />
@@ -468,7 +485,7 @@ try {
         </details>
 
         <!-- 8. Film Glow & Halation -->
-        <details open id="panelOptics">
+        <details id="panelOptics">
           <summary><span>Film Glow &amp; Halation</span><button type="button" class="mini-reset" data-reset-group="optics" title="Reset Film Glow &amp; Halation">Reset</button></summary>
           <div class="acc-body">
             <div class="slider-stack" id="slidersOptics"></div>
@@ -513,6 +530,10 @@ try {
 
     <!-- PHOTO FILMSTRIP -->
     <footer class="filmstrip-bar" id="filmstripBar" aria-label="Photo filmstrip">
+      <div class="strip-scope-bar" id="stripScopeBar" hidden>
+        <span id="stripScopeLabel">0 picked</span>
+        <button type="button" class="btn btn-xs" id="stripEditPicksBtn">← Edit Picks</button>
+      </div>
       <div class="filmstrip scroller" id="filmstrip" role="listbox" aria-label="Folder photos"></div>
     </footer>
   </div>
@@ -553,7 +574,7 @@ try {
           <option value="1920">HD (1920 px)</option>
         </select>
       </label>
-      <label class="dlg-field">
+      <label class="dlg-field col-span-full">
         <span>Color Space</span>
         <select id="expColorSpace">
           <option value="srgb" selected>sRGB (Web &amp; Universal)</option>
@@ -561,21 +582,22 @@ try {
           <option value="adobe_rgb">Adobe RGB (1998)</option>
         </select>
       </label>
-      <div class="dlg-field" style="grid-column: 1 / -1;">
+      <div class="dlg-field col-span-full">
         <span>Output Folder</span>
         <div class="exp-outdir-row">
           <input type="text" id="expOutDir" class="text-input" placeholder="Choose output folder…" />
           <button type="button" class="btn btn-sm" id="expBrowseDirBtn">Browse…</button>
         </div>
+        <label class="exp-meta-cat" title="Never empties the folder. Only overwrites an already-exported file when that photo has new edits; skips up-to-date exports and leaves other files untouched."><input type="checkbox" id="expOverwrite" /> Overwrite changed exports only</label>
       </div>
-      <label class="stock-toggle-card exp-meta-toggle" style="grid-column: 1 / -1;">
+      <label class="stock-toggle-card exp-meta-toggle col-span-full">
         <input type="checkbox" switch id="expIncludeMetadata" checked />
         <span class="exp-meta-copy">
           <span class="exp-meta-title">Include Metadata</span>
           <span class="exp-meta-hint" id="expMetaHint">Overrides Settings for this export only</span>
         </span>
       </label>
-      <div class="exp-meta-cats" id="expMetaCats" style="grid-column: 1 / -1;" role="group" aria-label="Per-export metadata options">
+      <div class="exp-meta-cats col-span-full" id="expMetaCats" role="group" aria-label="Per-export metadata options">
         <label class="exp-meta-cat"><input type="checkbox" id="expMetaCamera" checked /> Camera &amp; Lens</label>
         <label class="exp-meta-cat"><input type="checkbox" id="expMetaExposure" checked /> Exposure &amp; Capture</label>
         <label class="exp-meta-cat"><input type="checkbox" id="expMetaLocation" checked /> Location (GPS)</label>
@@ -594,6 +616,13 @@ try {
       <span class="mono-status" id="expStatusText"></span>
       <button type="button" class="btn btn-xs" id="expRevealBtn" hidden>Reveal in Finder</button>
       <button type="button" class="btn btn-xs btn-danger" id="cancelExportBtn" hidden>Cancel Export</button>
+    </div>
+    <div class="exp-close-confirm" id="expCloseConfirm" role="alert" hidden>
+      <span>Export in progress. Cancel and close?</span>
+      <div class="exp-close-confirm-acts">
+        <button type="button" class="btn btn-xs" id="expCloseKeepBtn">Keep Running</button>
+        <button type="button" class="btn btn-xs btn-danger" id="expCloseAbortBtn">Cancel &amp; Close</button>
+      </div>
     </div>
     <div class="dlg-actions">
       <button type="submit" value="cancel" class="btn">Close</button>
@@ -618,14 +647,13 @@ try {
 <!-- About BromideLab Dialog (P5) -->
 <dialog id="aboutDialog" closedby="any" aria-labelledby="aboutDlgTitle">
   <form method="dialog" class="dlg-card about-card">
-    <h1 id="aboutDlgTitle">◉ BromideLab</h1>
+    <h1 id="aboutDlgTitle"><span class="brand-mark" aria-hidden="true">◉</span> BromideLab</h1>
     <p class="dlg-sub">Non-destructive film emulsion darkroom with GPU-accelerated RAW decoding, denoising, and full-resolution export.</p>
     <dl class="about-meta">
       <div><dt>Version</dt><dd>v0.2-beta</dd></div>
-      <div><dt>Pipeline</dt><dd id="aboutBackendVal">—</dd></div>
-      <div><dt>Originals</dt><dd>Never modified on disk</dd></div>
     </dl>
     <div class="dlg-actions">
+      <a href="https://github.com/yattew/bromidelab" target="_blank" rel="noopener noreferrer" class="btn btn-link" id="aboutContributeLink">Contribute</a>
       <button type="submit" value="close" class="btn btn-primary" autofocus>Close</button>
     </div>
   </form>
@@ -635,7 +663,7 @@ try {
 <dialog id="settingsTreeDialog" closedby="any" aria-labelledby="settingsTreeTitle">
   <form method="dialog" class="dlg-card settings-tree-card" id="settingsTreeForm">
     <h1 id="settingsTreeTitle">Copy Settings</h1>
-    <p class="dlg-sub" id="settingsTreeSub">Choose which develop settings to include.</p>
+    <p class="dlg-sub" id="settingsTreeSub">Choose which Developer settings to include.</p>
     <div class="tree-bulk-row">
       <button type="button" class="btn btn-xs" id="treeSelectAllBtn">Select All</button>
       <button type="button" class="btn btn-xs" id="treeSelectNoneBtn">None</button>
@@ -648,70 +676,11 @@ try {
   </form>
 </dialog>
 
-<!-- Select Project Modal Dialog (Recent Projects + Right-Side Thumbnail Preview Pane) -->
-<dialog id="projectDialog" class="proj-dialog" closedby="any" aria-labelledby="projectDlgTitle">
-  <div class="proj-dlg-shell">
-    <div class="proj-dlg-head">
-      <div>
-        <h1 id="projectDlgTitle">Select Project</h1>
-        <p class="dlg-sub">Every folder containing RAWs or images is a self-contained BromideLab project.</p>
-      </div>
-      <button type="button" class="btn btn-sm" id="projCloseBtn" aria-label="Close project picker">Close</button>
-    </div>
-
-    <div class="proj-dlg-body">
-      <!-- Left Column: Recent Projects + Open New -->
-      <div class="proj-left-pane">
-        <div class="proj-action-row">
-          <button type="button" class="btn btn-primary" id="projBrowseBtn" autofocus>+ Browse Folder…</button>
-          <button type="button" class="btn" id="projTogglePathBtn" aria-expanded="false">Paste Path…</button>
-          <input type="search" id="projFilterInput" class="text-input proj-search-input" placeholder="Filter recent…" aria-label="Filter recent projects" />
-        </div>
-
-        <form class="proj-path-bar" id="projPathForm" hidden>
-          <input type="text" id="projPathInput" class="text-input" placeholder="/path/to/photo-folder" aria-label="Project folder path" />
-          <button type="button" class="btn" id="projPathPreviewBtn">Preview</button>
-          <button type="submit" class="btn btn-primary">Open</button>
-        </form>
-        <div class="proj-error-banner" id="projErrorMsg" role="status" hidden></div>
-
-        <div class="proj-list scroller" id="projList" role="listbox" aria-label="Recent projects"></div>
-      </div>
-
-      <!-- Right Column: Miniature Thumbnail Preview Pane -->
-      <aside class="proj-right-pane" aria-label="Project thumbnail preview">
-        <div class="proj-pv-head">
-          <div class="proj-pv-titles">
-            <h2 id="projPvTitle">Select a project</h2>
-            <div class="proj-pv-path" id="projPvPath">Choose a recent project or browse any folder.</div>
-          </div>
-          <span class="tag-pill" id="projPvBadge" hidden>0 photos</span>
-        </div>
-
-        <div class="proj-thumb-stage scroller" id="projThumbStage">
-          <div class="proj-thumb-grid" id="projThumbGrid"></div>
-          <div class="proj-thumb-empty" id="projThumbEmpty">
-            Click any recent project on the left to inspect its thumbnails before opening.
-          </div>
-        </div>
-
-        <div class="proj-pv-foot">
-          <span class="proj-pv-note" id="projPvNote">Embedded camera previews · background RAW decode</span>
-          <div class="proj-pv-actions">
-            <button type="button" class="btn btn-danger" id="projRemoveSelectedBtn" disabled title="Remove this project from BromideLab (keeps photos &amp; folder on disk)">Remove Project</button>
-            <button type="button" class="btn btn-primary" id="projOpenSelectedBtn" disabled>Open Project</button>
-          </div>
-        </div>
-      </aside>
-    </div>
-  </div>
-</dialog>
-
 <!-- Confirm Reset All Dialog -->
 <dialog id="resetConfirmDialog" closedby="any" aria-labelledby="resetDlgTitle">
   <form method="dialog" class="dlg-card">
     <h1 id="resetDlgTitle">Reset All Photos?</h1>
-    <p class="dlg-sub">Resets Develop sliders, Film Emulsion overrides, and Crops across all photos in this folder.</p>
+    <p class="dlg-sub">Resets Developer sliders, Film Emulsion overrides, and Crops across all photos in this project. Pick/Reject and Export marks are kept. You can undo this action.</p>
     <div class="dlg-actions">
       <button type="submit" value="cancel" class="btn" autofocus>Keep Edits</button>
       <button type="submit" value="confirm" class="btn btn-danger">Reset All</button>
@@ -730,27 +699,27 @@ try {
       </div>
       <nav class="settings-nav" id="settingsNav" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
         <button type="button" class="settings-nav-btn active" role="tab" aria-selected="true" aria-controls="panelSetThemes" data-settings-tab="themes" autofocus>
-          <span class="snav-icon" aria-hidden="true">◐</span>
+          <span class="snav-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.75"/><path d="M8 2.25v11.5M8 5l3.5 3.5M8 8.5l2.5 2.5"/></svg></span>
           <span>Theme</span>
         </button>
         <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetLayout" data-settings-tab="layout">
-          <span class="snav-icon" aria-hidden="true">◫</span>
+          <span class="snav-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.75"/><path d="M10.25 2.5v11M2 10h8.25"/></svg></span>
           <span>Layout</span>
         </button>
         <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetFilms" data-settings-tab="films">
-          <span class="snav-icon" aria-hidden="true">▤</span>
+          <span class="snav-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="2.5" width="11.5" height="11" rx="1.5"/><path d="M5 2.5v11M11 2.5v11M2.25 6H5M2.25 10H5M11 6h2.75M11 10h2.75"/></svg></span>
           <span>Emulsions</span>
         </button>
         <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetPerformance" data-settings-tab="performance">
-          <span class="snav-icon" aria-hidden="true">◴</span>
+          <span class="snav-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 12.2A5.75 5.75 0 1 1 12.8 12.2"/><path d="M8 8.5l3-3"/><circle cx="8" cy="8.5" r="0.75"/></svg></span>
           <span>Performance</span>
         </button>
         <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetExport" data-settings-tab="export">
-          <span class="snav-icon" aria-hidden="true">↗</span>
+          <span class="snav-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7v7M13 3L6.5 9.5M10.5 13H3.75A1.75 1.75 0 0 1 2 11.25V4.5"/></svg></span>
           <span>Export</span>
         </button>
         <button type="button" class="settings-nav-btn" role="tab" aria-selected="false" aria-controls="panelSetShortcuts" data-settings-tab="shortcuts">
-          <span class="snav-icon" aria-hidden="true">⌘</span>
+          <span class="snav-icon" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.75 5.75h4.5v4.5h-4.5zM5.75 5.75V4a1.75 1.75 0 1 0-1.75 1.75h1.75zm4.5 0V4A1.75 1.75 0 1 1 12 5.75h-1.75zm-4.5 4.5V12A1.75 1.75 0 1 1 4 10.25h1.75zm4.5 0V12a1.75 1.75 0 1 0 1.75-1.75h-1.75z"/></svg></span>
           <span>Shortcuts</span>
         </button>
       </nav>
@@ -775,6 +744,7 @@ try {
           <div class="themes-dir-tip" id="themesDirTip">
             <span>Custom themes folder:</span>
             <code id="customThemesDirCode">.cache/ui/themes</code>
+            <button type="button" class="btn btn-xs" id="revealThemesDirBtn" title="Reveal custom themes folder">Reveal</button>
             <span class="themes-reload-msg" id="themesReloadMsg" role="status" aria-live="polite"></span>
           </div>
         </section>
@@ -799,7 +769,7 @@ try {
                 </div>
               </div>
               <div class="setting-field">
-                <span class="setting-label" id="setRailPosLabel">Develop Panel Side</span>
+                <span class="setting-label" id="setRailPosLabel">Developer Panel Side</span>
                 <div class="segmented settings-seg" id="setRailPosGroup" role="radiogroup" aria-labelledby="setRailPosLabel">
                   <button type="button" class="seg-btn" data-rail-opt="left" role="radio" aria-checked="false">Left</button>
                   <button type="button" class="seg-btn active" data-rail-opt="right" role="radio" aria-checked="true">Right</button>

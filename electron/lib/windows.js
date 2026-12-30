@@ -27,7 +27,7 @@ function applyOpaqueAppearance(win) {
   }
 }
 
-function createWindowManager({ electronDir, BrowserWindow, Menu, dialog, isQuitting }) {
+function createWindowManager({ electronDir, BrowserWindow, Menu, dialog, shell, isQuitting }) {
   const iconPng = path.join(electronDir, "assets", "icon.png");
   const hasIconPng = fs.existsSync(iconPng);
 
@@ -68,7 +68,12 @@ function createWindowManager({ electronDir, BrowserWindow, Menu, dialog, isQuitt
     });
 
     win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (url === "https://github.com/yattew/bromidelab" || url === "https://github.com/yattew/bromidelab/") {
+        void shell?.openExternal?.(url);
+      }
+      return { action: "deny" };
+    });
     win.webContents.on("will-navigate", (event) => {
       event.preventDefault();
     });
@@ -289,7 +294,12 @@ function createWindowManager({ electronDir, BrowserWindow, Menu, dialog, isQuitt
     applyOpaqueAppearance(win);
 
     win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
-    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (url === "https://github.com/yattew/bromidelab" || url === "https://github.com/yattew/bromidelab/") {
+        void shell?.openExternal?.(url);
+      }
+      return { action: "deny" };
+    });
     const isAllowedMainNav = (targetUrl) => {
       try {
         const parsed = new URL(targetUrl);

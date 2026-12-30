@@ -40,13 +40,16 @@ from bromidelab.contracts import (
     SceneTelemetry,
     SseEvent,
     TileSpec,
+    _DEFAULT_CANONICAL_EDITS,
     _DEFAULT_EDIT_PARAMS,
     build_cache_key,
+    canonicalize_edits,
     crop_pixel_dims,
     neutral_edits_preserving_geometry,
     oriented_dimensions,
     recommend_nr_for_sigma,
 )
+from bromidelab.orchestrator.metadata_index import MetadataIndexStore, assign_bursts
 from bromidelab.orchestrator.projects import OpenedProject, PhotoEntry, ProjectRegistry
 from bromidelab.orchestrator.queues import (
     LaneQueueManager,
@@ -68,6 +71,9 @@ _EXPORT_FENCE_TIMEOUT_S = 2.5
 _MAX_TILE_BOXES = 4096
 _MAX_COMPLETED_EXPORTS = 64
 _MAX_SSE_CHANNELS = 64
+
+_THUMB_QUALITY_EDGE = 768
+_THUMB_FMT_QUALITY = 86
 
 _MIME_BY_FMT: dict[str, str] = {
     "jpeg": "image/jpeg",
@@ -102,10 +108,25 @@ def _sanitize_error_message(message: str) -> str:
 
 
 def _mask_exported_state(state: PhotoState) -> dict[str, Any]:
-    """Return PhotoState dict with exported_file narrowed to its basename for FE safety."""
+    """Return PhotoState dict with exported_file and exports[*].path narrowed to basenames for FE safety."""
     data = state.model_dump()
     if data.get("exported_file"):
         data["exported_file"] = Path(str(data["exported_file"])).name
+    if isinstance(data.get("exports"), list):
+        masked_exports = []
+        for rec in data["exports"]:
+            if isinstance(rec, dict):
+                p = rec.get("path")
+                path_obj = Path(str(p)) if p else None
+                dir_name = path_obj.parent.name if (path_obj and str(path_obj.parent) not in ("", ".")) else ""
+                masked_exports.append(
+                    {
+                        **rec,
+                        "path": path_obj.name if path_obj else "",
+                        "dir": dir_name,
+                    }
+                )
+        data["exports"] = masked_exports
     return data
 
 
@@ -409,6 +430,7 @@ class ExportBatch:
     quality: int
     max_edge: int | None
     out_dir: str
+    color_space: str = "srgb"
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     status: str = "running"  # running | done | cancelled | failed
@@ -492,6 +514,8 @@ class OrchestratorService:
 
         self._state_stores: dict[str, ProjectStateStore] = {}
         self._state_stores_lock = threading.Lock()
+        self._meta_stores: dict[str, MetadataIndexStore] = {}
+        self._meta_scan_tasks: dict[str, asyncio.Task[None]] = {}
         self._project_lock = asyncio.Lock()
         self.projects = ProjectRegistry(
             self.cache_root,
@@ -531,6 +555,8 @@ class OrchestratorService:
         self._dispatch_failures: dict[tuple[ProjectKey, WorkerRole], int] = {}
         self._shutting_down: bool = False
         self._gc_task: asyncio.Task[None] | None = None
+        self._meta_scan_gens: dict[str, int] = {}
+        self._warm_window_gen: int = 0
 
         # Zero background decoding on startup! If raw_dir given, only index metadata.
         if raw_dir is not None:
@@ -544,9 +570,20 @@ class OrchestratorService:
         self.supervisor.start_monitor()
         if self._gc_task is None or self._gc_task.done():
             self._gc_task = asyncio.create_task(self._orphan_gc_loop(), name="preview-orphan-gc")
+        if self._active_project is not None:
+            self._start_metadata_scan(
+                self._active_project,
+                (self.user_id, self._active_project.project_id),
+            )
 
     async def shutdown(self) -> None:
         self._shutting_down = True
+        for task in list(self._meta_scan_tasks.values()):
+            if not task.done():
+                task.cancel()
+        if self._meta_scan_tasks:
+            await asyncio.gather(*self._meta_scan_tasks.values(), return_exceptions=True)
+        self._meta_scan_tasks.clear()
         for task in list(self._dispatch_retry_tasks.values()):
             if not task.done():
                 task.cancel()
@@ -593,6 +630,117 @@ class OrchestratorService:
         except Exception:
             return None
 
+    def _meta_store(self, project_id: str) -> MetadataIndexStore:
+        with self._state_stores_lock:
+            ms = self._meta_stores.get(project_id)
+            if ms is None:
+                ms = MetadataIndexStore(self.state_root, project_id)
+                self._meta_stores[project_id] = ms
+            return ms
+
+    def _compute_project_tally(self, proj: OpenedProject, store: ProjectStateStore) -> dict[str, int]:
+        total = len(proj.photos)
+        picked = rejected = edited = exported = stale = 0
+        for e in proj.photos:
+            st = store.get_state(e.photo_id)
+            rev = store.get_photo_rev(e.photo_id)
+            if st.cull_status == "picked":
+                picked += 1
+            elif st.cull_status == "rejected":
+                rejected += 1
+            if canonicalize_edits(st.edits) != _DEFAULT_CANONICAL_EDITS:
+                edited += 1
+            if st.exports:
+                max_exp_rev = max(r.photo_rev for r in st.exports)
+                if max_exp_rev < rev:
+                    stale += 1
+                else:
+                    exported += 1
+            elif st.exported_file:
+                exported += 1
+        return {
+            "total": total,
+            "picked": picked,
+            "rejected": rejected,
+            "edited": edited,
+            "exported": exported,
+            "stale": stale,
+        }
+
+    def _refresh_project_tally(self, proj: OpenedProject, store: ProjectStateStore) -> dict[str, int]:
+        tally = self._compute_project_tally(proj, store)
+        primary_cover = next((p.rel_name for p in proj.photos if p.source_id == "primary"), None)
+        cover_name = primary_cover or (proj.photos[0].rel_name if proj.photos else None)
+        raw_c = sum(1 for p in proj.photos if p.is_raw)
+        self.projects.update_project_tally(
+            proj.project_id,
+            tally,
+            cover_name=cover_name,
+            raw_count=raw_c,
+            other_count=len(proj.photos) - raw_c,
+        )
+        return tally
+
+    def _start_metadata_scan(self, proj: OpenedProject, key: ProjectKey) -> None:
+        prev = self._meta_scan_tasks.pop(proj.project_id, None)
+        if prev is not None and not prev.done():
+            prev.cancel()
+        gen = self._meta_scan_gens.get(proj.project_id, 0) + 1
+        self._meta_scan_gens[proj.project_id] = gen
+        loop = asyncio.get_running_loop()
+        ms = self._meta_store(proj.project_id)
+        entries = list(proj.photos)
+        cancelled_flag = {"stopped": False}
+
+        def _is_stale() -> bool:
+            return (
+                cancelled_flag["stopped"]
+                or self._shutting_down
+                or self._meta_scan_gens.get(proj.project_id) != gen
+            )
+
+        def _safe_emit(payload: dict[str, Any]) -> None:
+            if _is_stale():
+                return
+            try:
+                self._emit_project(key, "meta_index_progress", payload)
+            except Exception:
+                pass
+
+        async def _runner() -> None:
+            def _on_progress(done: int, total: int, updates: dict[str, dict[str, Any]]) -> None:
+                if _is_stale():
+                    return
+                try:
+                    loop.call_soon_threadsafe(
+                        _safe_emit,
+                        {"project_id": proj.project_id, "done": done, "total": total, "running": done < total, "updates": updates},
+                    )
+                except RuntimeError:
+                    pass
+
+            try:
+                meta_map = await asyncio.to_thread(
+                    ms.scan_entries,
+                    entries,
+                    on_progress=_on_progress,
+                    cancel_check=_is_stale,
+                )
+                if _is_stale():
+                    return
+                bursts = assign_bursts(entries, meta_map)
+                self._emit_project(
+                    key,
+                    "meta_index_progress",
+                    {"project_id": proj.project_id, "done": len(entries), "total": len(entries), "running": False, "bursts": bursts},
+                )
+            except asyncio.CancelledError:
+                cancelled_flag["stopped"] = True
+            except Exception as exc:
+                logger.warning("Metadata header scan failed for %s: %s", proj.project_id, exc)
+
+        self._meta_scan_tasks[proj.project_id] = asyncio.create_task(_runner())
+
     def _set_active_project(self, opened: OpenedProject) -> ProjectKey:
         self._active_project = opened
         self._opened_projects[opened.project_id] = opened
@@ -620,6 +768,63 @@ class OrchestratorService:
         if entry is None:
             raise NotFoundError(f"Photo not found: {photo_id}")
         return proj, key, store, entry
+
+    def resolve_reveal_path(
+        self,
+        kind: str,
+        photo_id: str | None = None,
+        export_index: int | None = None,
+    ) -> Path:
+        """Resolve a safe server-side filesystem target to reveal in the OS file manager."""
+        clean_kind = (kind or "").strip()
+        if clean_kind not in ("project", "photo", "export", "themes"):
+            raise ValueError(f"Invalid reveal kind: {kind!r}")
+
+        if clean_kind == "themes":
+            themes_dir = self.settings.custom_themes_dir.expanduser().resolve()
+            themes_dir.mkdir(parents=True, exist_ok=True)
+            return themes_dir
+
+        if clean_kind == "project":
+            proj, _key, _store = self._require_project()
+            folder = Path(proj.folder_path).expanduser().resolve()
+            if not folder.exists() or not folder.is_dir():
+                raise NotFoundError("Active project folder does not exist on disk")
+            return folder
+
+        clean_photo_id = (photo_id or "").strip()
+        if not clean_photo_id:
+            raise ValueError(f"photo_id is required for reveal kind '{clean_kind}'")
+
+        proj, _key, store, entry = self._require_photo(clean_photo_id)
+        if clean_kind == "photo":
+            project_root = Path(proj.folder_path).expanduser().resolve()
+            photo_path = Path(entry.source_path).expanduser().resolve()
+            if photo_path == project_root or project_root not in photo_path.parents:
+                raise NotFoundError("Photo path is outside active project folder")
+            if not photo_path.exists() or not photo_path.is_file():
+                raise NotFoundError("Photo file does not exist on disk")
+            return photo_path
+
+        st = store.get_state(entry.photo_id)
+        if not st.exports:
+            raise NotFoundError("Photo has no export records")
+        idx = -1 if export_index is None else int(export_index)
+        if idx < -len(st.exports) or idx >= len(st.exports):
+            raise NotFoundError(f"Export record index out of bounds: {idx}")
+        raw_export = (st.exports[idx].path or "").strip()
+        if not raw_export:
+            raise NotFoundError("Export record has no file path")
+        exp_path = Path(raw_export).expanduser()
+        if not exp_path.is_absolute():
+            exp_path = self.default_export_dir_for_project(proj) / exp_path
+        resolved = exp_path.resolve()
+        if resolved.exists():
+            return resolved
+        parent = resolved.parent
+        if parent.exists() and parent.is_dir():
+            return parent
+        raise NotFoundError("Exported file and parent directory do not exist on disk")
 
     # --- SSE Event Bus ---
 
@@ -759,6 +964,9 @@ class OrchestratorService:
     def default_export_dir_for_project(self, proj: OpenedProject | None) -> Path:
         if proj is None or not proj.folder_path:
             return self.export_dir
+        saved = self.projects.get_project_export_dir(proj.project_id)
+        if saved:
+            return Path(saved)
         try:
             src = Path(proj.folder_path).expanduser().resolve()
             sibling = src.parent / f"{src.name}_exports"
@@ -853,7 +1061,10 @@ class OrchestratorService:
             "project_name": proj.name if proj else "",
             "raw_dir": proj.folder_path if proj else "",
             "has_active_project": proj is not None,
+            "sources": proj.sources if proj else [],
             "export_dir": str(def_exp),
+            "tally": self._compute_project_tally(proj, self._state_store(proj.project_id)) if proj else None,
+            "cull_history": self._state_store(proj.project_id).cull_undo_redo_meta() if proj else None,
             "hsl_bands": list(HSL_BANDS),
             "default_edits": _DEFAULT_EDIT_PARAMS.model_dump(),
             "stocks": [
@@ -967,6 +1178,9 @@ class OrchestratorService:
     # --- Projects ---
 
     async def _shutdown_project(self, key: ProjectKey) -> None:
+        mt = self._meta_scan_tasks.pop(key[1], None)
+        if mt is not None and not mt.done():
+            mt.cancel()
         for role in ("live", "export"):
             rtask = self._dispatch_retry_tasks.pop((key, role), None)
             if rtask is not None and not rtask.done():
@@ -977,7 +1191,14 @@ class OrchestratorService:
             self.queues.cancel_job(spec.job_id)
             await self._abort_spec(key, spec, error="Project stopped", status="cancelled")
 
-    async def open_project(self, folder_path: str, *, session_token: str = "", auto_warm_thumbs: bool = False) -> dict[str, Any]:
+    async def open_project(
+        self,
+        folder_path: str,
+        *,
+        session_token: str = "",
+        auto_warm_thumbs: bool = False,
+        initial_limit: int | None = None,
+    ) -> dict[str, Any]:
         async with self._project_lock:
             tok = (session_token or "").strip()
             prev_proj = self._active_project
@@ -1000,15 +1221,22 @@ class OrchestratorService:
             if tok and self.sessions.active_token(key) is None:
                 self.sessions.claim_session(key, requested_token=tok, force=False)
 
+            self._start_metadata_scan(opened, key)
+
             if auto_warm_thumbs:
                 self._enqueue_project_thumbs(opened, key, max_jobs=min(len(opened.photos), 240))
 
+            store = self._state_store(opened.project_id)
+            tally = self._refresh_project_tally(opened, store)
             return {
                 "project_id": opened.project_id,
                 "project_name": opened.name,
                 "raw_dir": opened.folder_path,
+                "sources": opened.sources,
+                "export_dir": str(self.default_export_dir_for_project(opened)),
+                "tally": tally,
                 "count": len(opened.photos),
-                "photos": await asyncio.to_thread(self.list_photos_payload),
+                "photos": await asyncio.to_thread(self.list_photos_payload, offset=0, limit=initial_limit),
             }
 
     async def remove_project(self, folder_path: str, *, session_token: str = "") -> dict[str, Any]:
@@ -1056,11 +1284,14 @@ class OrchestratorService:
                     self._last_errors.pop(err_key, None)
                 with self._state_stores_lock:
                     self._state_stores.pop(pid, None)
+                    self._meta_stores.pop(pid, None)
+                self._meta_scan_gens[pid] = self._meta_scan_gens.get(pid, 0) + 1
             active_pid = self._active_project.project_id if self._active_project else None
+            projects_list = await asyncio.to_thread(self.projects.list_projects, active_project_id=active_pid)
             return {
                 "removed": True,
                 "cleared_active": cleared_active,
-                "projects": self.projects.list_projects(active_project_id=active_pid),
+                "projects": projects_list,
             }
 
     # --- Media URLs & Payloads ---
@@ -1079,10 +1310,10 @@ class OrchestratorService:
         fmt_quality: int | None = None,
     ) -> str:
         if fmt_quality is None:
-            fmt_quality = 80 if kind == "thumb" else 92
+            fmt_quality = _THUMB_FMT_QUALITY if kind == "thumb" else 92
         if quality_edge is None:
             if kind == "thumb":
-                quality_edge = 320
+                quality_edge = _THUMB_QUALITY_EDGE
             elif kind == "switching_preview":
                 quality_edge = 640
             elif kind == "roi" and roi is not None:
@@ -1105,14 +1336,24 @@ class OrchestratorService:
             fmt_quality=fmt_quality,
         )
 
-    def _photo_urls(self, entry: PhotoEntry, edits: EditParams, *, q_edge: int | None = None) -> dict[str, str]:
-        if self.preview_cache.entry_count == 0:
+    def _photo_urls(
+        self,
+        entry: PhotoEntry,
+        edits: EditParams,
+        *,
+        q_edge: int | None = None,
+        known_keys: set[str] | None = None,
+    ) -> dict[str, str]:
+        if known_keys is not None:
+            if not known_keys:
+                return {}
+        elif self.preview_cache.entry_count == 0:
             return {}
         urls: dict[str, str] = {}
         if q_edge is None:
             q_edge = self.settings.preview_quality_edge()
         checks: tuple[tuple[str, JobKind, int, bool], ...] = (
-            ("thumb", "thumb", 320, True),
+            ("thumb", "thumb", _THUMB_QUALITY_EDGE, True),
             ("switching", "switching_preview", 640, True),
             ("edited", "preview", q_edge, True),
             ("edited_uncropped", "preview_uncropped", q_edge, False),
@@ -1127,7 +1368,8 @@ class OrchestratorService:
                 quality_edge=edge,
                 apply_crop=apply_crop,
             )
-            if self.preview_cache.exists(ck):
+            hit = (ck in known_keys) if known_keys is not None else self.preview_cache.exists(ck)
+            if hit:
                 urls[url_name] = f"/api/media/{ck}"
         return urls
 
@@ -1138,23 +1380,48 @@ class OrchestratorService:
         key: ProjectKey,
         *,
         q_edge: int | None = None,
+        meta_override: dict[str, Any] | None = None,
+        snap: dict[str, Any] | None = None,
+        known_keys: set[str] | None = None,
     ) -> dict[str, Any]:
-        state = store.get_state(entry.photo_id)
-        photo_rev = store.get_photo_rev(entry.photo_id)
+        if snap is not None:
+            state = snap["state"]
+            photo_rev = snap["photo_rev"]
+            telemetry = snap["telemetry"]
+            can_undo = snap["can_undo"]
+            can_redo = snap["can_redo"]
+            undo_label = snap["undo_label"]
+            redo_label = snap["redo_label"]
+            quarantined = snap["quarantined"]
+        else:
+            state = store.get_state(entry.photo_id)
+            photo_rev = store.get_photo_rev(entry.photo_id)
+            telemetry = store.load_telemetry(entry.photo_id)
+            can_undo, can_redo = store.can_undo_redo(entry.photo_id)
+            undo_label, redo_label = store.undo_redo_labels(entry.photo_id)
+            quarantined = store.is_quarantined(entry.photo_id)
         self.queues.sync_photo_rev(key, entry.photo_id, photo_rev)
-        telemetry = store.load_telemetry(entry.photo_id)
-        can_undo, can_redo = store.can_undo_redo(entry.photo_id)
-        undo_label, redo_label = store.undo_redo_labels(entry.photo_id)
-        quarantined = store.is_quarantined(entry.photo_id)
         native_dims = (telemetry.width, telemetry.height) if telemetry is not None else None
+        meta = meta_override if meta_override is not None else self._meta_store(entry.project_id).get(entry.photo_id)
+        is_edited = canonicalize_edits(state.edits) != _DEFAULT_CANONICAL_EDITS
+        if state.exports:
+            max_exp_rev = max(r.photo_rev for r in state.exports)
+            exp_status = "stale" if max_exp_rev < photo_rev else "exported"
+        else:
+            exp_status = "exported" if state.exported_file else "none"
         return {
             "photo_id": entry.photo_id,
             "project_id": entry.project_id,
             "name": entry.rel_name,
+            "source_id": entry.source_id,
+            "source_label": entry.source_label,
             "is_raw": entry.is_raw,
             "ext": entry.ext,
             "photo_rev": photo_rev,
             "state": _mask_exported_state(state),
+            "edited": is_edited,
+            "export_status": exp_status,
+            "meta": meta,
             "telemetry": telemetry.model_dump() if telemetry is not None else None,
             "recommended_nr": _recommended_nr_payload(telemetry),
             "native_dims": list(native_dims) if native_dims else None,
@@ -1165,17 +1432,39 @@ class OrchestratorService:
             "cached": telemetry is not None,
             "quarantined": quarantined,
             "error": self._last_errors.get((entry.project_id, entry.photo_id)),
-            "urls": self._photo_urls(entry, state.edits, q_edge=q_edge),
+            "urls": self._photo_urls(entry, state.edits, q_edge=q_edge, known_keys=known_keys),
         }
 
-    def list_photos_payload(self) -> list[dict[str, Any]]:
+    def list_photos_payload(self, *, offset: int = 0, limit: int | None = None) -> list[dict[str, Any]]:
         proj = self._active_project
         if proj is None:
+            return []
+        start = max(0, int(offset))
+        target_entries = proj.photos[start:] if limit is None else proj.photos[start : start + max(0, int(limit))]
+        if not target_entries:
             return []
         key = (self.user_id, proj.project_id)
         store = self._state_store(proj.project_id)
         q_edge = self.settings.preview_quality_edge()
-        return [self._photo_payload(entry, store, key, q_edge=q_edge) for entry in proj.photos]
+        meta_map = self._meta_store(proj.project_id).get_all()
+        snaps = store.snapshot_photos_meta([e.photo_id for e in target_entries])
+        known_keys = self.preview_cache.snapshot_keys("jpeg")
+        bursts = assign_bursts(proj.photos, meta_map)
+        out: list[dict[str, Any]] = []
+        for entry in target_entries:
+            row = self._photo_payload(
+                entry,
+                store,
+                key,
+                q_edge=q_edge,
+                meta_override=meta_map.get(entry.photo_id) or {},
+                snap=snaps.get(entry.photo_id),
+                known_keys=known_keys,
+            )
+            if entry.photo_id in bursts:
+                row["burst_id"] = bursts[entry.photo_id]
+            out.append(row)
+        return out
 
     # --- Job Creation & Dispatch ---
 
@@ -1203,7 +1492,7 @@ class OrchestratorService:
         metadata_options: ExportMetadataOptions | None = None,
     ) -> JobSpec:
         if fmt_quality is None:
-            fmt_quality = 80 if kind == "thumb" else 92
+            fmt_quality = _THUMB_FMT_QUALITY if kind == "thumb" else 92
         if kind == "original_preview":
             edits = neutral_edits_preserving_geometry(edits)
         elif kind in ("preview_uncropped", "tile"):
@@ -1211,7 +1500,7 @@ class OrchestratorService:
         q_edge = quality_edge
         if q_edge is None:
             if kind == "thumb":
-                q_edge = 320
+                q_edge = _THUMB_QUALITY_EDGE
             elif kind == "switching_preview":
                 q_edge = 640
             elif kind == "roi" and roi is not None:
@@ -1432,7 +1721,7 @@ class OrchestratorService:
             if store.is_quarantined(entry.photo_id):
                 continue
             edits = store.snapshot_edits(entry.photo_id)
-            ck = self._job_cache_key(entry, "thumb", edits, quality_edge=320)
+            ck = self._job_cache_key(entry, "thumb", edits, quality_edge=_THUMB_QUALITY_EDGE)
             if self.preview_cache.exists(ck):
                 continue
             rev = store.get_photo_rev(entry.photo_id)
@@ -1443,7 +1732,7 @@ class OrchestratorService:
                 edits=edits,
                 photo_rev=rev,
                 session_epoch=session_epoch,
-                quality_edge=320,
+                quality_edge=_THUMB_QUALITY_EDGE,
             )
             try:
                 outcome = self.queues.enqueue(key, spec)
@@ -1463,10 +1752,12 @@ class OrchestratorService:
         return count
 
     async def warm_thumb_window(self, photo_ids: list[str], *, max_jobs: int = 240) -> dict[str, Any]:
-        """Queue uncached 320px thumbnails strictly for the visible + overscan window."""
+        """Queue uncached thumbnails strictly for the visible + overscan window."""
         proj, key, store = self._require_project()
         session_epoch = self.sessions.session_epoch(key)
-        cap = max(1, min(300, int(max_jobs)))
+        self._warm_window_gen += 1
+        my_gen = self._warm_window_gen
+        cap = max(1, min(256, int(max_jobs)))
         ordered_unique: list[str] = []
         seen: set[str] = set()
         for raw_id in photo_ids:
@@ -1484,16 +1775,24 @@ class OrchestratorService:
             self._job_meta.pop(dspec.job_id, None)
             self._send_retried.pop(dspec.job_id, None)
 
+        def _find_uncached() -> list[tuple[PhotoEntry, EditParams, int]]:
+            todo: list[tuple[PhotoEntry, EditParams, int]] = []
+            for pid in ordered_unique:
+                if store.is_quarantined(pid):
+                    continue
+                entry = proj.by_id[pid]
+                edits = store.snapshot_edits(pid)
+                ck = self._job_cache_key(entry, "thumb", edits, quality_edge=_THUMB_QUALITY_EDGE)
+                if self.preview_cache.exists(ck):
+                    continue
+                todo.append((entry, edits, store.get_photo_rev(pid)))
+            return todo
+
+        uncached = await asyncio.to_thread(_find_uncached)
         queued = 0
-        for pid in ordered_unique:
-            if store.is_quarantined(pid):
-                continue
-            entry = proj.by_id[pid]
-            edits = store.snapshot_edits(pid)
-            ck = self._job_cache_key(entry, "thumb", edits, quality_edge=320)
-            if self.preview_cache.exists(ck):
-                continue
-            rev = store.get_photo_rev(pid)
+        for entry, edits, rev in uncached:
+            if my_gen != self._warm_window_gen or self._active_project is not proj:
+                break
             spec = self._make_job_spec(
                 entry=entry,
                 kind="thumb",
@@ -1501,7 +1800,7 @@ class OrchestratorService:
                 edits=edits,
                 photo_rev=rev,
                 session_epoch=session_epoch,
-                quality_edge=320,
+                quality_edge=_THUMB_QUALITY_EDGE,
             )
             try:
                 outcome = self.queues.enqueue(key, spec)
@@ -1510,7 +1809,7 @@ class OrchestratorService:
                 queued += 1
             except QueueBackpressureError:
                 break
-        if queued > 0:
+        if queued > 0 and self._active_project is proj:
             self._schedule_dispatch(key, "live")
         return {
             "project_id": proj.project_id,
@@ -1774,6 +2073,7 @@ class OrchestratorService:
                 accepted_telemetry = result.telemetry
                 try:
                     await asyncio.to_thread(store.save_telemetry, result.photo_id, result.telemetry)
+                    await asyncio.to_thread(self._meta_store(project_id).overlay_telemetry, result.photo_id, result.telemetry)
                 except Exception as exc:
                     logger.warning("Failed saving telemetry for %s: %s", result.photo_id, exc)
 
@@ -1807,8 +2107,18 @@ class OrchestratorService:
             out_path = result.artifact_path or ""
             out_name = Path(out_path).name if out_path else ""
             if out_path:
+                batch_obj = self._exports.get(result.export_id) if result.export_id else None
                 try:
-                    await asyncio.to_thread(store.record_exported_file, result.photo_id, out_name)
+                    await asyncio.to_thread(
+                        store.record_exported_file,
+                        result.photo_id,
+                        out_name,
+                        full_path=out_path,
+                        fmt=batch_obj.format if batch_obj else fmt,
+                        color_space=batch_obj.color_space if batch_obj else "srgb",
+                        photo_rev=result.photo_rev,
+                    )
+                    proj_obj = self._opened_projects.get(project_id)
                 except Exception as exc:
                     logger.warning("Failed recording exported file for %s: %s", result.photo_id, exc)
                 await asyncio.to_thread(
@@ -2083,19 +2393,20 @@ class OrchestratorService:
                 apply_crop=True,
             )
             await self._submit_job(key, spec)
-        thumb_ck = self._job_cache_key(entry, "thumb", edits, quality_edge=320)
+        thumb_ck = self._job_cache_key(entry, "thumb", edits, quality_edge=_THUMB_QUALITY_EDGE)
         if not self.preview_cache.exists(thumb_ck):
             spec = self._make_job_spec(
-                entry=entry, kind="thumb", lane="thumb", edits=edits, photo_rev=rev, session_epoch=session_epoch, quality_edge=320
+                entry=entry, kind="thumb", lane="thumb", edits=edits, photo_rev=rev, session_epoch=session_epoch, quality_edge=_THUMB_QUALITY_EDGE
             )
             await self._submit_job(key, spec)
         return payload
 
     async def apply_edit(self, photo_id: str, mutation: EditMutation) -> dict[str, Any]:
-        _, key, store, entry = self._require_photo(photo_id)
+        proj, key, store, entry = self._require_photo(photo_id)
         session_epoch = self.sessions.require_active(key, mutation.session_token)
         self.sessions.begin_client_seq(key, mutation.client_seq)
         seq_ok = False
+        had_batch_redo = store.has_batch_redo()
         try:
             state, photo_rev, applied = await asyncio.to_thread(
                 store.apply_edit,
@@ -2110,6 +2421,7 @@ class OrchestratorService:
             self.sessions.end_client_seq(key, mutation.client_seq, succeeded=seq_ok)
         self.queues.sync_photo_rev(key, photo_id, photo_rev)
         can_undo, can_redo = store.can_undo_redo(photo_id)
+        undo_label, redo_label = store.undo_redo_labels(photo_id)
         urls = self._photo_urls(entry, state.edits)
         if not applied:
             return {
@@ -2118,6 +2430,8 @@ class OrchestratorService:
                 "ignored_stale": True,
                 "can_undo": can_undo,
                 "can_redo": can_redo,
+                "undo_label": undo_label,
+                "redo_label": redo_label,
                 "urls": urls,
                 "job_id": None,
             }
@@ -2190,7 +2504,7 @@ class OrchestratorService:
             job_id = await self._submit_job(key, spec)
 
         if mutation.commit_gesture and not mutation.defer_preview and not store.is_quarantined(photo_id):
-            thumb_ck = self._job_cache_key(entry, "thumb", state.edits, quality_edge=320)
+            thumb_ck = self._job_cache_key(entry, "thumb", state.edits, quality_edge=_THUMB_QUALITY_EDGE)
             if not self.preview_cache.exists(thumb_ck):
                 thumb_spec = self._make_job_spec(
                     entry=entry,
@@ -2199,7 +2513,7 @@ class OrchestratorService:
                     edits=state.edits,
                     photo_rev=photo_rev,
                     session_epoch=session_epoch,
-                    quality_edge=320,
+                    quality_edge=_THUMB_QUALITY_EDGE,
                 )
                 await self._submit_job(key, thumb_spec)
             orig_ck = self._job_cache_key(entry, "original_preview", state.edits, apply_crop=True)
@@ -2215,15 +2529,20 @@ class OrchestratorService:
                 )
                 await self._submit_job(key, orig_spec)
 
-        return {
+        resp: dict[str, Any] = {
             "state": _mask_exported_state(state),
             "photo_rev": photo_rev,
             "ignored_stale": False,
             "can_undo": can_undo,
             "can_redo": can_redo,
+            "undo_label": undo_label,
+            "redo_label": redo_label,
             "urls": urls,
             "job_id": job_id,
         }
+        if had_batch_redo and not store.has_batch_redo():
+            resp["history_updates"] = store.history_meta_map([e.photo_id for e in proj.photos])
+        return resp
 
     async def _finish_history_step(
         self,
@@ -2292,32 +2611,160 @@ class OrchestratorService:
             "job_id": job_id,
         }
 
-    async def undo_photo(self, photo_id: str, *, session_token: str = "", client_seq: int = 0) -> dict[str, Any]:
-        _, key, store, entry = self._require_photo(photo_id)
+    async def _run_history_step(
+        self,
+        photo_id: str,
+        *,
+        is_undo: bool,
+        session_token: str = "",
+        client_seq: int = 0,
+        scope: Literal["develop", "library"] = "develop",
+    ) -> dict[str, Any]:
+        proj, key, store, entry = self._require_photo(photo_id)
         session_epoch = self.sessions.require_active(key, session_token)
+        if scope == "library":
+            step = await asyncio.to_thread(
+                store.undo_step if is_undo else store.redo_step,
+                photo_id,
+                client_seq=0,
+                scope="library",
+            )
+            cull_hist = store.cull_undo_redo_meta()
+            updated = [
+                {
+                    "photo_id": pid,
+                    "name": proj.by_id[pid].rel_name,
+                    "photo_rev": prev_rev,
+                    "state": _mask_exported_state(pstate),
+                }
+                for pid, pstate, prev_rev in step.changed
+                if pid in proj.by_id
+            ]
+            return {
+                "is_batch": True,
+                "is_cull_only": True,
+                "batch_label": step.batch_label,
+                "active_changed": False,
+                "updated": updated,
+                "cull_history": cull_hist,
+                "tally": self._refresh_project_tally(proj, store),
+                "job_id": None,
+            }
         self.sessions.begin_client_seq(key, client_seq)
         seq_ok = False
         try:
-            state, photo_rev, can_undo, can_redo = store.undo(photo_id, client_seq=client_seq)
+            step = await asyncio.to_thread(
+                store.undo_step if is_undo else store.redo_step,
+                photo_id,
+                client_seq=client_seq,
+                scope="develop",
+            )
             seq_ok = True
         finally:
             self.sessions.end_client_seq(key, client_seq, succeeded=seq_ok)
-        return await self._finish_history_step(
-            key, entry, store, state, photo_rev, can_undo, can_redo, session_epoch, client_seq, record_seq=False
+        if not step.is_batch:
+            return await self._finish_history_step(
+                key,
+                entry,
+                store,
+                step.state,
+                step.photo_rev,
+                step.can_undo,
+                step.can_redo,
+                session_epoch,
+                client_seq,
+                record_seq=False,
+            )
+
+        q_edge = self.settings.preview_quality_edge()
+        history_updates = store.history_meta_map([e.photo_id for e in proj.photos])
+        updated: list[dict[str, Any]] = []
+        for pid, pstate, prev_rev in step.changed:
+            pentry = proj.by_id.get(pid)
+            if pentry is None:
+                continue
+            self.queues.sync_photo_rev(key, pid, prev_rev)
+            p_meta = history_updates.get(pid, {})
+            updated.append(
+                {
+                    "photo_id": pid,
+                    "name": pentry.rel_name,
+                    "photo_rev": prev_rev,
+                    "state": _mask_exported_state(pstate),
+                    "urls": self._photo_urls(pentry, pstate.edits, q_edge=q_edge),
+                    **p_meta,
+                }
+            )
+            if pid != entry.photo_id and not store.is_quarantined(pid):
+                thumb_ck = self._job_cache_key(pentry, "thumb", pstate.edits, quality_edge=_THUMB_QUALITY_EDGE)
+                if not self.preview_cache.exists(thumb_ck):
+                    spec = self._make_job_spec(
+                        entry=pentry,
+                        kind="thumb",
+                        lane="thumb",
+                        edits=pstate.edits,
+                        photo_rev=prev_rev,
+                        session_epoch=session_epoch,
+                        quality_edge=_THUMB_QUALITY_EDGE,
+                    )
+                    await self._submit_job(key, spec)
+
+        if step.active_changed and not step.is_cull_only:
+            resp = await self._finish_history_step(
+                key,
+                entry,
+                store,
+                step.state,
+                step.photo_rev,
+                step.can_undo,
+                step.can_redo,
+                session_epoch,
+                client_seq,
+                record_seq=False,
+            )
+        else:
+            active_meta = history_updates.get(entry.photo_id, {})
+            resp = {
+                "state": _mask_exported_state(step.state),
+                "photo_rev": step.photo_rev,
+                "can_undo": step.can_undo,
+                "can_redo": step.can_redo,
+                "undo_label": active_meta.get("undo_label"),
+                "redo_label": active_meta.get("redo_label"),
+                "urls": self._photo_urls(entry, step.state.edits, q_edge=q_edge),
+                "job_id": None,
+            }
+        resp["is_batch"] = True
+        resp["is_cull_only"] = step.is_cull_only
+        resp["batch_label"] = step.batch_label
+        resp["active_changed"] = step.active_changed and not step.is_cull_only
+        resp["updated"] = updated
+        resp["history_updates"] = history_updates
+        resp["tally"] = self._refresh_project_tally(proj, store)
+        return resp
+
+    async def undo_photo(
+        self,
+        photo_id: str,
+        *,
+        session_token: str = "",
+        client_seq: int = 0,
+        scope: Literal["develop", "library"] = "develop",
+    ) -> dict[str, Any]:
+        return await self._run_history_step(
+            photo_id, is_undo=True, session_token=session_token, client_seq=client_seq, scope=scope
         )
 
-    async def redo_photo(self, photo_id: str, *, session_token: str = "", client_seq: int = 0) -> dict[str, Any]:
-        _, key, store, entry = self._require_photo(photo_id)
-        session_epoch = self.sessions.require_active(key, session_token)
-        self.sessions.begin_client_seq(key, client_seq)
-        seq_ok = False
-        try:
-            state, photo_rev, can_undo, can_redo = store.redo(photo_id, client_seq=client_seq)
-            seq_ok = True
-        finally:
-            self.sessions.end_client_seq(key, client_seq, succeeded=seq_ok)
-        return await self._finish_history_step(
-            key, entry, store, state, photo_rev, can_undo, can_redo, session_epoch, client_seq, record_seq=False
+    async def redo_photo(
+        self,
+        photo_id: str,
+        *,
+        session_token: str = "",
+        client_seq: int = 0,
+        scope: Literal["develop", "library"] = "develop",
+    ) -> dict[str, Any]:
+        return await self._run_history_step(
+            photo_id, is_undo=False, session_token=session_token, client_seq=client_seq, scope=scope
         )
 
     async def reanalyze_photo(self, photo_id: str, *, session_token: str = "") -> dict[str, Any]:
@@ -2363,12 +2810,13 @@ class OrchestratorService:
         }
 
     async def reset_photo(self, photo_id: str, *, session_token: str = "") -> dict[str, Any]:
-        _, key, store, entry = self._require_photo(photo_id)
+        proj, key, store, entry = self._require_photo(photo_id)
         session_epoch = self.sessions.require_active(key, session_token)
+        had_batch_redo = store.has_batch_redo()
         state, photo_rev = store.reset_photo(photo_id)
         self.queues.sync_photo_rev(key, photo_id, photo_rev)
         can_undo, can_redo = store.can_undo_redo(photo_id)
-        return await self._finish_history_step(
+        resp = await self._finish_history_step(
             key,
             entry,
             store,
@@ -2379,12 +2827,37 @@ class OrchestratorService:
             session_epoch,
             0,
         )
+        if had_batch_redo and not store.has_batch_redo():
+            resp["history_updates"] = store.history_meta_map([e.photo_id for e in proj.photos])
+        return resp
 
     def set_export_mark(self, photo_id: str, marked: bool, *, session_token: str = "") -> dict[str, Any]:
-        _, key, store, _ = self._require_photo(photo_id)
+        proj, key, store, _ = self._require_photo(photo_id)
         self.sessions.require_active(key, session_token)
         state = store.set_export_mark(photo_id, marked)
-        return {"state": _mask_exported_state(state)}
+        return {"state": _mask_exported_state(state), "tally": self._refresh_project_tally(proj, store)}
+
+    def batch_cull(
+        self, cull_status: str, target_ids: list[str], *, session_token: str = ""
+    ) -> dict[str, Any]:
+        proj, key, store = self._require_project()
+        self.sessions.require_active(key, session_token)
+        ids = [pid for pid in target_ids if pid in proj.by_id] if target_ids else [e.photo_id for e in proj.photos]
+        rows = store.set_cull_batch(ids, cull_status)
+        updated = [
+            {
+                "photo_id": pid,
+                "photo_rev": rev,
+                "state": _mask_exported_state(state),
+            }
+            for pid, state, rev in rows
+        ]
+        return {
+            "count": len(updated),
+            "updated": updated,
+            "cull_history": store.cull_undo_redo_meta(),
+            "tally": self._refresh_project_tally(proj, store),
+        }
 
     def batch_export_mark(
         self, marked: bool, target_ids: list[str], *, session_token: str = ""
@@ -2393,10 +2866,14 @@ class OrchestratorService:
         self.sessions.require_active(key, session_token)
         entries = [proj.by_id[pid] for pid in target_ids if pid in proj.by_id] if target_ids else proj.photos
         updated = []
+        any_changed = False
         for entry in entries:
+            prev_mark = store.get_state(entry.photo_id).marked_for_export
             state = store.set_export_mark(entry.photo_id, marked, persist=False)
+            if state.marked_for_export != prev_mark:
+                any_changed = True
             updated.append({"photo_id": entry.photo_id, "name": entry.rel_name, "state": _mask_exported_state(state)})
-        if entries:
+        if any_changed:
             store.flush_state()
         return {"count": len(updated), "updated": updated}
 
@@ -2418,7 +2895,7 @@ class OrchestratorService:
             updated = []
 
             def _apply_all() -> list[tuple[PhotoEntry, PhotoState, int]]:
-                rows: list[tuple[PhotoEntry, PhotoState, int]] = []
+                targets: list[tuple[str, EditParams]] = []
                 for entry in entries:
                     prev = store.get_state(entry.photo_id)
                     per_photo = clean_edits.model_copy(
@@ -2433,13 +2910,12 @@ class OrchestratorService:
                             "crop_aspect": prev.edits.crop_aspect,
                         }
                     )
-                    state, rev, _ = store.apply_edit(entry.photo_id, per_photo, commit_gesture=True, persist=False)
-                    rows.append((entry, state, rev))
-                if rows:
-                    store.flush_state()
-                return rows
+                    targets.append((entry.photo_id, per_photo))
+                applied = store.apply_batch(targets, label="Sync All")
+                return [(proj.by_id[pid], state, rev) for pid, state, rev in applied if pid in proj.by_id]
 
             applied_rows = await asyncio.to_thread(_apply_all)
+            history_updates = store.history_meta_map([e.photo_id for e in proj.photos])
             q_edge = self.settings.preview_quality_edge()
             for entry, state, rev in applied_rows:
                 self.queues.sync_photo_rev(key, entry.photo_id, rev)
@@ -2450,6 +2926,7 @@ class OrchestratorService:
                         "photo_rev": rev,
                         "state": _mask_exported_state(state),
                         "urls": self._photo_urls(entry, state.edits, q_edge=q_edge),
+                        **history_updates.get(entry.photo_id, {}),
                     }
                 )
                 if not store.is_quarantined(entry.photo_id):
@@ -2460,13 +2937,14 @@ class OrchestratorService:
                         edits=state.edits,
                         photo_rev=rev,
                         session_epoch=session_epoch,
-                        quality_edge=320,
+                        quality_edge=_THUMB_QUALITY_EDGE,
                     )
                     await self._submit_job(key, spec)
             seq_ok = True
         finally:
             self.sessions.end_client_seq(key, client_seq, succeeded=seq_ok)
-        return {"count": len(updated), "updated": updated}
+        tally = await asyncio.to_thread(self._refresh_project_tally, proj, store)
+        return {"count": len(updated), "updated": updated, "history_updates": history_updates, "tally": tally}
 
     async def reset_all(self, *, session_token: str = "") -> dict[str, Any]:
         proj, key, store = self._require_project()
@@ -2484,14 +2962,25 @@ class OrchestratorService:
                 for jid, item in list(batch.items.items()):
                     if item["status"] in ("queued", "running"):
                         await self._finish_export_item(key, batch.export_id, jid, status="cancelled", error="Project reset")
-        await asyncio.to_thread(store.reset_project, proj.project_id)
-        await asyncio.to_thread(self.preview_cache.delete_project, proj.project_id)
+        changed_rows = await asyncio.to_thread(
+            store.reset_all_edits,
+            [entry.photo_id for entry in proj.photos],
+            label="Reset All",
+        )
         for entry in proj.photos:
             self._last_errors.pop((proj.project_id, entry.photo_id), None)
-            self.queues.sync_photo_rev(key, entry.photo_id, 0)
+            if store.is_quarantined(entry.photo_id):
+                store.clear_quarantine(entry.photo_id)
+            self.queues.sync_photo_rev(key, entry.photo_id, store.get_photo_rev(entry.photo_id))
             self.supervisor.crash_tracker.clear_photo(key, entry.photo_id)
+        tally = await asyncio.to_thread(self._refresh_project_tally, proj, store)
         self._emit_project(key, "snapshot_resync", await self.build_snapshot_payload_async())
-        return {"reset_count": count}
+        return {
+            "reset_count": count,
+            "changed_count": len(changed_rows),
+            "history_updates": await asyncio.to_thread(store.history_meta_map, [e.photo_id for e in proj.photos]),
+            "tally": tally,
+        }
 
     # --- Cancellation ---
 
@@ -2561,6 +3050,9 @@ class OrchestratorService:
                 batch.status = "done"
             summary = batch.summary()
             await asyncio.to_thread(self.export_store.record_export, export_id, summary)
+            proj_obj = self._opened_projects.get(batch.project_id)
+            if proj_obj is not None:
+                await asyncio.to_thread(self._refresh_project_tally, proj_obj, self._state_store(batch.project_id))
             self._emit_project(key, "export_done", summary)
             self._prune_completed_exports()
         else:
@@ -2593,8 +3085,12 @@ class OrchestratorService:
                 if out_path.exists() and not out_path.is_dir():
                     raise ValueError(f"Export destination is not a directory: {raw_out_dir}")
                 out_root = str(out_path)
+                try:
+                    self.projects.set_project_export_dir(proj.project_id, out_root)
+                except Exception:
+                    pass
             else:
-                out_root = str(self.export_dir)
+                out_root = str(self.default_export_dir_for_project(proj))
         except (ValueError, OSError) as exc:
             raise ValueError(f"Invalid export directory: {_sanitize_error_message(str(exc))}") from exc
 
@@ -2607,6 +3103,7 @@ class OrchestratorService:
             quality=req.quality,
             max_edge=req.max_edge,
             out_dir=out_root,
+            color_space=req.color_space or "srgb",
         )
 
         # Pre-allocate destinations and populate ALL batch.items before submitting or failing any item,
@@ -2645,6 +3142,8 @@ class OrchestratorService:
         allocated_dests: list[Path] = []
         planned_specs: list[JobSpec] = []
         quarantined_job_ids: list[str] = []
+        skipped_up_to_date = 0
+        target_color_space = req.color_space or "srgb"
         try:
             for entry in targets:
                 if store.is_quarantined(entry.photo_id):
@@ -2669,7 +3168,31 @@ class OrchestratorService:
                     frozen_edits.stock_id,
                     req.format,
                     out_dir=out_root,
+                    overwrite=bool(req.overwrite),
                 )
+                if req.overwrite and dest.is_file():
+                    dest_norm = os.path.normcase(str(dest.resolve()))
+                    st_rec = store.get_state(entry.photo_id)
+                    is_up_to_date = False
+                    for exp_rec in st_rec.exports:
+                        raw_exp = (exp_rec.path or "").strip()
+                        if not raw_exp:
+                            continue
+                        exp_p = Path(raw_exp).expanduser()
+                        if not exp_p.is_absolute():
+                            exp_p = self.default_export_dir_for_project(proj) / exp_p
+                        if (
+                            os.path.normcase(str(exp_p.resolve())) == dest_norm
+                            and exp_rec.format == req.format
+                            and (exp_rec.color_space or "srgb") == target_color_space
+                            and int(exp_rec.photo_rev) >= int(rev)
+                        ):
+                            is_up_to_date = True
+                            break
+                    if is_up_to_date:
+                        self.export_store.release_reservation(dest)
+                        skipped_up_to_date += 1
+                        continue
                 allocated_dests.append(dest)
                 spec = self._make_job_spec(
                     entry=entry,
@@ -2706,6 +3229,19 @@ class OrchestratorService:
                     pass
             raise ValueError(f"Invalid export destination: {_sanitize_error_message(str(exc))}") from exc
 
+        if not planned_specs and not quarantined_job_ids and skipped_up_to_date > 0:
+            return {
+                "export_id": export_id,
+                "status": "done",
+                "total": 0,
+                "done": 0,
+                "succeeded": 0,
+                "failed": 0,
+                "cancelled": 0,
+                "skipped_up_to_date": skipped_up_to_date,
+                "items": [],
+            }
+
         self._exports[export_id] = batch
         deferred_failures: list[tuple[str, str]] = [
             (qid, "Photo is quarantined after repeated worker crashes") for qid in quarantined_job_ids
@@ -2720,10 +3256,13 @@ class OrchestratorService:
                 await self._finish_export_item(key, export_id, jid, status="failed", error=err)
         else:
             summary = batch.summary()
+            summary["skipped_up_to_date"] = skipped_up_to_date
             await asyncio.to_thread(self.export_store.record_export, export_id, summary)
             self._emit_project(key, "export_progress", summary)
 
-        return batch.summary()
+        final_summary = batch.summary()
+        final_summary["skipped_up_to_date"] = skipped_up_to_date
+        return final_summary
 
     def get_export_status(self, export_id: str) -> dict[str, Any]:
         batch = self._exports.get(export_id)
@@ -2839,7 +3378,7 @@ class OrchestratorService:
         else:
             return None
         edits = store.snapshot_edits(photo_id)
-        q_edge = 320 if job_kind == "thumb" else (640 if job_kind == "switching_preview" else self.settings.preview_quality_edge())
+        q_edge = _THUMB_QUALITY_EDGE if job_kind == "thumb" else (640 if job_kind == "switching_preview" else self.settings.preview_quality_edge())
         exact = self._job_cache_key(entry, job_kind, edits, quality_edge=q_edge, apply_crop=apply_crop)
         if self.preview_cache.exists(exact):
             return exact
@@ -2869,7 +3408,7 @@ class OrchestratorService:
                 edits=edits,
                 photo_rev=rev,
                 session_epoch=session_epoch,
-                quality_edge=320,
+                quality_edge=_THUMB_QUALITY_EDGE,
             )
         elif kind == "switching":
             spec = self._make_job_spec(
@@ -2904,7 +3443,7 @@ class OrchestratorService:
             )
             job_id = await self._submit_job(key, spec)
             if not prefetch and not store.is_quarantined(photo_id) and store.get_photo_rev(photo_id) == rev:
-                thumb_ck = self._job_cache_key(entry, "thumb", edits, quality_edge=320)
+                thumb_ck = self._job_cache_key(entry, "thumb", edits, quality_edge=_THUMB_QUALITY_EDGE)
                 if not self.preview_cache.exists(thumb_ck):
                     thumb_spec = self._make_job_spec(
                         entry=entry,
@@ -2913,7 +3452,7 @@ class OrchestratorService:
                         edits=edits,
                         photo_rev=rev,
                         session_epoch=session_epoch,
-                        quality_edge=320,
+                        quality_edge=_THUMB_QUALITY_EDGE,
                     )
                     await self._submit_job(key, thumb_spec)
             return job_id
@@ -2929,7 +3468,7 @@ class OrchestratorService:
             )
             job_id = await self._submit_job(key, spec)
             if not prefetch and not store.is_quarantined(photo_id) and store.get_photo_rev(photo_id) == rev:
-                thumb_ck = self._job_cache_key(entry, "thumb", edits, quality_edge=320)
+                thumb_ck = self._job_cache_key(entry, "thumb", edits, quality_edge=_THUMB_QUALITY_EDGE)
                 if not self.preview_cache.exists(thumb_ck):
                     thumb_spec = self._make_job_spec(
                         entry=entry,
@@ -2938,7 +3477,7 @@ class OrchestratorService:
                         edits=edits,
                         photo_rev=rev,
                         session_epoch=session_epoch,
-                        quality_edge=320,
+                        quality_edge=_THUMB_QUALITY_EDGE,
                     )
                     await self._submit_job(key, thumb_spec)
             return job_id

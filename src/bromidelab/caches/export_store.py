@@ -131,6 +131,7 @@ class ExportOutputStore:
         stock_id: str,
         fmt: str,
         out_dir: str | None = None,
+        overwrite: bool = False,
     ) -> Path:
         """Return a collision-safe export path and reserve it against concurrent exports."""
         safe_stem = _sanitize_component(stem, "export", max_len=120)
@@ -156,7 +157,7 @@ class ExportOutputStore:
             candidate = target_dir / f"{safe_stem}_{safe_stock}.{ext}"
             counter = 1
             while (
-                candidate.exists()
+                (not overwrite and candidate.exists())
                 or os.path.normcase(str(candidate)) in self._reserved
             ):
                 candidate = target_dir / f"{safe_stem}_{safe_stock}_{counter}.{ext}"

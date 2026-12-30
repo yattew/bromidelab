@@ -504,6 +504,7 @@ class ExportStartRequest(BaseModel):
     color_space: Literal["srgb", "display_p3", "adobe_rgb"] = "srgb"
     include_metadata: bool | None = None
     metadata_options: ExportMetadataOptions | None = None
+    overwrite: bool = False
 
 
 @dataclass(frozen=True, slots=True)

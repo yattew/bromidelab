@@ -794,9 +794,9 @@ def _encode_thumb_jpeg(im: Image.Image, edge: int) -> bytes:
             if oriented is not im:
                 oriented.close()
         try:
-            rgb.thumbnail((edge, edge), Image.Resampling.BILINEAR)
+            rgb.thumbnail((edge, edge), Image.Resampling.LANCZOS)
             buf = io.BytesIO()
-            rgb.save(buf, format="JPEG", quality=80)
+            rgb.save(buf, format="JPEG", quality=86)
             return buf.getvalue()
         finally:
             rgb.close()
@@ -813,7 +813,7 @@ _LIBRAW_FLIP_TO_PIL = {
 }
 
 
-def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) -> bytes:
+def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 768) -> bytes:
     """Extract an EXIF-transposed JPEG thumbnail rapidly without full RAW demosaicing."""
     path = Path(source_path)
     edge = max(32, int(max_edge))
@@ -830,6 +830,10 @@ def extract_fast_thumb_bytes(source_path: str | Path, *, max_edge: int = 280) ->
                 elif thumb.format == rawpy.ThumbFormat.BITMAP:
                     im = Image.fromarray(thumb.data)
                     needs_flip = True
+                if im is not None:
+                    if max(im.size) < min(edge, 480):
+                        im.close()
+                        im = None
                 if im is not None:
                     try:
                         if needs_flip and flip in _LIBRAW_FLIP_TO_PIL:

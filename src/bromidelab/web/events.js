@@ -16,6 +16,7 @@ const SSE_EVENTS = [
   "backpressure",
   "worker_recovered",
   "photo_quarantined",
+  "meta_index_progress",
   "session_revoked",
 ];
 

@@ -55,6 +55,7 @@ const windows = createWindowManager({
   BrowserWindow,
   Menu,
   dialog,
+  shell,
   isQuitting: () => isQuitting,
 });
 

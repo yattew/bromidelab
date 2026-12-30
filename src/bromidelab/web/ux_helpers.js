@@ -13,8 +13,8 @@ export const SHORTCUT_REGISTRY = [
   { id: "open_settings", label: "Open Studio Settings", defaultCombo: "Mod+,", category: "General" },
   { id: "undo", label: "Undo", defaultCombo: "Mod+Z", category: "Edit" },
   { id: "redo", label: "Redo", defaultCombo: "Mod+Shift+Z", category: "Edit" },
-  { id: "copy_edits", label: "Copy Develop Settings", defaultCombo: "Mod+C", category: "Edit" },
-  { id: "paste_edits", label: "Paste Develop Settings", defaultCombo: "Mod+V", category: "Edit" },
+  { id: "copy_edits", label: "Copy Developer Settings", defaultCombo: "Mod+C", category: "Edit" },
+  { id: "paste_edits", label: "Paste Developer Settings", defaultCombo: "Mod+V", category: "Edit" },
   { id: "prev_photo", label: "Previous Photo", defaultCombo: "ArrowLeft", category: "Navigate" },
   { id: "next_photo", label: "Next Photo", defaultCombo: "ArrowRight", category: "Navigate" },
   { id: "mark_export", label: "Toggle Mark for Export", defaultCombo: "M", category: "Navigate" },
@@ -30,6 +30,8 @@ export const SHORTCUT_REGISTRY = [
 export const MOUSE_GESTURES = [
   ["Pinch / Ctrl+Wheel", "Zoom toward cursor"],
   ["Drag zoomed photo", "Pan viewport"],
+  ["Double-click Library card", "Toggle Picked (disabled on Exported tab)"],
+  ["Double-click Developer filmstrip card", "Toggle Marked for Export"],
   ["Double-click slider label/value", "Reset slider to default"],
   ["Click slider value readout", "Type exact numeric value"],
   ["Shift + Drag Straighten ruler", "Fine 0.1° adjustment"],
@@ -155,7 +157,7 @@ export const SETTINGS_TREE_GROUPS = [
       "border_stamp_enabled", "border_stamp_timestamp", "border_stamp_location",
       "border_stamp_camera", "border_stamp_emulsion", "border_stamp_filename",
       "border_stamp_custom", "border_stamp_position", "border_stamp_size", "border_stamp_color",
-      "border_stamp_font", "border_stamp_style", "border_stamp_tracking",
+      "border_stamp_font", "border_stamp_date_format", "border_stamp_style", "border_stamp_tracking",
     ],
   },
   {

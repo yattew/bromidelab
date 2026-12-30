@@ -171,6 +171,14 @@ class EditParams(BaseModel):
     border_color: str = "#ffffff"
     border_stamp_enabled: bool = False
     border_stamp_timestamp: bool = True
+    border_stamp_date_format: Literal[
+        "d_month_yyyy",
+        "month_d_yyyy",
+        "d_mon_yyyy",
+        "yyyy_mm_dd",
+        "dd_mm_yyyy",
+        "mm_dd_yyyy",
+    ] = "d_month_yyyy"
     border_stamp_location: bool = False
     border_stamp_camera: bool = False
     border_stamp_emulsion: bool = False
@@ -258,6 +266,18 @@ class EditParams(BaseModel):
         valid_fonts = {"mono", "sans", "serif", "typewriter"}
         raw_font = data.get("border_stamp_font")
         data["border_stamp_font"] = raw_font if isinstance(raw_font, str) and raw_font in valid_fonts else "mono"
+        valid_date_formats = {
+            "d_month_yyyy",
+            "month_d_yyyy",
+            "d_mon_yyyy",
+            "yyyy_mm_dd",
+            "dd_mm_yyyy",
+            "mm_dd_yyyy",
+        }
+        raw_dfmt = data.get("border_stamp_date_format")
+        data["border_stamp_date_format"] = (
+            raw_dfmt if isinstance(raw_dfmt, str) and raw_dfmt in valid_date_formats else "d_month_yyyy"
+        )
         valid_styles = {"regular", "bold", "italic", "bold_italic"}
         raw_style = data.get("border_stamp_style")
         data["border_stamp_style"] = (
@@ -294,6 +314,7 @@ class EditParams(BaseModel):
             "border_stamp_custom",
             "border_stamp_position",
             "border_stamp_font",
+            "border_stamp_date_format",
             "border_stamp_style",
             "border_linked",
             "border_stamp_enabled",
@@ -392,8 +413,20 @@ class EditParams(BaseModel):
         return cls.model_validate(data)
 
 
+class ExportRecord(BaseModel):
+    """Tracks a completed export artifact and the photo_rev it was rendered from."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    path: str
+    format: str = "jpeg"
+    color_space: str = "srgb"
+    exported_at: str = ""
+    photo_rev: int = Field(default=0, ge=0)
+
+
 class PhotoState(BaseModel):
-    """Persisted per-photo develop state and export metadata."""
+    """Persisted per-photo develop state, cull status, and export metadata."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -401,3 +434,5 @@ class PhotoState(BaseModel):
     last_render_ms: float | None = None
     exported_file: str | None = None
     marked_for_export: bool = False
+    cull_status: Literal["unflagged", "picked", "rejected"] = "unflagged"
+    exports: list[ExportRecord] = Field(default_factory=list)

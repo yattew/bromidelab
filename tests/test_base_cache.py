@@ -13,7 +13,7 @@ import numpy as np
 
 from bromidelab.adapters.base_cache import BaseFrameDiskCache, compute_demosaic_tag
 from bromidelab.caches.state_store import ProjectStateStore
-from bromidelab.contracts import ComputeProfile, JobSpec, SourceFingerprint
+from bromidelab.contracts import ComputeProfile, EditParams, JobSpec, SourceFingerprint
 from bromidelab.pipeline.context import CancelToken, DecodedSource
 from bromidelab.workers.export_worker import ExportWorkerApp
 from bromidelab.workers.frame_cache import FrameCache
@@ -558,11 +558,17 @@ class TestStateStoreExportMark(unittest.TestCase):
     def test_set_export_mark_persists_only_on_change(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             store = ProjectStateStore(Path(td), project_id="proj1")
+            store.set_cull_batch(["p1", "p2"], "picked")
             with mock.patch.object(
                 store, "_persist_state_locked", wraps=store._persist_state_locked
             ) as persist_spy:
                 st1 = store.set_export_mark("p1", True)
                 self.assertTrue(st1.marked_for_export)
+                self.assertEqual(persist_spy.call_count, 1)
+
+                # Unpicked photos cannot be marked for export.
+                st_unpicked = store.set_export_mark("p3", True)
+                self.assertFalse(st_unpicked.marked_for_export)
                 self.assertEqual(persist_spy.call_count, 1)
 
                 # Repeating the same value must not trigger another write.
@@ -584,6 +590,151 @@ class TestStateStoreExportMark(unittest.TestCase):
             reloaded = ProjectStateStore(Path(td), project_id="proj1")
             self.assertFalse(reloaded.get_state("p1").marked_for_export)
             self.assertTrue(reloaded.get_state("p2").marked_for_export)
+
+
+class TestStateStoreBatchUndoRedo(unittest.TestCase):
+    def test_sync_all_undo_redo_from_unchanged_source_photo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = ProjectStateStore(Path(td), project_id="proj1")
+            store.apply_edit("p1", EditParams(exposure_ev=1.25, contrast=20.0))
+            rows = store.apply_batch(
+                [
+                    ("p1", EditParams(exposure_ev=1.25, contrast=20.0)),
+                    ("p2", EditParams(exposure_ev=1.25, contrast=20.0)),
+                    ("p3", EditParams(exposure_ev=1.25, contrast=20.0)),
+                ],
+                label="Sync All",
+            )
+            self.assertEqual([r[0] for r in rows], ["p2", "p3"])
+            self.assertEqual(store.undo_redo_labels("p1"), ("Sync All", None))
+            self.assertEqual(store.can_undo_redo("p1"), (True, False))
+
+            # Undo triggered while viewing unchanged source photo p1 reverts p2 & p3 only.
+            res = store.undo_step("p1")
+            self.assertTrue(res.is_batch)
+            self.assertEqual(res.batch_label, "Sync All")
+            self.assertFalse(res.active_changed)
+            self.assertEqual({r[0] for r in res.changed}, {"p2", "p3"})
+            self.assertEqual(store.get_state("p1").edits.exposure_ev, 1.25)
+            self.assertEqual(store.get_state("p2").edits.exposure_ev, 0.0)
+            self.assertEqual(store.get_state("p3").edits.contrast, 0.0)
+            self.assertEqual(store.undo_redo_labels("p1"), ("Exposure, Contrast", "Sync All"))
+
+            # Redo re-applies Sync All to p2 & p3.
+            rres = store.redo_step("p1")
+            self.assertTrue(rres.is_batch)
+            self.assertEqual(rres.batch_label, "Sync All")
+            self.assertFalse(rres.active_changed)
+            self.assertEqual(store.get_state("p2").edits.exposure_ev, 1.25)
+            self.assertEqual(store.get_state("p3").edits.contrast, 20.0)
+
+    def test_reset_all_undo_redo_preserves_marks_telemetry_and_monotonic_rev(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = ProjectStateStore(Path(td), project_id="proj1")
+            store.apply_edit("p1", EditParams(exposure_ev=0.75))
+            store.apply_edit("p2", EditParams(saturation=-30.0))
+            store.set_cull_batch(["p1"], "picked")
+            store.set_export_mark("p1", True)
+            tel = make_analysis(100, 80).telemetry.model_copy(update={"iso": 800})
+            store.save_telemetry("p1", tel)
+            rev_before = store.get_photo_rev("p1")
+
+            rows = store.reset_all_edits(["p1", "p2", "p3"], label="Reset All")
+            self.assertEqual({r[0] for r in rows}, {"p1", "p2"})
+            rev_after_reset = store.get_photo_rev("p1")
+            self.assertGreater(rev_after_reset, rev_before)
+            self.assertEqual(store.get_state("p1").edits.exposure_ev, 0.0)
+            self.assertEqual(store.get_state("p2").edits.saturation, 0.0)
+            self.assertTrue(store.get_state("p1").marked_for_export)
+            self.assertEqual(store.load_telemetry("p1").iso, 800)
+            self.assertEqual(store.undo_redo_labels("p3"), ("Reset All", None))
+
+            # Undo across reload verifies batch_history.json persistence.
+            reloaded = ProjectStateStore(Path(td), project_id="proj1")
+            self.assertEqual(reloaded.undo_redo_labels("p1"), ("Reset All", None))
+            ures = reloaded.undo_step("p1")
+            self.assertTrue(ures.is_batch)
+            self.assertTrue(ures.active_changed)
+            self.assertGreater(reloaded.get_photo_rev("p1"), rev_after_reset)
+            self.assertEqual(reloaded.get_state("p1").edits.exposure_ev, 0.75)
+            self.assertEqual(reloaded.get_state("p2").edits.saturation, -30.0)
+            self.assertTrue(reloaded.get_state("p1").marked_for_export)
+            self.assertEqual(reloaded.undo_redo_labels("p1"), ("Exposure", "Reset All"))
+
+            # New edit after Undo of Reset All clears batch redo.
+            self.assertTrue(reloaded.has_batch_redo())
+            reloaded.apply_edit("p1", EditParams(exposure_ev=1.5))
+            self.assertFalse(reloaded.has_batch_redo())
+            self.assertEqual(reloaded.can_undo_redo("p2"), (True, False))
+
+    def test_interleaved_ordering_and_conflict_safe_partial_batch_undo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = ProjectStateStore(Path(td), project_id="proj1")
+            store.apply_edit("p1", EditParams(exposure_ev=1.0))
+            store.apply_batch(
+                [
+                    ("p1", EditParams(exposure_ev=1.0, contrast=25.0)),
+                    ("p2", EditParams(contrast=25.0)),
+                    ("p3", EditParams(contrast=25.0)),
+                ],
+                label="Sync All",
+            )
+            store.apply_edit("p2", EditParams(contrast=25.0, vibrance=15.0))
+
+            # Undo on p2 pops p2's vibrance first, then Sync All, leaving p1's exposure intact.
+            s1 = store.undo_step("p2")
+            self.assertFalse(s1.is_batch)
+            self.assertEqual(store.get_state("p2").edits.vibrance, 0.0)
+            self.assertEqual(store.get_state("p2").edits.contrast, 25.0)
+
+            s2 = store.undo_step("p2")
+            self.assertTrue(s2.is_batch)
+            self.assertEqual(store.get_state("p1").edits.exposure_ev, 1.0)
+            self.assertEqual(store.get_state("p1").edits.contrast, 0.0)
+            self.assertEqual(store.get_state("p2").edits.contrast, 0.0)
+            self.assertEqual(store.get_state("p3").edits.contrast, 0.0)
+
+            # Undo on p1 now pops p1's earlier exposure edit; redo walks forward in reverse order.
+            s3 = store.undo_step("p1")
+            self.assertFalse(s3.is_batch)
+            self.assertEqual(store.get_state("p1").edits.exposure_ev, 0.0)
+            r1 = store.redo_step("p1")
+            self.assertFalse(r1.is_batch)
+            self.assertEqual(store.get_state("p1").edits.exposure_ev, 1.0)
+            r2 = store.redo_step("p1")
+            self.assertTrue(r2.is_batch)
+            self.assertEqual(store.get_state("p2").edits.contrast, 25.0)
+
+            # Overwrite p2's contrast after Sync All; undo from p3 skips p2 so p2 is not clobbered.
+            store.apply_edit("p2", EditParams(contrast=50.0))
+            s4 = store.undo_step("p3")
+            self.assertTrue(s4.is_batch)
+            self.assertEqual(store.get_state("p2").edits.contrast, 50.0)
+            self.assertEqual(store.get_state("p3").edits.contrast, 0.0)
+
+    def test_noop_batch_does_not_push_undo_entry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = ProjectStateStore(Path(td), project_id="proj1")
+            self.assertEqual(store.reset_all_edits(["p1", "p2"], label="Reset All"), [])
+            self.assertEqual(store.can_undo_redo("p1"), (False, False))
+            self.assertEqual(store.apply_batch([("p1", EditParams())], label="Sync All"), [])
+            self.assertEqual(store.can_undo_redo("p1"), (False, False))
+
+    def test_restart_preserves_batch_order_over_prior_photo_history(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            s1 = ProjectStateStore(Path(td), project_id="proj1")
+            s1.apply_edit("p1", EditParams(exposure_ev=2.0))
+
+            s2 = ProjectStateStore(Path(td), project_id="proj1")
+            s2.apply_batch(
+                [("p1", EditParams(exposure_ev=2.0)), ("p2", EditParams(exposure_ev=2.0))],
+                label="Sync All",
+            )
+            self.assertEqual(s2.undo_redo_labels("p1"), ("Sync All", None))
+            res = s2.undo_step("p1")
+            self.assertTrue(res.is_batch)
+            self.assertEqual(s2.get_state("p2").edits.exposure_ev, 0.0)
+            self.assertEqual(s2.get_state("p1").edits.exposure_ev, 2.0)
 
 
 if __name__ == "__main__":

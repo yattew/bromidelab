@@ -45,6 +45,8 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     projectName: "",
     rawDir: "",
     exportDir: "out/ui",
+    sources: [],
+    tally: null,
     hasActiveProject: false,
     customThemesDir: ".cache/ui/themes",
     capabilities: {},
@@ -63,6 +65,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     activeRenderJobId: null,
     /** @type {Map<string, { can_undo: boolean, can_redo: boolean }>} */
     undoMeta: new Map(),
+    cullHistory: { can_undo: false, can_redo: false, undo_label: null, redo_label: null },
     /** @type {Map<string, number>} */
     perPhotoSeq: new Map(),
     globalSeq: 0,
@@ -105,9 +108,22 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     return slot;
   }
 
+  let cachedPhotosRef = null;
+  let cachedPhotosLen = -1;
+  /** @type {Map<string, any>} */
+  let cachedPhotoMap = new Map();
+
   function photoById(photoId) {
     if (!photoId) return null;
-    return state.photos.find((p) => p.photo_id === photoId) || null;
+    if (cachedPhotosRef !== state.photos || cachedPhotosLen !== state.photos.length) {
+      cachedPhotosRef = state.photos;
+      cachedPhotosLen = state.photos.length;
+      cachedPhotoMap = new Map();
+      for (const p of state.photos) {
+        if (p && p.photo_id) cachedPhotoMap.set(p.photo_id, p);
+      }
+    }
+    return cachedPhotoMap.get(photoId) || null;
   }
 
   function activePhoto() {
@@ -124,7 +140,9 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
   }
 
   function getMarkedPhotos() {
-    return state.photos.filter((p) => p.state && p.state.marked_for_export);
+    return state.photos.filter(
+      (p) => Boolean(p.state && p.state.marked_for_export && p.state.cull_status === "picked")
+    );
   }
 
   function nextSeq(photoId) {
@@ -148,6 +166,32 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
       redo_label: redoLabel !== undefined ? redoLabel : (prev?.redo_label ?? null),
     });
     if (onUndoChange) onUndoChange(photoId);
+  }
+
+  function applyHistoryUpdates(historyUpdates) {
+    if (!historyUpdates || typeof historyUpdates !== "object") return;
+    let touchedActive = false;
+    for (const [pid, meta] of Object.entries(historyUpdates)) {
+      if (!meta || typeof meta !== "object") continue;
+      state.undoMeta.set(pid, {
+        can_undo: Boolean(meta.can_undo),
+        can_redo: Boolean(meta.can_redo),
+        undo_label: meta.undo_label ?? null,
+        redo_label: meta.redo_label ?? null,
+      });
+      if (pid === state.activePhotoId) touchedActive = true;
+    }
+    if (touchedActive && onUndoChange) onUndoChange(state.activePhotoId);
+  }
+
+  function setCullHistory(meta) {
+    state.cullHistory = {
+      can_undo: Boolean(meta?.can_undo),
+      can_redo: Boolean(meta?.can_redo),
+      undo_label: meta?.undo_label ?? null,
+      redo_label: meta?.redo_label ?? null,
+    };
+    if (onUndoChange) onUndoChange(state.activePhotoId);
   }
 
   /* ---- User-Observed Action Settle Timer (click -> final settled state) ---- */
@@ -409,12 +453,16 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
                 serverState: slot.dirty ? null : (resp.state || null),
                 clearMissingKeys: !slot.dirty && resp.urls ? ["edited", "edited_uncropped", "switching"] : null,
               });
-              if (typeof resp.can_undo === "boolean" || typeof resp.can_redo === "boolean") {
+              if (resp.history_updates) {
+                applyHistoryUpdates(resp.history_updates);
+              } else if (typeof resp.can_undo === "boolean" || typeof resp.can_redo === "boolean") {
                 const cur = getUndoMeta(photoId);
                 setUndoMeta(
                   photoId,
                   typeof resp.can_undo === "boolean" ? resp.can_undo : cur.can_undo,
-                  typeof resp.can_redo === "boolean" ? resp.can_redo : cur.can_redo
+                  typeof resp.can_redo === "boolean" ? resp.can_redo : cur.can_redo,
+                  resp.undo_label !== undefined ? resp.undo_label : cur.undo_label,
+                  resp.redo_label !== undefined ? resp.redo_label : cur.redo_label
                 );
               } else if (commit) {
                 setUndoMeta(photoId, true, false);
@@ -493,32 +541,63 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     return state.lastAckedSeq;
   }
 
-  async function runHistoryOp(photoId, apiFn, busyLabel, flagKey) {
-    if (!photoId) return null;
-    const reqActionSeq = startAction(photoId, ["sync-state"]);
-    await flushPendingEdits(photoId);
-    const seq = nextSeq(photoId);
+  async function runHistoryOp(photoId, apiFn, busyLabel, flagKey, { scope = "develop" } = {}) {
+    const isLib = scope === "library";
+    const targetId = photoId || state.photos[0]?.photo_id;
+    if (!targetId) return null;
+    if (isLib) {
+      setFgBusy("sync-state", busyLabel);
+      try {
+        const resp = await apiFn(targetId, {
+          session_token: state.sessionToken,
+          client_seq: 0,
+          scope: "library",
+        });
+        if (resp?.cull_history) setCullHistory(resp.cull_history);
+        if (resp && onPhotoUpdated) onPhotoUpdated(targetId, { resp, [flagKey]: true, actionSeq });
+        return resp;
+      } catch (err) {
+        if (err && err.isConflict) {
+          state.sessionConflict = { message: err.message, reason: "conflict" };
+          if (onConflict) onConflict(state.sessionConflict);
+        }
+        throw err;
+      } finally {
+        clearFgBusy("sync-state");
+      }
+    }
+    const reqActionSeq = startAction(targetId, ["sync-state"]);
+    await flushPendingEdits(targetId);
+    const seq = nextSeq(targetId);
     setFgBusy("sync-state", busyLabel);
     try {
-      const resp = await apiFn(photoId, {
+      const resp = await apiFn(targetId, {
         session_token: state.sessionToken,
         client_seq: seq,
+        scope: "develop",
       });
       if (resp) {
         recordAckedSeq(seq);
-        if (reqActionSeq === actionSeq && resp.job_id && !hasFinishedRenderJob(resp.job_id)) {
-          state.activeRenderJobId = resp.job_id;
-          setFgBusy("render", "Rendering…");
-          beginActionWork("render", reqActionSeq);
+        const batchNoopActive = Boolean(resp.is_batch && (resp.is_cull_only || !resp.active_changed));
+        if (!batchNoopActive) {
+          if (reqActionSeq === actionSeq && resp.job_id && !hasFinishedRenderJob(resp.job_id)) {
+            state.activeRenderJobId = resp.job_id;
+            setFgBusy("render", "Rendering…");
+            beginActionWork("render", reqActionSeq);
+          }
+          applyPhotoRevUpdate(targetId, {
+            photoRev: Number.isFinite(resp.photo_rev) ? resp.photo_rev : null,
+            urls: resp.urls || null,
+            serverState: resp.state || null,
+            clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
+          });
         }
-        applyPhotoRevUpdate(photoId, {
-          photoRev: Number.isFinite(resp.photo_rev) ? resp.photo_rev : null,
-          urls: resp.urls || null,
-          serverState: resp.state || null,
-          clearMissingKeys: ["edited", "edited_uncropped", "switching", "thumb", "original", "original_uncropped"],
-        });
-        setUndoMeta(photoId, resp.can_undo, resp.can_redo, resp.undo_label, resp.redo_label);
-        if (onPhotoUpdated) onPhotoUpdated(photoId, { resp, [flagKey]: true, actionSeq: reqActionSeq });
+        if (resp.history_updates) {
+          applyHistoryUpdates(resp.history_updates);
+        } else {
+          setUndoMeta(targetId, resp.can_undo, resp.can_redo, resp.undo_label, resp.redo_label);
+        }
+        if (onPhotoUpdated) onPhotoUpdated(targetId, { resp, [flagKey]: true, actionSeq: reqActionSeq });
       }
       return resp;
     } catch (err) {
@@ -534,8 +613,8 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     }
   }
 
-  const undo = (photoId) => runHistoryOp(photoId, api.undoPhoto, "Undoing…", "fromUndo");
-  const redo = (photoId) => runHistoryOp(photoId, api.redoPhoto, "Redoing…", "fromRedo");
+  const undo = (photoId, opts) => runHistoryOp(photoId, api.undoPhoto, "Undoing…", "fromUndo", opts);
+  const redo = (photoId, opts) => runHistoryOp(photoId, api.redoPhoto, "Redoing…", "fromRedo", opts);
 
   function resetProjectRuntimeState() {
     for (const slot of pushSlots.values()) {
@@ -543,6 +622,7 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     }
     pushSlots.clear();
     state.undoMeta.clear();
+    state.cullHistory = { can_undo: false, can_redo: false, undo_label: null, redo_label: null };
     state.perPhotoSeq.clear();
     state.globalSeq = 0;
     state.lastAckedSeq = 0;
@@ -568,6 +648,8 @@ export function createStore({ onActivityChange, onPhotoUpdated, onUndoChange, on
     recordAckedSeq,
     getUndoMeta,
     setUndoMeta,
+    setCullHistory,
+    applyHistoryUpdates,
     setFgBusy,
     clearFgBusy,
     setBgBusy,

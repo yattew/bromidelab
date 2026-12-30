@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
@@ -75,17 +75,41 @@ class PhotoEntry:
     source_fp: SourceFingerprint
     is_raw: bool
     ext: str
+    source_id: str = "primary"
+    source_label: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class OpenedProject:
-    """Snapshot of an opened/validated project directory."""
+    """Snapshot of an opened/validated project directory (with optional extra linked sources)."""
 
     project_id: str
     name: str
     folder_path: str
     photos: list[PhotoEntry]
     by_id: dict[str, PhotoEntry]
+    sources: list[dict[str, Any]] = field(default_factory=list)
+    export_dir: str | None = None
+
+
+def _first_supported_image(folder: Path) -> str | None:
+    try:
+        with os.scandir(folder) as it:
+            for de in it:
+                name = de.name
+                if name.startswith("."):
+                    continue
+                dot = name.rfind(".")
+                if dot <= 0 or name[dot:].lower() not in ALLOWED_IMAGE_EXTENSIONS:
+                    continue
+                try:
+                    if de.is_file(follow_symlinks=False):
+                        return name
+                except OSError:
+                    continue
+    except OSError:
+        return None
+    return None
 
 
 def list_supported_images(folder: Path) -> list[Path]:
@@ -169,19 +193,48 @@ class ProjectRegistry:
         self._picker_disk_writes: int = 0
         self._seed_if_missing()
 
+    @staticmethod
+    def _ensure_added_at(items: list[dict[str, Any]]) -> bool:
+        valid = [
+            float(x["added_at"])
+            for x in items
+            if isinstance(x.get("added_at"), (int, float)) and not isinstance(x.get("added_at"), bool)
+        ]
+        if len(valid) == len(items):
+            return False
+        base = (min(valid) - 1.0) if valid else time.time()
+        last: float | None = None
+        for idx, entry in enumerate(items):
+            val = entry.get("added_at")
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                last = float(val)
+                continue
+            entry["added_at"] = (base - float(idx)) if last is None else (last - 1e-6)
+            last = float(entry["added_at"])
+        return True
+
     def _load_entries_locked(self) -> list[dict[str, Any]]:
         if not self.projects_file.exists():
             return []
         try:
             raw = json.loads(self.projects_file.read_text(encoding="utf-8"))
             if isinstance(raw, list):
-                return [x for x in raw if isinstance(x, dict) and isinstance(x.get("path"), str)]
+                items = [x for x in raw if isinstance(x, dict) and isinstance(x.get("path"), str)]
+                if self._ensure_added_at(items):
+                    self._save_entries_locked(items)
+                return items
+            raise ValueError("projects.json root is not a list")
         except Exception as exc:
-            logger.warning("Failed to parse %s: %s", self.projects_file, exc)
+            corrupt = self.projects_file.with_name(f"projects.json.corrupt.{int(time.time())}")
+            try:
+                os.replace(self.projects_file, corrupt)
+            except OSError:
+                pass
+            logger.warning("Quarantined corrupt %s to %s: %s", self.projects_file, corrupt, exc)
         return []
 
     def _save_entries_locked(self, items: list[dict[str, Any]]) -> None:
-        atomic_write_json(self.projects_file, items[:MAX_RECENT_PROJECTS])
+        atomic_write_json(self.projects_file, items[-MAX_RECENT_PROJECTS:])
 
     def _seed_if_missing(self) -> None:
         with self._lock:
@@ -194,12 +247,14 @@ class ProjectRegistry:
                 and list_supported_images(self._seed_sample_dir)
             ):
                 resolved = self._seed_sample_dir.expanduser().resolve()
+                now = time.time()
                 initial.append(
                     {
                         "project_id": make_project_id(resolved),
                         "path": str(resolved),
                         "name": resolved.name,
-                        "last_opened": time.time(),
+                        "added_at": now,
+                        "last_opened": now,
                     }
                 )
             self._save_entries_locked(initial)
@@ -212,21 +267,104 @@ class ProjectRegistry:
         except Exception:
             return raw_str
 
-    def _record_project(self, resolved_dir: Path, project_id: str) -> None:
+    def _find_entry_locked(self, items: list[dict[str, Any]], key_or_path: str) -> dict[str, Any] | None:
+        resolved_str = self._resolve_path_str(key_or_path)
+        for x in items:
+            if x.get("project_id") == key_or_path or x.get("path") == key_or_path:
+                return x
+            if self._resolve_path_str(x["path"]) == resolved_str:
+                return x
+        return None
+
+    def _record_project(self, resolved_dir: Path, project_id: str) -> dict[str, Any]:
         target = str(resolved_dir)
+        now = time.time()
         with self._lock:
             items = self._load_entries_locked()
-            filtered = [x for x in items if self._resolve_path_str(x["path"]) != target]
-            filtered.insert(
-                0,
-                {
-                    "project_id": project_id,
-                    "path": target,
-                    "name": resolved_dir.name or target,
-                    "last_opened": time.time(),
-                },
+            existing = self._find_entry_locked(items, project_id) or self._find_entry_locked(items, target)
+            if existing is not None:
+                existing_idx = next(i for i, x in enumerate(items) if x is existing)
+                merged: dict[str, Any] = dict(existing)
+                merged["project_id"] = project_id
+                merged["path"] = target
+                merged["name"] = resolved_dir.name or target
+                merged["last_opened"] = now
+                merged.pop("source_dirs", None)
+                items[existing_idx] = merged
+                deduped = [
+                    x
+                    for i, x in enumerate(items)
+                    if i == existing_idx
+                    or (x.get("project_id") != project_id and self._resolve_path_str(x["path"]) != target)
+                ]
+                self._save_entries_locked(deduped)
+                return dict(merged)
+
+            max_added = max(
+                (
+                    float(x["added_at"])
+                    for x in items
+                    if isinstance(x.get("added_at"), (int, float)) and not isinstance(x.get("added_at"), bool)
+                ),
+                default=0.0,
             )
-            self._save_entries_locked(filtered)
+            added_at = now if now > max_added else max_added + 1e-6
+            merged = {
+                "project_id": project_id,
+                "path": target,
+                "name": resolved_dir.name or target,
+                "added_at": added_at,
+                "last_opened": now,
+            }
+            items.append(merged)
+            self._save_entries_locked(items)
+            return dict(merged)
+
+    def get_project_export_dir(self, project_id: str) -> str | None:
+        with self._lock:
+            items = self._load_entries_locked()
+            entry = self._find_entry_locked(items, project_id)
+            raw = str(entry.get("export_dir") or "").strip() if entry else ""
+            return raw or None
+
+    def set_project_export_dir(self, project_id: str, export_dir: str) -> str:
+        resolved = Path(str(export_dir).strip()).expanduser().resolve()
+        if _is_blocked_system_dir(resolved):
+            raise ValueError(f"System directory cannot be used for exports: {resolved}")
+        if resolved.exists() and not resolved.is_dir():
+            raise ValueError(f"Export path is not a directory: {resolved}")
+        clean = str(resolved)
+        with self._lock:
+            items = self._load_entries_locked()
+            entry = self._find_entry_locked(items, project_id)
+            if entry is None:
+                raise ValueError(f"Unknown project: {project_id}")
+            entry["export_dir"] = clean
+            self._save_entries_locked(items)
+        return clean
+
+    def update_project_tally(
+        self,
+        project_id: str,
+        tally: dict[str, int],
+        *,
+        cover_name: str | None = None,
+        raw_count: int | None = None,
+        other_count: int | None = None,
+    ) -> None:
+        with self._lock:
+            items = self._load_entries_locked()
+            entry = self._find_entry_locked(items, project_id)
+            if entry is None:
+                return
+            entry["tally"] = {k: int(v) for k, v in tally.items()}
+            if cover_name is not None:
+                entry["cover_name"] = cover_name
+            if raw_count is not None:
+                entry["raw_count"] = int(raw_count)
+            if other_count is not None:
+                entry["other_count"] = int(other_count)
+            self._save_entries_locked(items)
 
     def remove_project(self, folder_path: str | Path) -> bool:
         """Deregister project from recent list ONLY — never deletes any files on disk."""
@@ -246,7 +384,7 @@ class ProjectRegistry:
         return removed
 
     def open_project(self, folder_path: str | Path) -> OpenedProject:
-        """Validate folder, index supported images with NFC photo_id and source_fp, and record recent."""
+        """Validate single project folder (1 project = 1 folder) and index images with stable IDs."""
         raw_str = str(folder_path).strip()
         if not raw_str:
             raise ValueError("Folder path is required")
@@ -257,10 +395,11 @@ class ProjectRegistry:
             raise ValueError(f"System directory cannot be opened: {resolved}")
 
         project_id = make_project_id(resolved)
-        files = list_supported_images(resolved)
+        meta = self._record_project(resolved, project_id)
         photos: list[PhotoEntry] = []
         by_id: dict[str, PhotoEntry] = {}
-        for f in files:
+        label = resolved.name or str(resolved)
+        for f in list_supported_images(resolved):
             if not _is_safe_project_file(f, resolved):
                 continue
             rel_name = normalize_rel_path(f.name)
@@ -280,17 +419,29 @@ class ProjectRegistry:
                 source_fp=fp,
                 is_raw=ext in RAW_EXTENSIONS,
                 ext=ext,
+                source_id="primary",
+                source_label=label,
             )
             photos.append(entry)
             by_id[pid] = entry
+        sources_out = [
+            {
+                "source_id": "primary",
+                "label": label,
+                "path": str(resolved),
+                "online": True,
+                "count": len(photos),
+            }
+        ]
 
-        self._record_project(resolved, project_id)
         return OpenedProject(
             project_id=project_id,
-            name=resolved.name or str(resolved),
+            name=label,
             folder_path=str(resolved),
             photos=photos,
             by_id=by_id,
+            sources=sources_out,
+            export_dir=meta.get("export_dir") or None,
         )
 
     def _inspect_photo_meta(
@@ -421,26 +572,75 @@ class ProjectRegistry:
     def list_projects(self, *, active_project_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
             entries = self._load_entries_locked()
+        indexed = sorted(
+            enumerate(entries),
+            key=lambda pair: (
+                -(
+                    float(pair[1]["added_at"])
+                    if isinstance(pair[1].get("added_at"), (int, float)) and not isinstance(pair[1].get("added_at"), bool)
+                    else float("-inf")
+                ),
+                pair[0],
+            ),
+        )
+        entries = [entry for _, entry in indexed]
         out: list[dict[str, Any]] = []
         for entry in entries:
-            info = self._summarize_folder(
-                Path(entry["path"]),
-                active_project_id=active_project_id,
-                include_photo_meta=False,
-            )
+            sp = Path(str(entry["path"])).expanduser()
+            online = sp.exists() and sp.is_dir()
+            cover_name: str | None = None
+            has_tally = isinstance(entry.get("tally"), dict)
+            if has_tally and online:
+                # O(1) fast path when tally is cached: never walk 10,000 files on GET /api/projects!
+                cached_cover = entry.get("cover_name")
+                if cached_cover and (sp / str(cached_cover)).is_file():
+                    cover_name = str(cached_cover)
+                else:
+                    cover_name = _first_supported_image(sp)
+                t_total = int(entry["tally"].get("total", 0))
+                t_raw = int(entry.get("raw_count", t_total))
+                t_other = int(entry.get("other_count", max(0, t_total - t_raw)))
+                info = {
+                    "project_id": entry.get("project_id"),
+                    "path": str(sp),
+                    "name": sp.name or str(sp),
+                    "exists": True,
+                    "active": active_project_id is not None and entry.get("project_id") == active_project_id,
+                    "total_count": t_total,
+                    "raw_count": t_raw,
+                    "other_count": t_other,
+                    "edited_count": int(entry["tally"].get("edited", 0)),
+                    "last_stock_name": None,
+                    "files": [],
+                }
+            else:
+                info = self._summarize_folder(
+                    sp,
+                    active_project_id=active_project_id,
+                    include_photo_meta=False,
+                )
+                if info["files"]:
+                    cover_name = info["files"][0].name
+            tally = entry.get("tally") if has_tally else None
+            total = info["total_count"] if info["exists"] else (int(tally.get("total", 0)) if tally else 0)
             out.append(
                 {
                     "project_id": info["project_id"] or entry.get("project_id"),
                     "path": info["path"],
-                    "name": info["name"] or entry.get("name") or info["path"],
+                    "name": info["name"] or info["path"],
+                    "added_at": entry.get("added_at", 0),
                     "last_opened": entry.get("last_opened", 0),
                     "exists": info["exists"],
                     "active": info["active"],
-                    "total_count": info["total_count"],
+                    "total_count": total,
                     "raw_count": info["raw_count"],
                     "other_count": info["other_count"],
-                    "edited_count": info["edited_count"],
+                    "edited_count": int(tally.get("edited", info["edited_count"])) if tally else info["edited_count"],
                     "last_stock_name": info["last_stock_name"],
+                    "source_count": 1,
+                    "offline_count": 0 if online else 1,
+                    "cover_name": cover_name,
+                    "tally": tally,
                 }
             )
         return out
